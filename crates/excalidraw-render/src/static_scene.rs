@@ -1,15 +1,33 @@
 use std::collections::HashMap;
 
-use excalidraw_core::{generate_element_shape, Element, Scene, StrokeStyle};
+use excalidraw_core::{
+    generate_element_shapes, get_element_absolute_coords, is_transparent, Element, FillColorRole,
+    FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
+};
 use excalidraw_rough::{Op, OpSetKind};
 use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
 
 use crate::color::{apply_dark_mode_filter, parse_hex_color, with_alpha};
 use crate::painter::Painter;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CachedOpKind {
+    Stroke,
+    Fill(FillColorRole),
+    Sketch,
+    FreedrawFill,
+}
+
+#[derive(Clone)]
+pub struct CachedPathItem {
+    pub kind: CachedOpKind,
+    pub path: Path,
+    pub is_arrowhead: bool,
+}
+
 #[derive(Default)]
 pub struct ShapeCache {
-    cache: HashMap<(String, i64, i64), Vec<(OpSetKind, Path)>>,
+    cache: HashMap<(String, i64, i64), Vec<CachedPathItem>>,
 }
 
 impl ShapeCache {
@@ -21,17 +39,45 @@ impl ShapeCache {
         self.cache.clear();
     }
 
-    pub fn sets_for(&mut self, element: &Element) -> &[(OpSetKind, Path)] {
+    pub fn paths_for(&mut self, element: &Element) -> &[CachedPathItem] {
         let key = (element.id.clone(), element.version, element.version_nonce);
         self.cache.entry(key).or_insert_with(|| {
-            let Some(drawable) = generate_element_shape(element) else {
-                return Vec::new();
-            };
-            drawable
-                .sets
-                .into_iter()
-                .filter_map(|set| ops_to_path(&set.ops).map(|p| (set.kind, p)))
-                .collect()
+            let items = generate_element_shapes(element);
+            let mut out = Vec::new();
+            for item in items {
+                match item {
+                    GeneratedShapeItem::Rough {
+                        drawable,
+                        fill_role,
+                        is_arrowhead,
+                    } => {
+                        for set in drawable.sets {
+                            if let Some(path) = ops_to_path(&set.ops) {
+                                let kind = match set.kind {
+                                    OpSetKind::Path => CachedOpKind::Stroke,
+                                    OpSetKind::FillPath => CachedOpKind::Fill(fill_role),
+                                    OpSetKind::FillSketch => CachedOpKind::Sketch,
+                                };
+                                out.push(CachedPathItem {
+                                    kind,
+                                    path,
+                                    is_arrowhead,
+                                });
+                            }
+                        }
+                    }
+                    GeneratedShapeItem::FreedrawStroke { ops } => {
+                        if let Some(path) = freehand_ops_to_path(&ops) {
+                            out.push(CachedPathItem {
+                                kind: CachedOpKind::FreedrawFill,
+                                path,
+                                is_arrowhead: false,
+                            });
+                        }
+                    }
+                }
+            }
+            out
         })
     }
 }
@@ -60,6 +106,36 @@ fn ops_to_path(ops: &[Op]) -> Option<Path> {
                 }
                 pb.cubic_to(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32);
             }
+        }
+    }
+    pb.finish()
+}
+
+fn freehand_ops_to_path(ops: &[FreehandOp]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    let mut started = false;
+    for op in ops {
+        match *op {
+            FreehandOp::Move(x, y) => {
+                pb.move_to(x as f32, y as f32);
+                started = true;
+            }
+            FreehandOp::QuadTo(x1, y1, x, y) => {
+                if !started {
+                    pb.move_to(x1 as f32, y1 as f32);
+                    started = true;
+                }
+                pb.quad_to(x1 as f32, y1 as f32, x as f32, y as f32);
+            }
+            FreehandOp::LineTo(x, y) => {
+                if !started {
+                    pb.move_to(x as f32, y as f32);
+                    started = true;
+                } else {
+                    pb.line_to(x as f32, y as f32);
+                }
+            }
+            FreehandOp::Close => pb.close(),
         }
     }
     pb.finish()
@@ -95,7 +171,7 @@ pub fn render_static_scene(
         if el.is_deleted {
             continue;
         }
-        draw_element(painter, el, shape_cache, scene.dark_mode);
+        draw_element(painter, el, shape_cache, scene.dark_mode, bg);
     }
 
     painter.restore();
@@ -153,6 +229,7 @@ fn draw_element(
     element: &Element,
     shape_cache: &mut ShapeCache,
     dark_mode: bool,
+    canvas_bg: Color,
 ) {
     let alpha = (element.opacity as f32 / 100.0).clamp(0.0, 1.0);
     if alpha <= 0.0 {
@@ -160,15 +237,19 @@ fn draw_element(
     }
 
     // Center-origin rotation matching Excalidraw's renderElement.ts:
-    // context.translate(x + width/2, y + height/2); context.rotate(angle); context.translate(-width/2, -height/2);
-    let cx = (element.x + element.width / 2.0) as f32;
-    let cy = (element.y + element.height / 2.0) as f32;
+    // cx = (x1 + x2) / 2, cy = (y1 + y2) / 2
+    // shiftX = (x2 - x1) / 2 - (element.x - x1)
+    // shiftY = (y2 - y1) / 2 - (element.y - y1)
+    let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(element);
+    let shift_x = ((x2 - x1) / 2.0 - (element.x - x1)) as f32;
+    let shift_y = ((y2 - y1) / 2.0 - (element.y - y1)) as f32;
+
     painter.save();
-    painter.translate(cx, cy);
+    painter.translate(cx as f32, cy as f32);
     if element.angle != 0.0 {
         painter.rotate(element.angle as f32);
     }
-    painter.translate(-(element.width / 2.0) as f32, -(element.height / 2.0) as f32);
+    painter.translate(-shift_x, -shift_y);
 
     if element.is_frame_like() {
         let stroke = Stroke {
@@ -190,12 +271,18 @@ fn draw_element(
         return;
     }
 
-    let stroke_color = parse_hex_color(&element.stroke_color)
-        .map(|c| apply_dark_mode_filter(c, dark_mode));
-    let bg_color = parse_hex_color(&element.background_color)
-        .map(|c| apply_dark_mode_filter(c, dark_mode));
+    let stroke_color = if is_transparent(&element.stroke_color) {
+        None
+    } else {
+        parse_hex_color(&element.stroke_color).map(|c| apply_dark_mode_filter(c, dark_mode))
+    };
+    let bg_color = if is_transparent(&element.background_color) {
+        None
+    } else {
+        parse_hex_color(&element.background_color).map(|c| apply_dark_mode_filter(c, dark_mode))
+    };
 
-    let sets = shape_cache.sets_for(element);
+    let items = shape_cache.paths_for(element);
     let stroke_width = if element.stroke_style != StrokeStyle::Solid {
         (element.stroke_width + 0.5) as f32
     } else {
@@ -206,27 +293,53 @@ fn draw_element(
         StrokeStyle::Dashed => StrokeDash::new(vec![8.0, 8.0 + element.stroke_width as f32], 0.0),
         StrokeStyle::Dotted => StrokeDash::new(vec![1.5, 6.0 + element.stroke_width as f32], 0.0),
     };
-    let stroke = Stroke {
+    let arrowhead_dash = match element.stroke_style {
+        StrokeStyle::Dotted => {
+            let sw = (element.stroke_width - 1.0) as f32;
+            let gap = (6.0 + sw - 1.0).max(1.0);
+            StrokeDash::new(vec![1.5, gap], 0.0)
+        }
+        _ => None,
+    };
+
+    let main_stroke = Stroke {
         width: stroke_width,
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         dash,
         ..Default::default()
     };
+    let arrowhead_stroke = Stroke {
+        width: stroke_width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        dash: arrowhead_dash,
+        ..Default::default()
+    };
 
-    for (kind, path) in sets {
-        match kind {
-            OpSetKind::Path => {
+    for item in items {
+        match item.kind {
+            CachedOpKind::Stroke => {
                 if let Some(sc) = stroke_color {
-                    painter.stroke(path, with_alpha(sc, alpha), &stroke);
+                    let s = if item.is_arrowhead {
+                        &arrowhead_stroke
+                    } else {
+                        &main_stroke
+                    };
+                    painter.stroke(&item.path, with_alpha(sc, alpha), s);
                 }
             }
-            OpSetKind::FillPath => {
-                if let Some(bc) = bg_color {
-                    painter.fill(path, with_alpha(bc, alpha));
+            CachedOpKind::Fill(role) => {
+                let fill_col = match role {
+                    FillColorRole::ElementBackground => bg_color,
+                    FillColorRole::ElementStroke => stroke_color,
+                    FillColorRole::CanvasBackground => Some(canvas_bg),
+                };
+                if let Some(fc) = fill_col {
+                    painter.fill(&item.path, with_alpha(fc, alpha));
                 }
             }
-            OpSetKind::FillSketch => {
+            CachedOpKind::Sketch => {
                 if let Some(bc) = bg_color {
                     let sketch = Stroke {
                         width: (element.stroke_width / 2.0).max(0.5) as f32,
@@ -234,7 +347,12 @@ fn draw_element(
                         line_join: LineJoin::Round,
                         ..Default::default()
                     };
-                    painter.stroke(path, with_alpha(bc, alpha), &sketch);
+                    painter.stroke(&item.path, with_alpha(bc, alpha), &sketch);
+                }
+            }
+            CachedOpKind::FreedrawFill => {
+                if let Some(sc) = stroke_color {
+                    painter.fill(&item.path, with_alpha(sc, alpha));
                 }
             }
         }

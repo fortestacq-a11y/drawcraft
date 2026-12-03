@@ -2,12 +2,14 @@ use excalidraw_math::{
     curve, curve_catmull_rom_cubic_approx_points, curve_offset_points, line_segment,
     point_from, point_rotate_rads, Curve, LineSegment, Point,
 };
+use excalidraw_rough::Op;
 
 use crate::constants::{
     DEFAULT_TRANSFORM_HANDLE_SPACING, ROTATION_RESIZE_HANDLE_GAP, SIDE_RESIZING_THRESHOLD,
     TRANSFORM_HANDLE_SIZE_MOUSE,
 };
 use crate::element::Element;
+use crate::shape::{generate_element_shape, get_curve_path_ops};
 
 /// `[min_x, min_y, max_x, max_y]`
 pub type Bounds = [f64; 4];
@@ -101,21 +103,143 @@ pub fn get_diamond_points(element: &Element) -> [f64; 8] {
     [top_x, top_y, right_x, right_y, bottom_x, bottom_y, left_x, left_y]
 }
 
+fn bezier_value_for_t(t: f64, p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {
+    let one_t = 1.0 - t;
+    one_t * one_t * one_t * p0
+        + 3.0 * one_t * one_t * t * p1
+        + 3.0 * one_t * t * t * p2
+        + t * t * t * p3
+}
+
+fn solve_quadratic_extrema(p0: f64, p1: f64, p2: f64, p3: f64) -> [Option<f64>; 2] {
+    let i = p1 - p0;
+    let j = p2 - p1;
+    let k = p3 - p2;
+
+    let a = 3.0 * i - 6.0 * j + 3.0 * k;
+    let b = 6.0 * j - 6.0 * i;
+    let c = 3.0 * i;
+
+    let sqrt_part = b * b - 4.0 * a * c;
+    if sqrt_part < 0.0 {
+        return [None, None];
+    }
+
+    let (t1, t2) = if a == 0.0 {
+        let t = if b == 0.0 { f64::INFINITY } else { -c / b };
+        (t, t)
+    } else {
+        let s = sqrt_part.sqrt();
+        ((-b + s) / (2.0 * a), (-b - s) / (2.0 * a))
+    };
+
+    let s1 = if (0.0..=1.0).contains(&t1) {
+        Some(bezier_value_for_t(t1, p0, p1, p2, p3))
+    } else {
+        None
+    };
+    let s2 = if (0.0..=1.0).contains(&t2) {
+        Some(bezier_value_for_t(t2, p0, p1, p2, p3))
+    } else {
+        None
+    };
+    [s1, s2]
+}
+
+pub fn get_cubic_bezier_curve_bound(p0: Point, p1: Point, p2: Point, p3: Point) -> Bounds {
+    let sol_x = solve_quadratic_extrema(p0[0], p1[0], p2[0], p3[0]);
+    let sol_y = solve_quadratic_extrema(p0[1], p1[1], p2[1], p3[1]);
+
+    let mut min_x = p0[0].min(p3[0]);
+    let mut max_x = p0[0].max(p3[0]);
+    for x in sol_x.into_iter().flatten() {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+    }
+
+    let mut min_y = p0[1].min(p3[1]);
+    let mut max_y = p0[1].max(p3[1]);
+    for y in sol_y.into_iter().flatten() {
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+
+    [min_x, min_y, max_x, max_y]
+}
+
+/// Port of `getMinMaxXYFromCurvePathOps` from `packages/element/src/bounds.ts`.
+pub fn get_min_max_xy_from_curve_path_ops(
+    ops: &[Op],
+    transform_xy: Option<&dyn Fn(Point) -> Point>,
+) -> Bounds {
+    let mut current_p = [0.0, 0.0];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
+    for op in ops {
+        match *op {
+            Op::Move(x, y) => {
+                current_p = [x, y];
+            }
+            Op::BCurveTo(x1, y1, x2, y2, x3, y3) => {
+                let p0 = transform_xy.map_or(current_p, |f| f(current_p));
+                let p1 = transform_xy.map_or([x1, y1], |f| f([x1, y1]));
+                let p2 = transform_xy.map_or([x2, y2], |f| f([x2, y2]));
+                let p3 = transform_xy.map_or([x3, y3], |f| f([x3, y3]));
+                current_p = [x3, y3];
+                let [bx1, by1, bx2, by2] = get_cubic_bezier_curve_bound(p0, p1, p2, p3);
+                min_x = min_x.min(bx1);
+                min_y = min_y.min(by1);
+                max_x = max_x.max(bx2);
+                max_y = max_y.max(by2);
+            }
+            Op::LineTo(x, y) => {
+                let p0 = transform_xy.map_or(current_p, |f| f(current_p));
+                let p1 = transform_xy.map_or([x, y], |f| f([x, y]));
+                current_p = [x, y];
+                min_x = min_x.min(p0[0]).min(p1[0]);
+                min_y = min_y.min(p0[1]).min(p1[1]);
+                max_x = max_x.max(p0[0]).max(p1[0]);
+                max_y = max_y.max(p0[1]).max(p1[1]);
+            }
+        }
+    }
+
+    [min_x, min_y, max_x, max_y]
+}
+
 /// Port of `getElementAbsoluteCoords` (unrotated coords `[x1, y1, x2, y2, cx, cy]`).
 pub fn get_element_absolute_coords(element: &Element) -> AbsoluteCoords {
-    if element.is_linear() || element.is_freedraw() {
+    if element.is_freedraw() {
         if let Some(points) = &element.points {
             if !points.is_empty() {
-                let mut min_x = f64::INFINITY;
-                let mut min_y = f64::INFINITY;
-                let mut max_x = f64::NEG_INFINITY;
-                let mut max_y = f64::NEG_INFINITY;
-                for p in points {
-                    min_x = min_x.min(p[0]);
-                    min_y = min_y.min(p[1]);
-                    max_x = max_x.max(p[0]);
-                    max_y = max_y.max(p[1]);
+                let [min_x, min_y, max_x, max_y] = bounds_of_points(points);
+                let x1 = element.x + min_x;
+                let y1 = element.y + min_y;
+                let x2 = element.x + max_x;
+                let y2 = element.y + max_y;
+                return [x1, y1, x2, y2, (x1 + x2) / 2.0, (y1 + y2) / 2.0];
+            }
+        }
+    } else if element.is_linear() {
+        if let Some(points) = &element.points {
+            if points.len() >= 2 {
+                if let Some(shape) = generate_element_shape(element) {
+                    let ops = get_curve_path_ops(&shape);
+                    let [min_x, min_y, max_x, max_y] = get_min_max_xy_from_curve_path_ops(ops, None);
+                    if min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite() {
+                        let x1 = element.x + min_x;
+                        let y1 = element.y + min_y;
+                        let x2 = element.x + max_x;
+                        let y2 = element.y + max_y;
+                        return [x1, y1, x2, y2, (x1 + x2) / 2.0, (y1 + y2) / 2.0];
+                    }
                 }
+            }
+            if !points.is_empty() {
+                let [min_x, min_y, max_x, max_y] = bounds_of_points(points);
                 let x1 = element.x + min_x;
                 let y1 = element.y + min_y;
                 let x2 = element.x + max_x;
@@ -154,7 +278,7 @@ pub fn get_element_bounds(element: &Element, non_rotated: bool) -> Bounds {
     }
     let center = point_from(cx, cy);
     match element.kind.as_str() {
-        "freedraw" | "line" | "arrow" => {
+        "freedraw" => {
             let points = element.points.as_deref().unwrap_or(&[]);
             if points.is_empty() {
                 return rotate_rect_corners_bounds(x1, y1, x2, y2, center, angle);
@@ -171,6 +295,27 @@ pub fn get_element_bounds(element: &Element, non_rotated: bool) -> Bounds {
                 max_y = max_y.max(rp[1]);
             }
             [min_x, min_y, max_x, max_y]
+        }
+        "line" | "arrow" => {
+            let points = element.points.as_deref().unwrap_or(&[]);
+            if points.len() < 2 {
+                if let Some(p0) = points.first() {
+                    let rp = point_rotate_rads([element.x + p0[0], element.y + p0[1]], center, angle);
+                    return [rp[0], rp[1], rp[0], rp[1]];
+                }
+                return rotate_rect_corners_bounds(x1, y1, x2, y2, center, angle);
+            }
+            if let Some(shape) = generate_element_shape(element) {
+                let ops = get_curve_path_ops(&shape);
+                let transform = |p: Point| {
+                    point_rotate_rads([element.x + p[0], element.y + p[1]], center, angle)
+                };
+                let [lx1, ly1, lx2, ly2] = get_min_max_xy_from_curve_path_ops(ops, Some(&transform));
+                if lx1.is_finite() && ly1.is_finite() && lx2.is_finite() && ly2.is_finite() {
+                    return [lx1, ly1, lx2, ly2];
+                }
+            }
+            rotate_rect_corners_bounds(x1, y1, x2, y2, center, angle)
         }
         "diamond" => {
             let pts = [

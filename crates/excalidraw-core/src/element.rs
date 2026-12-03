@@ -300,6 +300,14 @@ impl Element {
         self.kind == "line" || self.kind == "arrow"
     }
 
+    pub fn is_arrow(&self) -> bool {
+        self.kind == "arrow"
+    }
+
+    pub fn is_elbow_arrow(&self) -> bool {
+        self.kind == "arrow" && self.elbowed == Some(true)
+    }
+
     pub fn is_freedraw(&self) -> bool {
         self.kind == "freedraw"
     }

@@ -144,12 +144,21 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
     if !elements_val.is_array() {
         return Err(IoError::InvalidElements);
     }
-    let raw_elements: Vec<Element> = serde_json::from_value(elements_val)?;
-    let elements: Vec<Element> = raw_elements
-        .into_iter()
-        .map(restore_element)
-        .filter(|e| !e.is_deleted)
-        .collect();
+    let raw_items = elements_val.as_array().ok_or(IoError::InvalidElements)?;
+    let mut elements = Vec::with_capacity(raw_items.len());
+    for raw_val in raw_items {
+        let missing_end_arrowhead = raw_val
+            .as_object()
+            .is_some_and(|obj| !obj.contains_key("endArrowhead"));
+        let mut el: Element = serde_json::from_value(raw_val.clone())?;
+        if el.kind == "arrow" && missing_end_arrowhead {
+            el.end_arrowhead = Some("arrow".to_string());
+        }
+        el = restore_element(el);
+        if !el.is_deleted {
+            elements.push(el);
+        }
+    }
 
     let view_background_color = app_state_val
         .as_ref()

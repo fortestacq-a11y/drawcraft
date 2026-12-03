@@ -20,7 +20,11 @@ pub use bounds::{
 };
 pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
 pub use constants::*;
-pub use element::{Element, FillStyle, Roundness, RoundnessType, StrokeStyle};
+pub use element::{is_transparent, Element, FillStyle, Roundness, RoundnessType, StrokeStyle};
 pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
 pub use scene::{Camera, Scene};
-pub use shape::{adjust_roughness, generate_element_shape, generate_rough_options};
+pub use shape::{
+    adjust_roughness, generate_element_shape, generate_element_shapes, generate_rough_options,
+    get_arrowhead_points, get_curve_path_ops, get_freedraw_outline_points, is_path_a_loop,
+    ArrowheadPoints, FillColorRole, FreehandOp, GeneratedShapeItem,
+};

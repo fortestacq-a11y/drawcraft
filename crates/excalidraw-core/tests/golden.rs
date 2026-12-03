@@ -5,7 +5,10 @@ use excalidraw_core::collision::{distance_to_element, hit_element_itself};
 use excalidraw_core::groups::{add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements};
 use excalidraw_core::io::{parse_scene, serialize_scene};
 use excalidraw_core::scene::Scene;
-use excalidraw_core::shape::generate_element_shape;
+use excalidraw_core::shape::{
+    generate_element_shape, generate_element_shapes, get_freedraw_outline_points,
+    GeneratedShapeItem,
+};
 use excalidraw_core::transform::{
     resize_multiple_elements_from_pointer, resize_single_element_from_pointer,
     rotate_multiple_elements, rotate_single_element, OriginalElements,
@@ -272,4 +275,129 @@ fn test_grouping_zorder_and_transforms() {
     );
     assert!(scene.elements[0].width > 80.0);
     sel.clear();
+}
+
+#[derive(Deserialize)]
+struct GoldenDrawable {
+    shape: String,
+    sets: Vec<GoldenSet>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenLinearExpected {
+    id: String,
+    abs_coords: [f64; 6],
+    bounds: [f64; 4],
+    rough_drawables: Vec<GoldenDrawable>,
+    freedraw_outline: Option<Vec<[f64; 2]>>,
+    hits: Vec<GoldenHit>,
+}
+
+#[derive(Deserialize)]
+struct GoldenPhase2Linear {
+    elements: Vec<Element>,
+    expected: Vec<GoldenLinearExpected>,
+}
+
+#[test]
+fn matches_ts_phase2_linear_and_freedraw_golden() {
+    let data: GoldenPhase2Linear =
+        serde_json::from_str(include_str!("golden_phase2_linear.json")).unwrap();
+    assert_eq!(data.elements.len(), data.expected.len());
+
+    for (el, exp) in data.elements.iter().zip(data.expected.iter()) {
+        assert_eq!(el.id, exp.id);
+
+        let abs = get_element_absolute_coords(el);
+        for i in 0..6 {
+            assert_close(abs[i], exp.abs_coords[i], &format!("{} abs[{i}]", el.id));
+        }
+
+        let b = get_element_bounds(el, false);
+        for i in 0..4 {
+            assert_close(b[i], exp.bounds[i], &format!("{} bounds[{i}]", el.id));
+        }
+
+        let got_drawables: Vec<_> = generate_element_shapes(el)
+            .into_iter()
+            .filter_map(|item| match item {
+                GeneratedShapeItem::Rough { drawable, .. } => Some(drawable),
+                GeneratedShapeItem::FreedrawStroke { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            got_drawables.len(),
+            exp.rough_drawables.len(),
+            "{}: drawable count mismatch",
+            el.id
+        );
+        for (di, (gd, ed)) in got_drawables.iter().zip(exp.rough_drawables.iter()).enumerate() {
+            assert_eq!(gd.shape, ed.shape, "{} drawable {di}: shape", el.id);
+            assert_eq!(
+                gd.sets.len(),
+                ed.sets.len(),
+                "{} drawable {di}: set count",
+                el.id
+            );
+            for (si, (gs, es)) in gd.sets.iter().zip(ed.sets.iter()).enumerate() {
+                let gkind = match gs.kind {
+                    OpSetKind::Path => "path",
+                    OpSetKind::FillPath => "fillPath",
+                    OpSetKind::FillSketch => "fillSketch",
+                };
+                assert_eq!(gkind, es.kind, "{} d{di} s{si}: kind", el.id);
+                assert_eq!(
+                    gs.ops.len(),
+                    es.ops.len(),
+                    "{} d{di} s{si}: ops count",
+                    el.id
+                );
+                for (oi, (go, eo)) in gs.ops.iter().zip(es.ops.iter()).enumerate() {
+                    let (op_name, coords): (&str, Vec<f64>) = match *go {
+                        Op::Move(x, y) => ("move", vec![x, y]),
+                        Op::LineTo(x, y) => ("lineTo", vec![x, y]),
+                        Op::BCurveTo(x1, y1, x2, y2, x, y) => {
+                            ("bcurveTo", vec![x1, y1, x2, y2, x, y])
+                        }
+                    };
+                    assert_eq!(op_name, eo.op, "{} d{di} s{si} op {oi}", el.id);
+                    for (ci, (gv, ev)) in coords.iter().zip(eo.data.iter()).enumerate() {
+                        assert_close(*gv, *ev, &format!("{} d{di} s{si} o{oi} c{ci}", el.id));
+                    }
+                }
+            }
+        }
+
+        if let Some(exp_outline) = &exp.freedraw_outline {
+            let got_outline = get_freedraw_outline_points(el);
+            assert_eq!(
+                got_outline.len(),
+                exp_outline.len(),
+                "{}: freedraw outline len",
+                el.id
+            );
+            for (i, (gp, ep)) in got_outline.iter().zip(exp_outline.iter()).enumerate() {
+                assert_close(gp[0], ep[0], &format!("{} outline[{i}].x", el.id));
+                assert_close(gp[1], ep[1], &format!("{} outline[{i}].y", el.id));
+            }
+        }
+
+        for h in &exp.hits {
+            let got_hit = hit_element_itself(h.pt, el, 10.0, false);
+            assert_eq!(
+                got_hit, h.hit,
+                "{} hit {:?}: got {got_hit}, exp {}",
+                el.id, h.pt, h.hit
+            );
+            let got_dist = distance_to_element(el, h.pt);
+            assert!(
+                (got_dist - h.dist).abs() < 1e-3,
+                "{} dist {:?}: got {got_dist}, exp {}",
+                el.id,
+                h.pt,
+                h.dist
+            );
+        }
+    }
 }

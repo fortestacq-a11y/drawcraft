@@ -1,16 +1,22 @@
 use excalidraw_math::{
-    curve_intersect_line_segment, curve_point_distance, distance_to_line_segment, ellipse,
+    curve, curve_intersect_line_segment, curve_point_distance, distance_to_line_segment, ellipse,
     ellipse_distance_from_point, ellipse_segment_intercept_points, is_point_within_bounds,
     line_segment, line_segment_intersection_points, point_from_vector, point_rotate_rads,
-    points_equal_default, vector_from_point, vector_normalize, vector_scale, Curve, LineSegment,
-    Point,
+    points_equal_default, polygon_includes_point, polygon_includes_point_non_zero,
+    vector_from_point,
+    vector_normalize, vector_scale, Curve, LineSegment, Point,
 };
+use excalidraw_rough::Op;
 
 use crate::bounds::{
     deconstruct_diamond_element, deconstruct_rectanguloid_element, element_center_point,
     get_center_for_bounds, get_element_bounds, Bounds,
 };
 use crate::element::{is_transparent, Element};
+use crate::shape::{
+    generate_linear_collision_ops, get_freedraw_fill_polygon, get_freedraw_max_stroke_radius,
+    is_path_a_loop,
+};
 
 pub fn should_test_inside(element: &Element) -> bool {
     if element.kind == "arrow" {
@@ -28,17 +34,55 @@ pub fn should_test_inside(element: &Element) -> bool {
         || element.is_image();
 
     if element.kind == "line" || element.kind == "freedraw" {
-        if let Some(pts) = &element.points {
-            if pts.len() >= 3 {
-                let dx = pts[0][0] - pts[pts.len() - 1][0];
-                let dy = pts[0][1] - pts[pts.len() - 1][1];
-                return is_draggable_from_inside && dx.hypot(dy) <= 8.0;
-            }
-        }
-        return false;
+        return element
+            .points
+            .as_deref()
+            .is_some_and(|pts| is_draggable_from_inside && is_path_a_loop(pts));
     }
 
     is_draggable_from_inside
+}
+
+/// Deconstructs rotated collision `Op`s of a `line`, `arrow`, or `freedraw` into global-space
+/// `LineSegment`s and `Curve`s (`deconstructLinearOrFreeDrawElement`).
+pub fn deconstruct_linear_or_freedraw_element(
+    element: &Element,
+) -> (Vec<LineSegment>, Vec<Curve>) {
+    let center = element_center_point(element);
+    let ops = generate_linear_collision_ops(element, center);
+    let mut lines = Vec::new();
+    let mut curves = Vec::new();
+    let mut prev: Option<Point> = None;
+
+    for op in ops {
+        match op {
+            Op::Move(x, y) => {
+                prev = Some([x, y]);
+            }
+            Op::LineTo(x, y) => {
+                if let Some(p0) = prev {
+                    lines.push(line_segment(
+                        [element.x + p0[0], element.y + p0[1]],
+                        [element.x + x, element.y + y],
+                    ));
+                }
+                prev = Some([x, y]);
+            }
+            Op::BCurveTo(x1, y1, x2, y2, x, y) => {
+                if let Some(p0) = prev {
+                    curves.push(curve(
+                        [element.x + p0[0], element.y + p0[1]],
+                        [element.x + x1, element.y + y1],
+                        [element.x + x2, element.y + y2],
+                        [element.x + x, element.y + y],
+                    ));
+                }
+                prev = Some([x, y]);
+            }
+        }
+    }
+
+    (lines, curves)
 }
 
 /// Port of `distanceToElement` from `packages/element/src/distance.ts`.
@@ -58,20 +102,30 @@ pub fn distance_to_element(element: &Element, p: Point) -> f64 {
                 ellipse(center, element.width / 2.0, element.height / 2.0),
             )
         }
-        "line" | "arrow" | "freedraw" => {
-            let pts = element.points.as_deref().unwrap_or(&[]);
-            if pts.is_empty() {
+        "line" | "arrow" => {
+            let (lines, curves) = deconstruct_linear_or_freedraw_element(element);
+            if lines.is_empty() && curves.is_empty() {
+                if let Some(p0) = element.points.as_deref().and_then(|pts| pts.first()) {
+                    let center = element_center_point(element);
+                    let rp = point_rotate_rads([element.x + p0[0], element.y + p0[1]], center, element.angle);
+                    return (p[0] - rp[0]).hypot(p[1] - rp[1]);
+                }
                 return f64::INFINITY;
             }
-            let center = element_center_point(element);
-            let rotated = point_rotate_rads(p, center, -element.angle);
+            min_distance_sides_and_curves(p, &lines, &curves)
+        }
+        "freedraw" => {
+            let (lines, _) = deconstruct_linear_or_freedraw_element(element);
+            if lines.is_empty() {
+                return f64::INFINITY;
+            }
+            let polygon: Vec<Point> = lines.iter().map(|l| l[0]).collect();
+            if polygon_includes_point_non_zero(p, &polygon) {
+                return 0.0;
+            }
             let mut best = f64::INFINITY;
-            for i in 0..pts.len().saturating_sub(1) {
-                let seg = line_segment(
-                    [element.x + pts[i][0], element.y + pts[i][1]],
-                    [element.x + pts[i + 1][0], element.y + pts[i + 1][1]],
-                );
-                best = best.min(distance_to_line_segment(rotated, seg));
+            for seg in lines {
+                best = best.min(distance_to_line_segment(p, seg));
             }
             best
         }
@@ -120,6 +174,23 @@ pub fn is_point_in_rotated_bounds(
 
 /// Port of `isPointInElement` from `packages/element/src/collision.ts`.
 pub fn is_point_in_element(point: Point, element: &Element) -> bool {
+    if (element.is_linear() || element.is_freedraw())
+        && !element.points.as_deref().is_some_and(is_path_a_loop)
+    {
+        return false;
+    }
+
+    if element.is_freedraw() {
+        let [x1, y1, x2, y2] = get_element_bounds(element, true);
+        let [px, py] = point_rotate_rads(
+            point,
+            [(x1 + x2) / 2.0, (y1 + y2) / 2.0],
+            -element.angle,
+        );
+        let poly = get_freedraw_fill_polygon(element);
+        return polygon_includes_point([px - element.x, py - element.y], &poly);
+    }
+
     let [x1, y1, x2, y2] = get_element_bounds(element, false);
     if !is_point_within_bounds([x1, y1], point, [x2, y2]) {
         return false;
@@ -171,6 +242,10 @@ fn intersect_element_with_line_segment(element: &Element, seg: LineSegment) -> V
             let (sides, corners) = deconstruct_diamond_element(element, 0.0);
             collect_intersections(&sides, &corners, rot_seg, center, element.angle)
         }
+        "line" | "arrow" => {
+            let (lines, curves) = deconstruct_linear_or_freedraw_element(element);
+            collect_intersections(&lines, &curves, seg, [0.0, 0.0], 0.0)
+        }
         _ => {
             let ra = point_rotate_rads(seg[0], center, -element.angle);
             let rb = point_rotate_rads(seg[1], center, -element.angle);
@@ -183,20 +258,27 @@ fn intersect_element_with_line_segment(element: &Element, seg: LineSegment) -> V
 
 fn collect_intersections(
     sides: &[LineSegment],
-    corners: &[Curve],
+    curves: &[Curve],
     rot_seg: LineSegment,
     center: Point,
     angle: f64,
 ) -> Vec<Point> {
     let mut out = Vec::new();
+    let rotate_back = |p: Point| {
+        if angle == 0.0 {
+            p
+        } else {
+            point_rotate_rads(p, center, angle)
+        }
+    };
     for s in sides {
         if let Some(hit) = line_segment_intersection_points(*s, rot_seg, None) {
-            out.push(point_rotate_rads(hit, center, angle));
+            out.push(rotate_back(hit));
         }
     }
-    for c in corners {
+    for c in curves {
         for hit in curve_intersect_line_segment(*c, rot_seg, None, None) {
-            out.push(point_rotate_rads(hit, center, angle));
+            out.push(rotate_back(hit));
         }
     }
     out
@@ -210,7 +292,12 @@ pub fn hit_element_itself(
     override_should_test_inside: bool,
 ) -> bool {
     let bounds = get_element_bounds(element, true);
-    if !is_point_in_rotated_bounds(point, bounds, element.angle, threshold) {
+    let bounds_tol = if element.is_freedraw() {
+        threshold + get_freedraw_max_stroke_radius(element)
+    } else {
+        threshold
+    };
+    if !is_point_in_rotated_bounds(point, bounds, element.angle, bounds_tol) {
         return false;
     }
     if override_should_test_inside || should_test_inside(element) {
