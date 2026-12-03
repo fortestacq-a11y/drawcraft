@@ -1,0 +1,244 @@
+use std::collections::HashMap;
+
+use excalidraw_core::{generate_element_shape, Element, Scene, StrokeStyle};
+use excalidraw_rough::{Op, OpSetKind};
+use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
+
+use crate::color::{apply_dark_mode_filter, parse_hex_color, with_alpha};
+use crate::painter::Painter;
+
+#[derive(Default)]
+pub struct ShapeCache {
+    cache: HashMap<(String, i64, i64), Vec<(OpSetKind, Path)>>,
+}
+
+impl ShapeCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.cache.clear();
+    }
+
+    pub fn sets_for(&mut self, element: &Element) -> &[(OpSetKind, Path)] {
+        let key = (element.id.clone(), element.version, element.version_nonce);
+        self.cache.entry(key).or_insert_with(|| {
+            let Some(drawable) = generate_element_shape(element) else {
+                return Vec::new();
+            };
+            drawable
+                .sets
+                .into_iter()
+                .filter_map(|set| ops_to_path(&set.ops).map(|p| (set.kind, p)))
+                .collect()
+        })
+    }
+}
+
+fn ops_to_path(ops: &[Op]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    let mut started = false;
+    for op in ops {
+        match *op {
+            Op::Move(x, y) => {
+                pb.move_to(x as f32, y as f32);
+                started = true;
+            }
+            Op::LineTo(x, y) => {
+                if started {
+                    pb.line_to(x as f32, y as f32);
+                } else {
+                    pb.move_to(x as f32, y as f32);
+                    started = true;
+                }
+            }
+            Op::BCurveTo(x1, y1, x2, y2, x, y) => {
+                if !started {
+                    pb.move_to(x1 as f32, y1 as f32);
+                    started = true;
+                }
+                pb.cubic_to(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32);
+            }
+        }
+    }
+    pb.finish()
+}
+
+pub fn render_static_scene(
+    painter: &mut Painter,
+    scene: &Scene,
+    shape_cache: &mut ShapeCache,
+    logical_width: f32,
+    logical_height: f32,
+) {
+    let bg = parse_hex_color(&scene.view_background_color)
+        .map(|c| apply_dark_mode_filter(c, scene.dark_mode))
+        .unwrap_or_else(|| {
+            if scene.dark_mode {
+                Color::from_rgba8(0x12, 0x12, 0x12, 255)
+            } else {
+                Color::from_rgba8(255, 255, 255, 255)
+            }
+        });
+    painter.clear_all(bg);
+
+    painter.save();
+    painter.scale_by(scene.camera.zoom as f32, scene.camera.zoom as f32);
+    painter.translate(scene.camera.scroll_x as f32, scene.camera.scroll_y as f32);
+
+    if scene.grid_mode_enabled {
+        draw_grid(painter, scene, logical_width, logical_height);
+    }
+
+    for el in &scene.elements {
+        if el.is_deleted {
+            continue;
+        }
+        draw_element(painter, el, shape_cache, scene.dark_mode);
+    }
+
+    painter.restore();
+}
+
+fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f32) {
+    let grid_size = scene.grid_size.max(4) as f64;
+    let step = scene.grid_step.max(1);
+    let vis = scene.camera.visible_bounds(logical_w, logical_h);
+    let zoom = scene.camera.zoom.max(0.01) as f32;
+    let (light, bold) = if scene.dark_mode {
+        (
+            Color::from_rgba8(0x2c, 0x2c, 0x2c, 255),
+            Color::from_rgba8(0x3a, 0x3a, 0x3a, 255),
+        )
+    } else {
+        (
+            Color::from_rgba8(0xe5, 0xe5, 0xe5, 255),
+            Color::from_rgba8(0xdd, 0xdd, 0xdd, 255),
+        )
+    };
+    let stroke_light = Stroke {
+        width: 1.0 / zoom,
+        dash: StrokeDash::new(vec![1.0 / zoom, 3.0 / zoom], 0.0),
+        ..Default::default()
+    };
+    let stroke_bold = Stroke {
+        width: 1.0 / zoom,
+        ..Default::default()
+    };
+    let xs = (vis[0] / grid_size).floor() as i64;
+    let xe = (vis[2] / grid_size).ceil() as i64;
+    let ys = (vis[1] / grid_size).floor() as i64;
+    let ye = (vis[3] / grid_size).ceil() as i64;
+    for i in xs..=xe {
+        let x = (i as f64 * grid_size) as f32;
+        if i % step == 0 {
+            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, bold, &stroke_bold);
+        } else {
+            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, light, &stroke_light);
+        }
+    }
+    for i in ys..=ye {
+        let y = (i as f64 * grid_size) as f32;
+        if i % step == 0 {
+            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, bold, &stroke_bold);
+        } else {
+            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, light, &stroke_light);
+        }
+    }
+}
+
+fn draw_element(
+    painter: &mut Painter,
+    element: &Element,
+    shape_cache: &mut ShapeCache,
+    dark_mode: bool,
+) {
+    let alpha = (element.opacity as f32 / 100.0).clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return;
+    }
+
+    // Center-origin rotation matching Excalidraw's renderElement.ts:
+    // context.translate(x + width/2, y + height/2); context.rotate(angle); context.translate(-width/2, -height/2);
+    let cx = (element.x + element.width / 2.0) as f32;
+    let cy = (element.y + element.height / 2.0) as f32;
+    painter.save();
+    painter.translate(cx, cy);
+    if element.angle != 0.0 {
+        painter.rotate(element.angle as f32);
+    }
+    painter.translate(-(element.width / 2.0) as f32, -(element.height / 2.0) as f32);
+
+    if element.is_frame_like() {
+        let stroke = Stroke {
+            width: 2.0,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        };
+        painter.stroke_round_rect(
+            0.0,
+            0.0,
+            element.width as f32,
+            element.height as f32,
+            8.0,
+            with_alpha(Color::from_rgba8(0xbb, 0xbb, 0xbb, 255), alpha),
+            &stroke,
+        );
+        painter.restore();
+        return;
+    }
+
+    let stroke_color = parse_hex_color(&element.stroke_color)
+        .map(|c| apply_dark_mode_filter(c, dark_mode));
+    let bg_color = parse_hex_color(&element.background_color)
+        .map(|c| apply_dark_mode_filter(c, dark_mode));
+
+    let sets = shape_cache.sets_for(element);
+    let stroke_width = if element.stroke_style != StrokeStyle::Solid {
+        (element.stroke_width + 0.5) as f32
+    } else {
+        element.stroke_width as f32
+    };
+    let dash = match element.stroke_style {
+        StrokeStyle::Solid => None,
+        StrokeStyle::Dashed => StrokeDash::new(vec![8.0, 8.0 + element.stroke_width as f32], 0.0),
+        StrokeStyle::Dotted => StrokeDash::new(vec![1.5, 6.0 + element.stroke_width as f32], 0.0),
+    };
+    let stroke = Stroke {
+        width: stroke_width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        dash,
+        ..Default::default()
+    };
+
+    for (kind, path) in sets {
+        match kind {
+            OpSetKind::Path => {
+                if let Some(sc) = stroke_color {
+                    painter.stroke(path, with_alpha(sc, alpha), &stroke);
+                }
+            }
+            OpSetKind::FillPath => {
+                if let Some(bc) = bg_color {
+                    painter.fill(path, with_alpha(bc, alpha));
+                }
+            }
+            OpSetKind::FillSketch => {
+                if let Some(bc) = bg_color {
+                    let sketch = Stroke {
+                        width: (element.stroke_width / 2.0).max(0.5) as f32,
+                        line_cap: LineCap::Round,
+                        line_join: LineJoin::Round,
+                        ..Default::default()
+                    };
+                    painter.stroke(path, with_alpha(bc, alpha), &sketch);
+                }
+            }
+        }
+    }
+
+    painter.restore();
+}

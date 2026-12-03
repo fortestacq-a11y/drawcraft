@@ -1,0 +1,184 @@
+use tiny_skia::{
+    Color, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform,
+};
+
+pub struct Painter<'a> {
+    pixmap: &'a mut Pixmap,
+    current: Transform,
+    saved: Vec<Transform>,
+    clips: Vec<Mask>,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(pixmap: &'a mut Pixmap, device_scale: f32) -> Self {
+        let base = Transform::from_scale(device_scale, device_scale);
+        Self {
+            pixmap,
+            current: base,
+            saved: Vec::new(),
+            clips: Vec::new(),
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.saved.push(self.current);
+    }
+
+    pub fn restore(&mut self) {
+        if let Some(t) = self.saved.pop() {
+            self.current = t;
+        }
+    }
+
+    pub fn translate(&mut self, x: f32, y: f32) {
+        self.current = self.current.pre_concat(Transform::from_translate(x, y));
+    }
+
+    pub fn scale_by(&mut self, sx: f32, sy: f32) {
+        self.current = self.current.pre_concat(Transform::from_scale(sx, sy));
+    }
+
+    pub fn rotate(&mut self, radians: f32) {
+        let (sin, cos) = radians.sin_cos();
+        self.current = self
+            .current
+            .pre_concat(Transform::from_row(cos, sin, -sin, cos, 0.0, 0.0));
+    }
+
+    pub fn clear_all(&mut self, color: Color) {
+        self.pixmap.fill(color);
+    }
+
+    pub fn fill(&mut self, path: &Path, color: Color) {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        self.pixmap.fill_path(
+            path,
+            &paint,
+            FillRule::Winding,
+            self.current,
+            self.clips.last(),
+        );
+    }
+
+    pub fn stroke(&mut self, path: &Path, color: Color, stroke: &Stroke) {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        self.pixmap
+            .stroke_path(path, &paint, stroke, self.current, self.clips.last());
+    }
+
+    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
+        if let Some(r) = Rect::from_xywh(x, y, w, h) {
+            self.fill(&PathBuilder::from_rect(r), color);
+        }
+    }
+
+    pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color, stroke: &Stroke) {
+        if let Some(r) = Rect::from_xywh(x, y, w, h) {
+            self.stroke(&PathBuilder::from_rect(r), color, stroke);
+        }
+    }
+
+    pub fn stroke_rect_dashed(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Color,
+        width: f32,
+        dash: Option<&[f32]>,
+    ) {
+        let stroke = Stroke {
+            width,
+            dash: dash.and_then(|d| StrokeDash::new(d.to_vec(), 0.0)),
+            ..Default::default()
+        };
+        self.stroke_rect(x, y, w, h, color, &stroke);
+    }
+
+    pub fn stroke_line(
+        &mut self,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        color: Color,
+        stroke: &Stroke,
+    ) {
+        let mut pb = PathBuilder::new();
+        pb.move_to(x1, y1);
+        pb.line_to(x2, y2);
+        if let Some(p) = pb.finish() {
+            self.stroke(&p, color, stroke);
+        }
+    }
+
+    pub fn fill_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
+        if let Some(p) = round_rect_path(x, y, w, h, r) {
+            self.fill(&p, color);
+        }
+    }
+
+    pub fn stroke_round_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        color: Color,
+        stroke: &Stroke,
+    ) {
+        if let Some(p) = round_rect_path(x, y, w, h, r) {
+            self.stroke(&p, color, stroke);
+        }
+    }
+
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, color: Color) {
+        if let Some(p) = circle_path(cx, cy, r) {
+            self.fill(&p, color);
+        }
+    }
+
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, r: f32, color: Color, stroke: &Stroke) {
+        if let Some(p) = circle_path(cx, cy, r) {
+            self.stroke(&p, color, stroke);
+        }
+    }
+}
+
+pub fn round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+    let r = r.min(w.abs() / 2.0).min(h.abs() / 2.0);
+    if r <= 0.0 {
+        return Rect::from_xywh(x, y, w, h).map(PathBuilder::from_rect);
+    }
+    let k = 0.5522847498307936 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    pb.line_to(x + w, y + h - r);
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+    pb.line_to(x + r, y + h);
+    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.close();
+    pb.finish()
+}
+
+pub fn circle_path(cx: f32, cy: f32, r: f32) -> Option<Path> {
+    let k = 0.5522847498307936 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx + r, cy);
+    pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+    pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+    pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+    pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+    pb.close();
+    pb.finish()
+}
