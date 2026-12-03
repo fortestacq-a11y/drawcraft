@@ -1,3 +1,491 @@
-fn main() {
-    println!("excalidraw-app placeholder");
+mod interaction;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+use excalidraw_core::zindex::ZOrderAction;
+use excalidraw_core::{serialize_scene, DEFAULT_GRID_SIZE, MAX_ZOOM, MIN_ZOOM};
+use excalidraw_render::{InteractiveOverlay, Renderer};
+use interaction::{now_ms, random_id, EditorController, Tool};
+
+const SAMPLE_SCENE_JSON: &str =
+    include_str!("../../excalidraw-core/tests/sample_scene.excalidraw");
+
+struct ExcalidrawDesktopApp {
+    ctrl: EditorController,
+    renderer: Renderer,
+    canvas_texture: Option<egui::TextureHandle>,
+    initial_file: Option<PathBuf>,
+    initialized_viewport: bool,
+    last_click_time: Option<f64>,
+    last_click_pos: Option<egui::Pos2>,
+}
+
+impl ExcalidrawDesktopApp {
+    fn new(initial_file: Option<PathBuf>) -> Self {
+        Self {
+            ctrl: EditorController::new(),
+            renderer: Renderer::new(),
+            canvas_texture: None,
+            initial_file,
+            initialized_viewport: false,
+            last_click_time: None,
+            last_click_pos: None,
+        }
+    }
+
+    fn load_initial_if_needed(&mut self, viewport_w: f32, viewport_h: f32) {
+        if self.initialized_viewport {
+            return;
+        }
+        self.initialized_viewport = true;
+        if let Some(path) = self.initial_file.clone() {
+            match std::fs::read_to_string(&path) {
+                Ok(json) => {
+                    if let Err(err) = self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
+                        self.ctrl.status_message = Some(format!("Open failed: {err}"));
+                    } else {
+                        self.ctrl.status_message = Some(format!("Loaded {}", path.display()));
+                    }
+                }
+                Err(err) => {
+                    self.ctrl.status_message = Some(format!("Read failed: {err}"));
+                }
+            }
+        } else {
+            let _ = self
+                .ctrl
+                .load_scene_str(SAMPLE_SCENE_JSON, viewport_w, viewport_h);
+            self.ctrl.status_message = Some("Loaded sample_scene.excalidraw".to_string());
+        }
+    }
+
+    fn open_file_dialog(&mut self, viewport_w: f32, viewport_h: f32) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Excalidraw", &["excalidraw", "json"])
+            .pick_file()
+        {
+            match std::fs::read_to_string(&path) {
+                Ok(json) => match self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
+                    Ok(()) => {
+                        self.ctrl.status_message = Some(format!("Opened {}", path.display()));
+                    }
+                    Err(e) => {
+                        self.ctrl.status_message = Some(format!("Invalid .excalidraw: {e}"));
+                    }
+                },
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Failed to read file: {e}"));
+                }
+            }
+        }
+    }
+
+    fn save_file_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Excalidraw", &["excalidraw"])
+            .set_file_name("drawing.excalidraw")
+            .save_file()
+        {
+            let json = serialize_scene(&self.ctrl.scene);
+            match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.ctrl.status_message = Some(format!("Saved {}", path.display()));
+                }
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Save failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context, viewport_w: f32, viewport_h: f32) {
+        ctx.input(|i| {
+            let cmd = i.modifiers.ctrl || i.modifiers.command;
+            let shift = i.modifiers.shift;
+            let alt = i.modifiers.alt;
+
+            if cmd && i.key_pressed(egui::Key::O) {
+                // handled outside input closure? Defer via flag if needed; rfd is sync so better outside!
+            }
+            if cmd && i.key_pressed(egui::Key::A) {
+                self.ctrl.scene.select_all();
+            }
+            if cmd && !shift && i.key_pressed(egui::Key::G) {
+                self.ctrl.scene.group_selected(random_id(), now_ms());
+            }
+            if cmd && shift && i.key_pressed(egui::Key::G) {
+                self.ctrl.scene.ungroup_selected(now_ms());
+            }
+            if cmd && i.key_pressed(egui::Key::OpenBracket) {
+                let act = if shift {
+                    ZOrderAction::SendToBack
+                } else {
+                    ZOrderAction::SendBackward
+                };
+                self.ctrl.scene.zindex_action(act);
+            }
+            if cmd && i.key_pressed(egui::Key::CloseBracket) {
+                let act = if shift {
+                    ZOrderAction::BringToFront
+                } else {
+                    ZOrderAction::BringForward
+                };
+                self.ctrl.scene.zindex_action(act);
+            }
+            if cmd && i.key_pressed(egui::Key::Num0) {
+                self.ctrl.scene.camera.zoom = 1.0;
+            }
+            if cmd && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)) {
+                self.ctrl
+                    .scene
+                    .camera
+                    .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
+            }
+            if cmd && i.key_pressed(egui::Key::Minus) {
+                self.ctrl
+                    .scene
+                    .camera
+                    .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
+            }
+            if shift && i.key_pressed(egui::Key::Num1) {
+                if let Some(b) = self.ctrl.scene.content_bounds() {
+                    self.ctrl.scene.camera.zoom_to_rect(b, viewport_w, viewport_h);
+                }
+            }
+            if alt && shift && i.key_pressed(egui::Key::D) {
+                self.ctrl.scene.dark_mode = !self.ctrl.scene.dark_mode;
+            }
+            if cmd && i.key_pressed(egui::Key::Quote) {
+                self.ctrl.scene.grid_mode_enabled = !self.ctrl.scene.grid_mode_enabled;
+            }
+            if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
+                self.ctrl.scene.delete_selected(now_ms());
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                if self.ctrl.scene.editing_group_id.is_some() {
+                    self.ctrl.scene.editing_group_id = None;
+                } else {
+                    self.ctrl.scene.clear_selection();
+                }
+                self.ctrl.active_tool = Tool::Selection;
+            }
+            if !cmd && !alt {
+                if i.key_pressed(egui::Key::V) || i.key_pressed(egui::Key::Num1) {
+                    self.ctrl.active_tool = Tool::Selection;
+                } else if i.key_pressed(egui::Key::H) {
+                    self.ctrl.active_tool = Tool::Hand;
+                } else if i.key_pressed(egui::Key::R) || i.key_pressed(egui::Key::Num2) {
+                    self.ctrl.active_tool = Tool::Rectangle;
+                } else if i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::Num3) {
+                    self.ctrl.active_tool = Tool::Diamond;
+                } else if i.key_pressed(egui::Key::O) || i.key_pressed(egui::Key::Num4) {
+                    self.ctrl.active_tool = Tool::Ellipse;
+                } else if i.key_pressed(egui::Key::Q) {
+                    self.ctrl.tool_locked = !self.ctrl.tool_locked;
+                }
+            }
+        });
+    }
+}
+
+impl eframe::App for ExcalidrawDesktopApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let screen_rect = ctx.screen_rect();
+        let viewport_w = screen_rect.width().max(1.0);
+        let viewport_h = screen_rect.height().max(1.0);
+        let dpr = ctx.pixels_per_point().max(1.0);
+
+        self.load_initial_if_needed(viewport_w, viewport_h);
+
+        // File dialog shortcuts handled outside ctx.input closure
+        let open_pressed = ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::O));
+        let save_pressed = ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::S));
+        if open_pressed {
+            self.open_file_dialog(viewport_w, viewport_h);
+        }
+        if save_pressed {
+            self.save_file_dialog();
+        }
+        self.handle_shortcuts(ctx, viewport_w, viewport_h);
+
+        // Central canvas panel
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+
+                let (space_held, shift, ctrl, alt, middle_down, scroll_delta, zoom_delta, hover_pos, primary_down, primary_released) =
+                    ctx.input(|i| {
+                        (
+                            i.key_down(egui::Key::Space),
+                            i.modifiers.shift,
+                            i.modifiers.ctrl || i.modifiers.command,
+                            i.modifiers.alt,
+                            i.pointer.button_down(egui::PointerButton::Middle),
+                            i.raw_scroll_delta,
+                            i.zoom_delta(),
+                            i.pointer.hover_pos(),
+                            i.pointer.primary_pressed() || i.pointer.button_pressed(egui::PointerButton::Middle),
+                            i.pointer.primary_released() || i.pointer.button_released(egui::PointerButton::Middle),
+                        )
+                    });
+
+                // Zoom / pan from wheel or trackpad
+                if response.hovered() {
+                    if let Some(pos) = hover_pos {
+                        let local = (pos.x - rect.min.x, pos.y - rect.min.y);
+                        if (zoom_delta - 1.0).abs() > 1e-4 {
+                            self.ctrl.scene.camera.zoom_at(zoom_delta as f64, local);
+                        } else if scroll_delta != egui::Vec2::ZERO {
+                            if ctrl {
+                                let factor = (1.0 + scroll_delta.y as f64 * 0.002).clamp(0.5, 2.0);
+                                self.ctrl.scene.camera.zoom_at(factor, local);
+                            } else {
+                                let dx = if shift && scroll_delta.x == 0.0 {
+                                    scroll_delta.y
+                                } else {
+                                    scroll_delta.x
+                                };
+                                let dy = if shift && scroll_delta.x == 0.0 {
+                                    0.0
+                                } else {
+                                    scroll_delta.y
+                                };
+                                self.ctrl.scene.camera.scroll_x +=
+                                    dx as f64 / self.ctrl.scene.camera.zoom;
+                                self.ctrl.scene.camera.scroll_y +=
+                                    dy as f64 / self.ctrl.scene.camera.zoom;
+                            }
+                        }
+                    }
+                }
+
+                if primary_down && response.hovered() {
+                    if let Some(pos) = hover_pos {
+                        let local = (pos.x - rect.min.x, pos.y - rect.min.y);
+                        let now = ctx.input(|i| i.time);
+                        let is_dbl = self.last_click_time.is_some_and(|t| now - t < 0.4)
+                            && self
+                                .last_click_pos
+                                .is_some_and(|p| p.distance(pos) < 6.0);
+                        self.last_click_time = Some(now);
+                        self.last_click_pos = Some(pos);
+
+                        if is_dbl && !middle_down && !space_held {
+                            self.ctrl.pointer_double_click(local);
+                        } else {
+                            self.ctrl
+                                .pointer_down(local, space_held || middle_down, shift, ctrl);
+                        }
+                    }
+                }
+
+                if !matches!(self.ctrl.interaction, interaction::Interaction::None) {
+                    if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+                        let local = (pos.x - rect.min.x, pos.y - rect.min.y);
+                        self.ctrl.pointer_moved(local, shift, alt);
+                    }
+                }
+
+                if primary_released && !matches!(self.ctrl.interaction, interaction::Interaction::None)
+                {
+                    self.ctrl.pointer_up();
+                }
+
+                // Render via excalidraw-render (cached static layer + live interactive overlay)
+                let overlay = InteractiveOverlay {
+                    marquee: self.ctrl.marquee_bounds(),
+                };
+                if let Some(pm) = self
+                    .renderer
+                    .render(&self.ctrl.scene, &overlay, rect.width(), rect.height(), dpr)
+                {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [pm.width() as usize, pm.height() as usize],
+                        pm.data(),
+                    );
+                    let tex = self.canvas_texture.get_or_insert_with(|| {
+                        ctx.load_texture(
+                            "excalidraw_canvas",
+                            image.clone(),
+                            egui::TextureOptions::NEAREST,
+                        )
+                    });
+                    tex.set(image, egui::TextureOptions::NEAREST);
+                    ui.painter().image(
+                        tex.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+            });
+
+        // Floating Top Toolbar Island
+        egui::Area::new(egui::Id::new("top_toolbar"))
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 12.0])
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style())
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.button("Open").clicked() {
+                                self.open_file_dialog(viewport_w, viewport_h);
+                            }
+                            if ui.button("Save").clicked() {
+                                self.save_file_dialog();
+                            }
+                            ui.separator();
+                            for (tool, label) in [
+                                (Tool::Hand, "Hand (H)"),
+                                (Tool::Selection, "Select (V)"),
+                                (Tool::Rectangle, "Rect (R)"),
+                                (Tool::Diamond, "Diamond (D)"),
+                                (Tool::Ellipse, "Ellipse (O)"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.ctrl.active_tool == tool, label)
+                                    .clicked()
+                                {
+                                    self.ctrl.active_tool = tool;
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .selectable_label(self.ctrl.tool_locked, "Lock (Q)")
+                                .clicked()
+                            {
+                                self.ctrl.tool_locked = !self.ctrl.tool_locked;
+                            }
+                            if ui.button("Group").clicked() {
+                                self.ctrl.scene.group_selected(random_id(), now_ms());
+                            }
+                            if ui.button("Ungroup").clicked() {
+                                self.ctrl.scene.ungroup_selected(now_ms());
+                            }
+                            if ui.button("Back").clicked() {
+                                self.ctrl.scene.zindex_action(ZOrderAction::SendBackward);
+                            }
+                            if ui.button("Front").clicked() {
+                                self.ctrl.scene.zindex_action(ZOrderAction::BringForward);
+                            }
+                            ui.separator();
+                            if ui
+                                .selectable_label(self.ctrl.scene.grid_mode_enabled, "Grid")
+                                .clicked()
+                            {
+                                self.ctrl.scene.grid_mode_enabled =
+                                    !self.ctrl.scene.grid_mode_enabled;
+                                if self.ctrl.scene.grid_size <= 0 {
+                                    self.ctrl.scene.grid_size = DEFAULT_GRID_SIZE;
+                                }
+                            }
+                            if ui
+                                .selectable_label(self.ctrl.scene.dark_mode, "Dark")
+                                .clicked()
+                            {
+                                self.ctrl.scene.dark_mode = !self.ctrl.scene.dark_mode;
+                            }
+                        });
+                    });
+            });
+
+        // Bottom-left Zoom & Cache Telemetry Island
+        egui::Area::new(egui::Id::new("bottom_status"))
+            .anchor(egui::Align2::LEFT_BOTTOM, [12.0, -12.0])
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style())
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.button("-").clicked() {
+                                self.ctrl
+                                    .scene
+                                    .camera
+                                    .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                            }
+                            let zoom_pct = (self.ctrl.scene.camera.zoom * 100.0).round() as i32;
+                            if ui.button(format!("{zoom_pct}%")).clicked() {
+                                self.ctrl.scene.camera.zoom =
+                                    1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
+                            }
+                            if ui.button("+").clicked() {
+                                self.ctrl
+                                    .scene
+                                    .camera
+                                    .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                            }
+                            if ui.button("Fit").clicked() {
+                                if let Some(b) = self.ctrl.scene.content_bounds() {
+                                    self.ctrl.scene.camera.zoom_to_rect(b, viewport_w, viewport_h);
+                                }
+                            }
+                            ui.separator();
+                            ui.label(format!(
+                                "sel: {} | static renders: {} | cache hits: {}",
+                                self.ctrl.scene.selected_element_ids.len(),
+                                self.renderer.static_render_count,
+                                self.renderer.static_cache_hits
+                            ));
+                            if let Some(msg) = &self.ctrl.status_message {
+                                ui.separator();
+                                ui.label(msg);
+                            }
+                        });
+                    });
+            });
+    }
+}
+
+fn run_headless_render(input_path: &str, output_path: &str) -> Result<(), String> {
+    let json = std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
+    let mut ctrl = EditorController::new();
+    ctrl.load_scene_str(&json, 1280.0, 800.0)?;
+    let mut renderer = Renderer::new();
+    let pm = renderer
+        .render(&ctrl.scene, &InteractiveOverlay::default(), 1280.0, 800.0, 1.0)
+        .ok_or_else(|| "render failed".to_string())?;
+    pm.save_png(output_path)
+        .map_err(|e| format!("save_png {output_path}: {e}"))?;
+    println!(
+        "Rendered {} elements from {} -> {} (static_renders={}, cache_hits={})",
+        ctrl.scene.elements.len(),
+        input_path,
+        output_path,
+        renderer.static_render_count,
+        renderer.static_cache_hits
+    );
+    Ok(())
+}
+
+fn main() -> eframe::Result<()> {
+    env_logger::init();
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--render") {
+        let input = args.get(2).map(String::as_str).unwrap_or("");
+        let output = args.get(3).map(String::as_str).unwrap_or("out.png");
+        if let Err(e) = run_headless_render(input, output) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    let initial_file = args.get(1).map(PathBuf::from);
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_title("Excalidraw (Pure Rust)"),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Excalidraw (Pure Rust)",
+        native_options,
+        Box::new(|_cc| Ok(Box::new(ExcalidrawDesktopApp::new(initial_file)))),
+    )
 }
