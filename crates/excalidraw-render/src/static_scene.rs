@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use excalidraw_core::{
-    generate_element_shapes, get_element_absolute_coords, is_transparent, Element, FillColorRole,
-    FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
+    build_text_outline_ops, generate_element_shapes, get_element_absolute_coords, get_line_height,
+    is_transparent, Element, FillColorRole, FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
+    TextOutlineOp, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
 };
 use excalidraw_rough::{Op, OpSetKind};
 use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
@@ -42,6 +43,26 @@ impl ShapeCache {
     pub fn paths_for(&mut self, element: &Element) -> &[CachedPathItem] {
         let key = (element.id.clone(), element.version, element.version_nonce);
         self.cache.entry(key).or_insert_with(|| {
+            if element.is_text() {
+                let text = element.text.as_deref().unwrap_or("");
+                if text.is_empty() {
+                    return Vec::new();
+                }
+                let ff = element.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
+                let fs = element.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+                let lh = element.line_height.unwrap_or_else(|| get_line_height(ff));
+                let align = element.text_align.as_deref().unwrap_or("left");
+                let ops = build_text_outline_ops(text, ff, fs, lh, element.width, align);
+                return text_ops_to_path(&ops)
+                    .map(|path| {
+                        vec![CachedPathItem {
+                            kind: CachedOpKind::FreedrawFill,
+                            path,
+                            is_arrowhead: false,
+                        }]
+                    })
+                    .unwrap_or_default();
+            }
             let items = generate_element_shapes(element);
             let mut out = Vec::new();
             for item in items {
@@ -136,6 +157,40 @@ fn freehand_ops_to_path(ops: &[FreehandOp]) -> Option<Path> {
                 }
             }
             FreehandOp::Close => pb.close(),
+        }
+    }
+    pb.finish()
+}
+
+fn text_ops_to_path(ops: &[TextOutlineOp]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    let mut has_cmd = false;
+    for op in ops {
+        match *op {
+            TextOutlineOp::Move(x, y) => {
+                pb.move_to(x, y);
+                has_cmd = true;
+            }
+            TextOutlineOp::Line(x, y) => {
+                if has_cmd {
+                    pb.line_to(x, y);
+                }
+            }
+            TextOutlineOp::Quad(x1, y1, x, y) => {
+                if has_cmd {
+                    pb.quad_to(x1, y1, x, y);
+                }
+            }
+            TextOutlineOp::Cubic(x1, y1, x2, y2, x, y) => {
+                if has_cmd {
+                    pb.cubic_to(x1, y1, x2, y2, x, y);
+                }
+            }
+            TextOutlineOp::Close => {
+                if has_cmd {
+                    pb.close();
+                }
+            }
         }
     }
     pb.finish()

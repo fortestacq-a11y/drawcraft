@@ -9,6 +9,7 @@ pub mod groups;
 pub mod io;
 pub mod scene;
 pub mod shape;
+pub mod text;
 pub mod transform;
 pub mod zindex;
 
@@ -27,4 +28,12 @@ pub use shape::{
     adjust_roughness, generate_element_shape, generate_element_shapes, generate_rough_options,
     get_arrowhead_points, get_curve_path_ops, get_freedraw_outline_points, is_path_a_loop,
     ArrowheadPoints, FillColorRole, FreehandOp, GeneratedShapeItem,
+};
+pub use text::{
+    build_text_outline_ops, get_line_height, get_line_height_in_px, get_line_width,
+    get_text_height, get_text_width, get_vertical_offset, measure_text, normalize_text, wrap_text,
+    TextOutlineOp, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_ASSISTANT,
+    FONT_FAMILY_CASCADIA, FONT_FAMILY_COMIC_SHANNS, FONT_FAMILY_EXCALIFONT,
+    FONT_FAMILY_HELVETICA, FONT_FAMILY_LIBERATION_SANS, FONT_FAMILY_LILITA_ONE,
+    FONT_FAMILY_NUNITO, FONT_FAMILY_VIRGIL,
 };

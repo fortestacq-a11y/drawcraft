@@ -6,6 +6,10 @@ use thiserror::Error;
 use crate::constants::{COLOR_CHARCOAL_BLACK, COLOR_WHITE, DEFAULT_GRID_SIZE, DEFAULT_GRID_STEP};
 use crate::element::{Element, FillStyle, StrokeStyle};
 use crate::scene::Scene;
+use crate::text::{
+    get_line_height, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_TEXT_ALIGN,
+    DEFAULT_VERTICAL_ALIGN,
+};
 
 pub const FILE_TYPE: &str = "excalidraw";
 pub const FORMAT_VERSION: i64 = 2;
@@ -113,6 +117,22 @@ pub fn restore_element(mut el: Element) -> Element {
                 el.width = el.width.max(max_x);
                 el.height = el.height.max(max_y);
             }
+        }
+    }
+    if el.is_text() {
+        let ff = el.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
+        el.font_family = Some(ff);
+        if el.font_size.is_none() {
+            el.font_size = Some(DEFAULT_FONT_SIZE);
+        }
+        if el.line_height.is_none() {
+            el.line_height = Some(get_line_height(ff));
+        }
+        if el.text_align.is_none() {
+            el.text_align = Some(DEFAULT_TEXT_ALIGN.to_string());
+        }
+        if el.vertical_align.is_none() {
+            el.vertical_align = Some(DEFAULT_VERTICAL_ALIGN.to_string());
         }
     }
     // Defensive default check if JSON had explicit defaults
