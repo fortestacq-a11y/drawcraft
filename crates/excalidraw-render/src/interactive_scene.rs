@@ -1,15 +1,18 @@
 use excalidraw_core::{
-    get_element_absolute_coords, get_transform_handles, get_transform_handles_from_coords,
-    Bounds, DEFAULT_TRANSFORM_HANDLE_SPACING, Scene, SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
+    element_center_point, get_element_absolute_coords, get_transform_handles,
+    get_transform_handles_from_coords, Bounds, DEFAULT_TRANSFORM_HANDLE_SPACING, Scene,
+    SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
 };
+use excalidraw_math::point_rotate_rads;
 use tiny_skia::{Color, Stroke};
 
 use crate::color::parse_hex_color;
 use crate::painter::Painter;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct InteractiveOverlay {
     pub marquee: Option<Bounds>,
+    pub editing_linear_element_id: Option<String>,
 }
 
 pub fn render_interactive_scene(
@@ -66,6 +69,27 @@ pub fn render_interactive_scene(
 
         let handles = get_transform_handles(el, scene.camera.zoom);
         draw_handles(painter, &handles, sel_color, zoom);
+
+        if overlay
+            .editing_linear_element_id
+            .as_deref()
+            .is_some_and(|id| id == el.id)
+        {
+            if let Some(pts) = &el.points {
+                let center = element_center_point(el);
+                let white = Color::from_rgba8(255, 255, 255, 255);
+                let stroke = Stroke {
+                    width: 1.5 / zoom,
+                    ..Default::default()
+                };
+                let r = 5.0 / zoom;
+                for p in pts {
+                    let gp = point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
+                    painter.fill_circle(gp[0] as f32, gp[1] as f32, r, white);
+                    painter.stroke_circle(gp[0] as f32, gp[1] as f32, r, sel_color, &stroke);
+                }
+            }
+        }
     } else {
         // Individual dashed outlines for selected elements (matching Excalidraw multi-select)
         let pad = (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.0) as f32 / zoom;

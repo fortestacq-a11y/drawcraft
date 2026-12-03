@@ -33,6 +33,7 @@ fn static_cache_hits_on_interactive_changes_and_renders_sample_scene() {
     scene.selected_element_ids.insert(scene.elements[0].id.clone());
     let overlay_sel = InteractiveOverlay {
         marquee: Some([10.0, 10.0, 150.0, 150.0]),
+        ..Default::default()
     };
     let _pm2 = renderer.render(&scene, &overlay_sel, 800.0, 600.0, 1.0).unwrap();
     assert_eq!(renderer.static_render_count, 1);

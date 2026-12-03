@@ -14,10 +14,10 @@ pub mod transform;
 pub mod zindex;
 
 pub use bounds::{
-    get_common_bounds, get_diamond_points, get_element_absolute_coords, get_element_bounds,
-    get_transform_handles, get_transform_handles_from_coords, hit_test_transform_handles,
-    is_inside_transform_handle, Bounds, TransformHandleDirection, TransformHandleType,
-    TransformHandles,
+    element_center_point, get_common_bounds, get_diamond_points, get_element_absolute_coords,
+    get_element_bounds, get_transform_handles, get_transform_handles_from_coords,
+    hit_test_transform_handles, is_inside_transform_handle, Bounds, TransformHandleDirection,
+    TransformHandleType, TransformHandles,
 };
 pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
 pub use constants::*;

@@ -81,6 +81,41 @@ impl ExcalidrawDesktopApp {
         }
     }
 
+    fn open_image_dialog(&mut self, viewport_w: f32, viewport_h: f32) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+            .pick_file()
+        {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("png")
+                .to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                _ => "image/png",
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    if let Err(err) = self
+                        .ctrl
+                        .insert_image_bytes(mime, &bytes, viewport_w, viewport_h)
+                    {
+                        self.ctrl.status_message = Some(format!("Image error: {err}"));
+                    } else {
+                        self.ctrl.status_message = Some(format!("Inserted {}", path.display()));
+                    }
+                }
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Failed to read image: {e}"));
+                }
+            }
+        }
+    }
+
     fn save_file_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Excalidraw", &["excalidraw"])
@@ -100,14 +135,32 @@ impl ExcalidrawDesktopApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context, viewport_w: f32, viewport_h: f32) {
+        if self.ctrl.editing_text.is_some() {
+            let (esc, commit) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::Enter),
+                )
+            });
+            if esc || commit {
+                self.ctrl.commit_text_edit();
+            }
+            return;
+        }
+
+        let open_image_shortcut = ctx.input(|i| {
+            !(i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt)
+                && i.key_pressed(egui::Key::Num9)
+        });
+        if open_image_shortcut {
+            self.open_image_dialog(viewport_w, viewport_h);
+        }
+
         ctx.input(|i| {
             let cmd = i.modifiers.ctrl || i.modifiers.command;
             let shift = i.modifiers.shift;
             let alt = i.modifiers.alt;
 
-            if cmd && i.key_pressed(egui::Key::O) {
-                // handled outside input closure? Defer via flag if needed; rfd is sync so better outside!
-            }
             if cmd && i.key_pressed(egui::Key::A) {
                 self.ctrl.scene.select_all();
             }
@@ -162,8 +215,15 @@ impl ExcalidrawDesktopApp {
             if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
                 self.ctrl.scene.delete_selected(now_ms());
             }
+            if i.key_pressed(egui::Key::Enter) {
+                self.ctrl.finish_linear_creation();
+                self.ctrl.editing_linear_id = None;
+            }
             if i.key_pressed(egui::Key::Escape) {
-                if self.ctrl.scene.editing_group_id.is_some() {
+                self.ctrl.finish_linear_creation();
+                if self.ctrl.editing_linear_id.is_some() {
+                    self.ctrl.editing_linear_id = None;
+                } else if self.ctrl.scene.editing_group_id.is_some() {
                     self.ctrl.scene.editing_group_id = None;
                 } else {
                     self.ctrl.scene.clear_selection();
@@ -181,6 +241,14 @@ impl ExcalidrawDesktopApp {
                     self.ctrl.active_tool = Tool::Diamond;
                 } else if i.key_pressed(egui::Key::O) || i.key_pressed(egui::Key::Num4) {
                     self.ctrl.active_tool = Tool::Ellipse;
+                } else if i.key_pressed(egui::Key::A) || i.key_pressed(egui::Key::Num5) {
+                    self.ctrl.active_tool = Tool::Arrow;
+                } else if i.key_pressed(egui::Key::L) || i.key_pressed(egui::Key::Num6) {
+                    self.ctrl.active_tool = Tool::Line;
+                } else if i.key_pressed(egui::Key::P) || i.key_pressed(egui::Key::Num7) {
+                    self.ctrl.active_tool = Tool::Freedraw;
+                } else if i.key_pressed(egui::Key::T) || i.key_pressed(egui::Key::Num8) {
+                    self.ctrl.active_tool = Tool::Text;
                 } else if i.key_pressed(egui::Key::Q) {
                     self.ctrl.tool_locked = !self.ctrl.tool_locked;
                 }
@@ -297,6 +365,7 @@ impl eframe::App for ExcalidrawDesktopApp {
                 // Render via excalidraw-render (cached static layer + live interactive overlay)
                 let overlay = InteractiveOverlay {
                     marquee: self.ctrl.marquee_bounds(),
+                    editing_linear_element_id: self.ctrl.editing_linear_id.clone(),
                 };
                 if let Some(pm) = self
                     .renderer
@@ -345,6 +414,10 @@ impl eframe::App for ExcalidrawDesktopApp {
                                 (Tool::Rectangle, "Rect (R)"),
                                 (Tool::Diamond, "Diamond (D)"),
                                 (Tool::Ellipse, "Ellipse (O)"),
+                                (Tool::Arrow, "Arrow (A)"),
+                                (Tool::Line, "Line (L)"),
+                                (Tool::Freedraw, "Draw (P)"),
+                                (Tool::Text, "Text (T)"),
                             ] {
                                 if ui
                                     .selectable_label(self.ctrl.active_tool == tool, label)
@@ -352,6 +425,9 @@ impl eframe::App for ExcalidrawDesktopApp {
                                 {
                                     self.ctrl.active_tool = tool;
                                 }
+                            }
+                            if ui.button("Image (9)").clicked() {
+                                self.open_image_dialog(viewport_w, viewport_h);
                             }
                             ui.separator();
                             if ui
@@ -438,6 +514,47 @@ impl eframe::App for ExcalidrawDesktopApp {
                         });
                     });
             });
+
+        // Floating inline text editor when editing/creating a text element
+        if let Some(state) = self.ctrl.editing_text.clone() {
+            if let Some(el) = self
+                .ctrl
+                .scene
+                .elements
+                .iter()
+                .find(|e| e.id == state.element_id)
+                .cloned()
+            {
+                let (sx, sy) = self.ctrl.scene.camera.scene_to_screen(el.x, el.y);
+                let px_size = (el.font_size.unwrap_or(20.0) * self.ctrl.scene.camera.zoom)
+                    .clamp(10.0, 96.0) as f32;
+                let mut buf = state.buffer;
+                let mut changed = false;
+                egui::Area::new(egui::Id::new("inline_text_editor"))
+                    .fixed_pos([sx, sy])
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::window(ui.style())
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                let resp = ui.add(
+                                    egui::TextEdit::multiline(&mut buf)
+                                        .font(egui::FontId::proportional(px_size))
+                                        .desired_width((el.width as f32 * self.ctrl.scene.camera.zoom as f32).max(160.0))
+                                        .desired_rows(2),
+                                );
+                                resp.request_focus();
+                                if resp.changed() {
+                                    changed = true;
+                                }
+                            });
+                    });
+                if changed {
+                    self.ctrl.update_text_edit(buf);
+                }
+            }
+        }
     }
 }
 
