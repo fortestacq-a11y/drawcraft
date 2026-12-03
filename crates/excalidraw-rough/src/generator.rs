@@ -84,6 +84,12 @@ impl RoughGenerator {
         }
     }
 
+    pub fn circle(&self, x: f64, y: f64, diameter: f64, o: &RoughOptions) -> Drawable {
+        let mut ret = self.ellipse(x, y, diameter, diameter, o);
+        ret.shape = "circle";
+        ret
+    }
+
     pub fn polygon(&self, points: &[Point2], o: &RoughOptions) -> Drawable {
         let mut ctx = RoughContext::new(o.clone());
         let mut sets = Vec::new();

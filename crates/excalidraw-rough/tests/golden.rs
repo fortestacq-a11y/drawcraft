@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use excalidraw_rough::{Drawable, FillStyle, Op, OpSetKind, RoughGenerator, RoughOptions};
+use excalidraw_rough::{
+    get_stroke, Drawable, EasingFn, FillStyle, FreehandInputPoint, Op, OpSetKind, RoughGenerator,
+    RoughOptions, StrokeOptions,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -282,5 +285,89 @@ fn matches_roughjs_4_6_4_golden() {
             },
         ),
         &cases["diamondRounded"],
+    );
+}
+
+fn assert_freehand_matches(name: &str, got: &[[f64; 2]], exp: &[[f64; 2]]) {
+    assert_eq!(
+        got.len(),
+        exp.len(),
+        "{name}: point count mismatch (got {}, exp {})",
+        got.len(),
+        exp.len()
+    );
+    for (i, (g, e)) in got.iter().zip(exp.iter()).enumerate() {
+        assert!(
+            (g[0] - e[0]).abs() < 1e-9 && (g[1] - e[1]).abs() < 1e-9,
+            "{name} pt {i}: got {g:?}, exp {e:?}"
+        );
+    }
+}
+
+#[test]
+fn matches_perfect_freehand_golden() {
+    let cases: HashMap<String, Vec<[f64; 2]>> =
+        serde_json::from_str(include_str!("golden_freehand.json")).unwrap();
+    let opts = |simulate_pressure: bool| StrokeOptions {
+        simulate_pressure,
+        size: 2.0 * 4.25,
+        thinning: 0.6,
+        smoothing: 0.5,
+        streamline: 0.5,
+        easing: EasingFn::EaseOutSine,
+        last: true,
+        ..Default::default()
+    };
+
+    let sim_pts: Vec<FreehandInputPoint> = vec![
+        [0.0, 0.0].into(),
+        [10.0, 5.0].into(),
+        [25.0, 18.0].into(),
+        [50.0, 22.0].into(),
+        [80.0, 12.0].into(),
+        [110.0, 40.0].into(),
+        [130.0, 75.0].into(),
+    ];
+    assert_freehand_matches(
+        "simMulti",
+        &get_stroke(&sim_pts, opts(true)),
+        &cases["simMulti"],
+    );
+
+    let exp_pts: Vec<FreehandInputPoint> = vec![
+        [0.0, 0.0, 0.2].into(),
+        [15.0, 10.0, 0.5].into(),
+        [35.0, 25.0, 0.8].into(),
+        [60.0, 15.0, 0.9].into(),
+        [90.0, 40.0, 0.3].into(),
+    ];
+    assert_freehand_matches(
+        "explicitPressures",
+        &get_stroke(&exp_pts, opts(false)),
+        &cases["explicitPressures"],
+    );
+
+    assert_freehand_matches(
+        "singlePoint",
+        &get_stroke(&[[10.0, 20.0, 0.5].into()], opts(true)),
+        &cases["singlePoint"],
+    );
+    assert_freehand_matches(
+        "twoPoints",
+        &get_stroke(&[[0.0, 0.0].into(), [40.0, 25.0].into()], opts(true)),
+        &cases["twoPoints"],
+    );
+
+    let sharp_pts: Vec<FreehandInputPoint> = vec![
+        [0.0, 0.0].into(),
+        [40.0, 0.0].into(),
+        [70.0, 0.0].into(),
+        [20.0, 40.0].into(),
+        [0.0, 80.0].into(),
+    ];
+    assert_freehand_matches(
+        "sharpTurn",
+        &get_stroke(&sharp_pts, opts(true)),
+        &cases["sharpTurn"],
     );
 }
