@@ -1,11 +1,14 @@
 //! Pure-Rust Excalidraw core model, geometry, scene, transforms, and serialization.
 //! Free of OS-specific dependencies (WASM-compatible).
 
+pub mod binding;
 pub mod bounds;
 pub mod collision;
 pub mod constants;
+pub mod elbow;
 pub mod element;
 pub mod groups;
+pub mod heading;
 pub mod io;
 pub mod scene;
 pub mod shape;
@@ -13,6 +16,10 @@ pub mod text;
 pub mod transform;
 pub mod zindex;
 
+pub use binding::{
+    bind_arrow_endpoint, find_bindable_target, fix_bindings_after_deletion, get_binding_gap,
+    is_bindable_element, max_binding_distance, unbind_arrow_endpoint, update_bound_elements,
+};
 pub use bounds::{
     element_center_point, get_common_bounds, get_diamond_points, get_element_absolute_coords,
     get_element_bounds, get_transform_handles, get_transform_handles_from_coords,

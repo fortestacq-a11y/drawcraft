@@ -1,7 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
+use excalidraw_core::binding::{
+    calculate_fixed_point_for_elbow_arrow_binding,
+    calculate_fixed_point_for_non_elbow_arrow_binding,
+    get_global_fixed_point_for_bindable_element, update_bound_point,
+};
 use excalidraw_core::bounds::{get_element_absolute_coords, get_element_bounds, get_transform_handles};
 use excalidraw_core::collision::{distance_to_element, hit_element_itself};
+use excalidraw_core::elbow::update_elbow_arrow_route;
+use excalidraw_core::element::FixedPointBinding;
 use excalidraw_core::groups::{add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements};
 use excalidraw_core::io::{parse_scene, serialize_scene};
 use excalidraw_core::scene::Scene;
@@ -483,4 +490,242 @@ fn matches_ts_phase3_bound_text_and_arrow_labels_golden() {
     let aep = get_bound_text_position_on_arrow(by_id("arr-elbow"), by_id("t-aelbow"));
     assert_close(aep[0], g.arr_elbow_pos.x, "arrElbowPos.x");
     assert_close(aep[1], g.arr_elbow_pos.y, "arrElbowPos.y");
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenGlobalFixedCase {
+    el_id: String,
+    ratio: [f64; 2],
+    expected: [f64; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenRoutedElbow {
+    global_points: Vec<[f64; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase4Bindings {
+    bindables: Vec<Element>,
+    diamond_moved: Element,
+    global_fixed_tests: Vec<GoldenGlobalFixedCase>,
+    non_elbow_sharp: Element,
+    fp_sharp_start: [f64; 2],
+    fp_sharp_end: [f64; 2],
+    non_elbow_curved: Element,
+    fp_curved_start: [f64; 2],
+    fp_curved_end: [f64; 2],
+    updated_sharp_start_local: [f64; 2],
+    updated_sharp_end_local: [f64; 2],
+    updated_curved_start_local: [f64; 2],
+    elbow_arrow_base: Element,
+    fp_elbow1_start: [f64; 2],
+    fp_elbow1_end: [f64; 2],
+    routed_elbow1: GoldenRoutedElbow,
+    routed_elbow2: GoldenRoutedElbow,
+    routed_elbow_grid: GoldenRoutedElbow,
+}
+
+#[test]
+fn matches_ts_phase4_bindings_and_elbow_golden() {
+    let g: GoldenPhase4Bindings =
+        serde_json::from_str(include_str!("golden_phase4_bindings.json")).unwrap();
+    let by_id = |id: &str| -> &Element { g.bindables.iter().find(|e| e.id == id).unwrap() };
+
+    for tc in &g.global_fixed_tests {
+        let el = by_id(&tc.el_id);
+        let got = get_global_fixed_point_for_bindable_element(tc.ratio, el);
+        assert_close(got[0], tc.expected[0], &format!("globalFixed {}.x", tc.el_id));
+        assert_close(got[1], tc.expected[1], &format!("globalFixed {}.y", tc.el_id));
+    }
+
+    let fp_ss = calculate_fixed_point_for_non_elbow_arrow_binding(
+        &g.non_elbow_sharp,
+        by_id("rect-a"),
+        true,
+        None,
+    );
+    assert_close(fp_ss[0], g.fp_sharp_start[0], "fpSharpStart.x");
+    assert_close(fp_ss[1], g.fp_sharp_start[1], "fpSharpStart.y");
+
+    let fp_se = calculate_fixed_point_for_non_elbow_arrow_binding(
+        &g.non_elbow_sharp,
+        by_id("dia-b"),
+        false,
+        None,
+    );
+    assert_close(fp_se[0], g.fp_sharp_end[0], "fpSharpEnd.x");
+    assert_close(fp_se[1], g.fp_sharp_end[1], "fpSharpEnd.y");
+
+    let fp_cs = calculate_fixed_point_for_non_elbow_arrow_binding(
+        &g.non_elbow_curved,
+        by_id("dia-b"),
+        true,
+        None,
+    );
+    assert_close(fp_cs[0], g.fp_curved_start[0], "fpCurvedStart.x");
+    assert_close(fp_cs[1], g.fp_curved_start[1], "fpCurvedStart.y");
+
+    let fp_ce = calculate_fixed_point_for_non_elbow_arrow_binding(
+        &g.non_elbow_curved,
+        by_id("ell-c"),
+        false,
+        None,
+    );
+    assert_close(fp_ce[0], g.fp_curved_end[0], "fpCurvedEnd.x");
+    assert_close(fp_ce[1], g.fp_curved_end[1], "fpCurvedEnd.y");
+
+    let mut sharp_with_bindings = g.non_elbow_sharp.clone();
+    sharp_with_bindings.start_binding = Some(FixedPointBinding {
+        element_id: "rect-a".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: g.fp_sharp_start,
+        mode: Some("inside".into()),
+    });
+    sharp_with_bindings.end_binding = Some(FixedPointBinding {
+        element_id: "dia-b".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: g.fp_sharp_end,
+        mode: Some("inside".into()),
+    });
+    let mut moved_elements = g.bindables.clone();
+    for el in &mut moved_elements {
+        if el.id == "dia-b" {
+            *el = g.diamond_moved.clone();
+        }
+    }
+
+    let upd_ss = update_bound_point(
+        &sharp_with_bindings,
+        true,
+        by_id("rect-a"),
+        &moved_elements,
+        false,
+    )
+    .unwrap();
+    assert_close(upd_ss[0], g.updated_sharp_start_local[0], "updatedSharpStart.x");
+    assert_close(upd_ss[1], g.updated_sharp_start_local[1], "updatedSharpStart.y");
+
+    let upd_se = update_bound_point(
+        &sharp_with_bindings,
+        false,
+        &g.diamond_moved,
+        &moved_elements,
+        false,
+    )
+    .unwrap();
+    assert_close(upd_se[0], g.updated_sharp_end_local[0], "updatedSharpEnd.x");
+    assert_close(upd_se[1], g.updated_sharp_end_local[1], "updatedSharpEnd.y");
+
+    let mut curved_with_bindings = g.non_elbow_curved.clone();
+    curved_with_bindings.start_binding = Some(FixedPointBinding {
+        element_id: "dia-b".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: g.fp_curved_start,
+        mode: Some("inside".into()),
+    });
+    curved_with_bindings.end_binding = Some(FixedPointBinding {
+        element_id: "ell-c".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: g.fp_curved_end,
+        mode: Some("inside".into()),
+    });
+    let upd_cs = update_bound_point(
+        &curved_with_bindings,
+        true,
+        &g.diamond_moved,
+        &moved_elements,
+        false,
+    )
+    .unwrap();
+    assert_close(upd_cs[0], g.updated_curved_start_local[0], "updatedCurvedStart.x");
+    assert_close(upd_cs[1], g.updated_curved_start_local[1], "updatedCurvedStart.y");
+
+    let fp_e1s = calculate_fixed_point_for_elbow_arrow_binding(
+        &g.elbow_arrow_base,
+        by_id("eb-1"),
+        true,
+        1.0,
+        true,
+    );
+    assert_close(fp_e1s[0], g.fp_elbow1_start[0], "fpElbow1Start.x");
+    assert_close(fp_e1s[1], g.fp_elbow1_start[1], "fpElbow1Start.y");
+
+    let fp_e1e = calculate_fixed_point_for_elbow_arrow_binding(
+        &g.elbow_arrow_base,
+        by_id("eb-2"),
+        false,
+        1.0,
+        true,
+    );
+    assert_close(fp_e1e[0], g.fp_elbow1_end[0], "fpElbow1End.x");
+    assert_close(fp_e1e[1], g.fp_elbow1_end[1], "fpElbow1End.y");
+
+    let assert_route = |name: &str, arrow: &Element, exp: &GoldenRoutedElbow| {
+        let got_pts = arrow.points.as_ref().unwrap();
+        assert_eq!(
+            got_pts.len(),
+            exp.global_points.len(),
+            "{name} point count: got {got_pts:?} at ({}, {}), exp {:?}",
+            arrow.x,
+            arrow.y,
+            exp.global_points
+        );
+        for (i, (lp, ep)) in got_pts.iter().zip(exp.global_points.iter()).enumerate() {
+            let gx = arrow.x + lp[0];
+            let gy = arrow.y + lp[1];
+            assert!((gx - ep[0]).abs() < 0.02, "{name}[{i}].x: got {gx}, exp {}", ep[0]);
+            assert!((gy - ep[1]).abs() < 0.02, "{name}[{i}].y: got {gy}, exp {}", ep[1]);
+        }
+    };
+
+    let mut arr1 = g.elbow_arrow_base.clone();
+    arr1.start_binding = Some(FixedPointBinding {
+        element_id: "eb-1".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: [1.0, 0.5001],
+        mode: Some("orbit".into()),
+    });
+    arr1.end_binding = Some(FixedPointBinding {
+        element_id: "eb-2".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: [0.5001, 0.0],
+        mode: Some("orbit".into()),
+    });
+    update_elbow_arrow_route(&mut arr1, &g.bindables, false, 1.0);
+    assert_route("routedElbow1", &arr1, &g.routed_elbow1);
+
+    let mut arr2 = g.elbow_arrow_base.clone();
+    arr2.start_binding = arr1.start_binding.clone();
+    arr2.end_binding = Some(FixedPointBinding {
+        element_id: "eb-2".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: [0.0, 0.5001],
+        mode: Some("orbit".into()),
+    });
+    update_elbow_arrow_route(&mut arr2, &g.bindables, false, 1.0);
+    assert_route("routedElbow2", &arr2, &g.routed_elbow2);
+
+    let mut arr_grid = g.elbow_arrow_base.clone();
+    arr_grid.points = Some(vec![[0.0, 0.0], [140.0, 5.0]]);
+    arr_grid.start_binding = arr1.start_binding.clone();
+    arr_grid.end_binding = Some(FixedPointBinding {
+        element_id: "eb-close".into(),
+        focus: Some(0.0),
+        gap: Some(0.0),
+        fixed_point: [1.0, 0.5001],
+        mode: Some("orbit".into()),
+    });
+    update_elbow_arrow_route(&mut arr_grid, &g.bindables, false, 1.0);
+    assert_route("routedElbowGrid", &arr_grid, &g.routed_elbow_grid);
 }

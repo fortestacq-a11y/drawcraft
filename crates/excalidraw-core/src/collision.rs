@@ -202,7 +202,7 @@ pub fn is_point_in_element(point: Point, element: &Element) -> bool {
         center,
     );
     let intersector = line_segment(point, other_point);
-    let intersections = intersect_element_with_line_segment(element, intersector);
+    let intersections = intersect_element_with_line_segment(element, intersector, 0.0);
     let mut unique: Vec<Point> = Vec::new();
     for p in intersections {
         if !unique.iter().any(|q| points_equal_default(*q, p)) {
@@ -221,14 +221,22 @@ fn vector_from_point_safe(p: Point, origin: Point) -> [f64; 2] {
     }
 }
 
-fn intersect_element_with_line_segment(element: &Element, seg: LineSegment) -> Vec<Point> {
+pub fn intersect_element_with_line_segment(
+    element: &Element,
+    seg: LineSegment,
+    offset: f64,
+) -> Vec<Point> {
     let center = element_center_point(element);
     match element.kind.as_str() {
         "ellipse" => {
             let ra = point_rotate_rads(seg[0], center, -element.angle);
             let rb = point_rotate_rads(seg[1], center, -element.angle);
             ellipse_segment_intercept_points(
-                ellipse(center, element.width / 2.0, element.height / 2.0),
+                ellipse(
+                    center,
+                    element.width / 2.0 + offset,
+                    element.height / 2.0 + offset,
+                ),
                 line_segment(ra, rb),
             )
             .into_iter()
@@ -239,7 +247,7 @@ fn intersect_element_with_line_segment(element: &Element, seg: LineSegment) -> V
             let ra = point_rotate_rads(seg[0], center, -element.angle);
             let rb = point_rotate_rads(seg[1], center, -element.angle);
             let rot_seg = line_segment(ra, rb);
-            let (sides, corners) = deconstruct_diamond_element(element, 0.0);
+            let (sides, corners) = deconstruct_diamond_element(element, offset);
             collect_intersections(&sides, &corners, rot_seg, center, element.angle)
         }
         "line" | "arrow" => {
@@ -250,7 +258,7 @@ fn intersect_element_with_line_segment(element: &Element, seg: LineSegment) -> V
             let ra = point_rotate_rads(seg[0], center, -element.angle);
             let rb = point_rotate_rads(seg[1], center, -element.angle);
             let rot_seg = line_segment(ra, rb);
-            let (sides, corners) = deconstruct_rectanguloid_element(element, 0.0);
+            let (sides, corners) = deconstruct_rectanguloid_element(element, offset);
             collect_intersections(&sides, &corners, rot_seg, center, element.angle)
         }
     }

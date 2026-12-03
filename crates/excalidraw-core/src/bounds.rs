@@ -355,6 +355,24 @@ fn rotate_rect_corners_bounds(
     bounds_of_points(&pts)
 }
 
+/// Port of `aabbForElement` from `packages/element/src/bounds.ts` with `[top, right, down, left]` offset.
+pub fn aabb_for_element(element: &Element, offset: Option<[f64; 4]>) -> Bounds {
+    let center = element_center_point(element);
+    let b = rotate_rect_corners_bounds(
+        element.x,
+        element.y,
+        element.x + element.width,
+        element.y + element.height,
+        center,
+        element.angle,
+    );
+    if let Some([top, right, down, left]) = offset {
+        [b[0] - left, b[1] - top, b[2] + right, b[3] + down]
+    } else {
+        b
+    }
+}
+
 fn bounds_of_points(pts: &[Point]) -> Bounds {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
