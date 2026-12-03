@@ -1,0 +1,213 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::constants::{COLOR_CHARCOAL_BLACK, COLOR_WHITE, DEFAULT_GRID_SIZE, DEFAULT_GRID_STEP};
+use crate::element::{Element, FillStyle, StrokeStyle};
+use crate::scene::Scene;
+
+pub const FILE_TYPE: &str = "excalidraw";
+pub const FORMAT_VERSION: i64 = 2;
+pub const EXPORT_SOURCE: &str = "excalidraw-rust";
+
+#[derive(Error, Debug)]
+pub enum IoError {
+    #[error("invalid JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported file type: {0}")]
+    UnsupportedType(String),
+    #[error("missing or invalid elements array")]
+    InvalidElements,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BinaryFileData {
+    pub mime_type: String,
+    pub id: String,
+    #[serde(rename = "dataURL")]
+    pub data_url: String,
+    #[serde(default)]
+    pub created: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_retrieved: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedAppState {
+    pub view_background_color: String,
+    pub grid_size: i64,
+    pub grid_step: i64,
+    pub grid_mode_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedScene<'a> {
+    #[serde(rename = "type")]
+    pub kind: &'a str,
+    pub version: i64,
+    pub source: &'a str,
+    pub elements: Vec<&'a Element>,
+    pub app_state: ExportedAppState,
+    pub files: &'a HashMap<String, BinaryFileData>,
+}
+
+pub struct LoadedScene {
+    pub elements: Vec<Element>,
+    pub view_background_color: String,
+    pub dark_mode: bool,
+    pub grid_mode_enabled: bool,
+    pub grid_size: i64,
+    pub grid_step: i64,
+    pub files: HashMap<String, BinaryFileData>,
+}
+
+/// Apply Excalidraw `restoreElement` normalization defaults.
+pub fn restore_element(mut el: Element) -> Element {
+    if el.version == 0 {
+        el.version = 1;
+    }
+    if el.seed == 0 {
+        el.seed = 1;
+    }
+    if el.stroke_color.is_empty() {
+        el.stroke_color = COLOR_CHARCOAL_BLACK.to_string();
+    }
+    if el.background_color.is_empty() {
+        el.background_color = "transparent".to_string();
+    }
+    if el.opacity == 0 {
+        el.opacity = 100;
+    }
+    if el.stroke_width == 0.0 {
+        el.stroke_width = 2.0;
+    }
+    if el.kind == "draw" {
+        el.kind = "freedraw".to_string();
+    }
+    if el.is_linear() || el.is_freedraw() {
+        if let Some(points) = &el.points {
+            if !points.is_empty() {
+                let mut min_x = f64::INFINITY;
+                let mut min_y = f64::INFINITY;
+                for p in points {
+                    min_x = min_x.min(p[0]);
+                    min_y = min_y.min(p[1]);
+                }
+                let normalized: Vec<[f64; 2]> =
+                    points.iter().map(|p| [p[0] - min_x, p[1] - min_y]).collect();
+                let mut max_x = 0.0f64;
+                let mut max_y = 0.0f64;
+                for p in &normalized {
+                    max_x = max_x.max(p[0]);
+                    max_y = max_y.max(p[1]);
+                }
+                el.points = Some(normalized);
+                el.x += min_x;
+                el.y += min_y;
+                el.width = el.width.max(max_x);
+                el.height = el.height.max(max_y);
+            }
+        }
+    }
+    // Defensive default check if JSON had explicit defaults
+    let _ = (FillStyle::Hachure, StrokeStyle::Solid);
+    el
+}
+
+/// Parse `.excalidraw` JSON v2 (or a bare elements JSON array).
+pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
+    let value: serde_json::Value = serde_json::from_str(json)?;
+    let (elements_val, app_state_val, files_val) = if value.is_array() {
+        (value, None, None)
+    } else {
+        if let Some(kind) = value.get("type").and_then(|v| v.as_str()) {
+            if !kind.is_empty() && kind != FILE_TYPE {
+                return Err(IoError::UnsupportedType(kind.to_string()));
+            }
+        }
+        (
+            value
+                .get("elements")
+                .cloned()
+                .ok_or(IoError::InvalidElements)?,
+            value.get("appState").cloned(),
+            value.get("files").cloned(),
+        )
+    };
+
+    if !elements_val.is_array() {
+        return Err(IoError::InvalidElements);
+    }
+    let raw_elements: Vec<Element> = serde_json::from_value(elements_val)?;
+    let elements: Vec<Element> = raw_elements
+        .into_iter()
+        .map(restore_element)
+        .filter(|e| !e.is_deleted)
+        .collect();
+
+    let view_background_color = app_state_val
+        .as_ref()
+        .and_then(|s| s.get("viewBackgroundColor"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(COLOR_WHITE)
+        .to_string();
+    let dark_mode = app_state_val
+        .as_ref()
+        .and_then(|s| s.get("theme"))
+        .and_then(|v| v.as_str())
+        == Some("dark");
+    let grid_mode_enabled = app_state_val
+        .as_ref()
+        .and_then(|s| s.get("gridModeEnabled"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let grid_size = app_state_val
+        .as_ref()
+        .and_then(|s| s.get("gridSize"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(DEFAULT_GRID_SIZE);
+    let grid_step = app_state_val
+        .as_ref()
+        .and_then(|s| s.get("gridStep"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(DEFAULT_GRID_STEP);
+
+    let files: HashMap<String, BinaryFileData> = files_val
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    Ok(LoadedScene {
+        elements,
+        view_background_color,
+        dark_mode,
+        grid_mode_enabled,
+        grid_size,
+        grid_step,
+        files,
+    })
+}
+
+pub fn serialize_scene(scene: &Scene) -> String {
+    let elements: Vec<&Element> = scene.elements.iter().filter(|e| !e.is_deleted).collect();
+    let exported = ExportedScene {
+        kind: FILE_TYPE,
+        version: FORMAT_VERSION,
+        source: EXPORT_SOURCE,
+        elements,
+        app_state: ExportedAppState {
+            view_background_color: scene.view_background_color.clone(),
+            grid_size: scene.grid_size,
+            grid_step: scene.grid_step,
+            grid_mode_enabled: scene.grid_mode_enabled,
+            theme: Some(if scene.dark_mode { "dark" } else { "light" }.to_string()),
+        },
+        files: &scene.files,
+    };
+    serde_json::to_string_pretty(&exported).unwrap_or_default()
+}
