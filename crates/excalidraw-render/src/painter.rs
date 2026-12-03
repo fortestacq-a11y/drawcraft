@@ -1,5 +1,6 @@
 use tiny_skia::{
-    Color, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform,
+    BlendMode, Color, FillRule, FilterQuality, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    Rect, Stroke, StrokeDash, Transform,
 };
 
 pub struct Painter<'a> {
@@ -43,6 +44,70 @@ impl<'a> Painter<'a> {
         self.current = self
             .current
             .pre_concat(Transform::from_row(cos, sin, -sin, cos, 0.0, 0.0));
+    }
+
+    pub fn push_clip_path(&mut self, path: &Path) -> bool {
+        let mut mask = match Mask::new(self.pixmap.width(), self.pixmap.height()) {
+            Some(m) => m,
+            None => return false,
+        };
+        mask.fill_path(path, FillRule::Winding, true, self.current);
+        if let Some(prev) = self.clips.last() {
+            for (d, p) in mask.data_mut().iter_mut().zip(prev.data().iter()) {
+                *d = ((*d as u16 * *p as u16) / 255) as u8;
+            }
+        }
+        self.clips.push(mask);
+        true
+    }
+
+    pub fn push_clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        if let Some(r) = Rect::from_xywh(x, y, w, h) {
+            self.push_clip_path(&PathBuilder::from_rect(r))
+        } else {
+            false
+        }
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
+
+    pub fn draw_pixmap(
+        &mut self,
+        src: &Pixmap,
+        dest_x: f32,
+        dest_y: f32,
+        dest_w: f32,
+        dest_h: f32,
+        crop: Option<(f32, f32, f32, f32)>,
+        opacity: f32,
+    ) {
+        if dest_w.abs() <= 0.0 || dest_h.abs() <= 0.0 || src.width() == 0 || src.height() == 0 {
+            return;
+        }
+        let (cx, cy, cw, ch) = crop.unwrap_or((0.0, 0.0, src.width() as f32, src.height() as f32));
+        if cw <= 0.0 || ch <= 0.0 {
+            return;
+        }
+        let sx = dest_w / cw;
+        let sy = dest_h / ch;
+        let xform = self
+            .current
+            .pre_concat(Transform::from_translate(dest_x - cx * sx, dest_y - cy * sy))
+            .pre_concat(Transform::from_scale(sx, sy));
+
+        let clipped = self.push_clip_rect(dest_x, dest_y, dest_w, dest_h);
+        let paint = PixmapPaint {
+            opacity,
+            blend_mode: BlendMode::SourceOver,
+            quality: FilterQuality::Bilinear,
+        };
+        self.pixmap
+            .draw_pixmap(0, 0, src.as_ref(), &paint, xform, self.clips.last());
+        if clipped {
+            self.pop_clip();
+        }
     }
 
     pub fn clear_all(&mut self, color: Color) {

@@ -1,5 +1,9 @@
-use excalidraw_core::{parse_scene, Scene};
-use excalidraw_render::{InteractiveOverlay, Renderer};
+use excalidraw_core::{
+    measure_text, parse_scene, BinaryFileData, Element, ImageCrop, Roundness, RoundnessType,
+    Scene, DEFAULT_FONT_FAMILY,
+};
+use excalidraw_render::{encode_data_url, InteractiveOverlay, Renderer};
+use tiny_skia::{Color, Pixmap};
 
 #[test]
 fn static_cache_hits_on_interactive_changes_and_renders_sample_scene() {
@@ -44,4 +48,161 @@ fn static_cache_hits_on_interactive_changes_and_renders_sample_scene() {
     scene.bump_static_revision();
     let _pm4 = renderer.render(&scene, &overlay_sel, 800.0, 600.0, 1.0).unwrap();
     assert_eq!(renderer.static_render_count, 3);
+}
+
+#[test]
+fn renders_phase2_elements_linear_freedraw_text_and_image() {
+    // Build a 16x16 red+blue PNG in memory
+    let mut img_pm = Pixmap::new(16, 16).unwrap();
+    for y in 0..16 {
+        for x in 0..16 {
+            let color = if x < 8 {
+                Color::from_rgba8(220, 40, 40, 255)
+            } else {
+                Color::from_rgba8(40, 90, 220, 255)
+            };
+            img_pm.pixels_mut()[y * 16 + x] = color.premultiply().to_color_u8();
+        }
+    }
+    let png_bytes = img_pm.encode_png().unwrap();
+    let data_url = encode_data_url("image/png", &png_bytes);
+
+    let mut scene = Scene::new();
+    scene.files.insert(
+        "file-1".into(),
+        BinaryFileData {
+            mime_type: "image/png".into(),
+            id: "file-1".into(),
+            data_url,
+            created: 1,
+            last_retrieved: None,
+        },
+    );
+
+    // 1. Line
+    scene.elements.push(Element {
+        id: "l1".into(),
+        kind: "line".into(),
+        x: 40.0,
+        y: 40.0,
+        width: 120.0,
+        height: 40.0,
+        stroke_color: "#1971c2".into(),
+        points: Some(vec![[0.0, 0.0], [60.0, 40.0], [120.0, 0.0]]),
+        roundness: Some(Roundness {
+            kind: RoundnessType::ProportionalRadius,
+            value: None,
+        }),
+        ..Default::default()
+    });
+
+    // 2. Arrow
+    scene.elements.push(Element {
+        id: "a1".into(),
+        kind: "arrow".into(),
+        x: 40.0,
+        y: 120.0,
+        width: 140.0,
+        height: 30.0,
+        stroke_color: "#e03131".into(),
+        points: Some(vec![[0.0, 0.0], [140.0, 30.0]]),
+        end_arrowhead: Some("triangle".into()),
+        ..Default::default()
+    });
+
+    // 3. Freedraw
+    scene.elements.push(Element {
+        id: "f1".into(),
+        kind: "freedraw".into(),
+        x: 220.0,
+        y: 40.0,
+        width: 80.0,
+        height: 60.0,
+        stroke_color: "#2f9e44".into(),
+        points: Some(vec![
+            [0.0, 0.0],
+            [20.0, 15.0],
+            [45.0, 10.0],
+            [70.0, 45.0],
+            [80.0, 60.0],
+        ]),
+        simulate_pressure: Some(true),
+        ..Default::default()
+    });
+
+    // 4. Text
+    let (tw, th) = measure_text("Phase 2 Text!", DEFAULT_FONT_FAMILY, 24.0, 1.25);
+    scene.elements.push(Element {
+        id: "t1".into(),
+        kind: "text".into(),
+        x: 40.0,
+        y: 200.0,
+        width: tw,
+        height: th,
+        stroke_color: "#1e1e1e".into(),
+        text: Some("Phase 2 Text!".into()),
+        font_family: Some(DEFAULT_FONT_FAMILY),
+        font_size: Some(24.0),
+        line_height: Some(1.25),
+        text_align: Some("left".into()),
+        ..Default::default()
+    });
+
+    // 5. Image with horizontal flip + crop right half (blue side) + roundness
+    scene.elements.push(Element {
+        id: "i1".into(),
+        kind: "image".into(),
+        x: 240.0,
+        y: 160.0,
+        width: 80.0,
+        height: 80.0,
+        file_id: Some("file-1".into()),
+        status: Some("saved".into()),
+        scale: Some([-1.0, 1.0]),
+        crop: Some(ImageCrop {
+            x: 8.0,
+            y: 0.0,
+            width: 8.0,
+            height: 16.0,
+            natural_width: 16.0,
+            natural_height: 16.0,
+        }),
+        roundness: Some(Roundness {
+            kind: RoundnessType::AdaptiveRadius,
+            value: None,
+        }),
+        ..Default::default()
+    });
+
+    // 6. Image placeholder
+    scene.elements.push(Element {
+        id: "i2".into(),
+        kind: "image".into(),
+        x: 360.0,
+        y: 160.0,
+        width: 80.0,
+        height: 80.0,
+        file_id: Some("missing-file".into()),
+        status: Some("pending".into()),
+        ..Default::default()
+    });
+
+    let mut renderer = Renderer::new();
+    let pm = renderer
+        .render(&scene, &InteractiveOverlay::default(), 520.0, 320.0, 1.0)
+        .unwrap();
+
+    // Sample center of cropped blue image (x=280, y=200): must be bluish (B > 180, R < 80)
+    let center_px = pm.pixels()[200 * 520 + 280];
+    assert!(
+        center_px.blue() > 180 && center_px.red() < 80,
+        "expected cropped blue pixel at (280,200), got {center_px:?}"
+    );
+
+    // Sample center of placeholder image (x=400, y=200): non-white gray/icon
+    let ph_px = pm.pixels()[200 * 520 + 400];
+    assert!(
+        ph_px.red() < 245 && ph_px.green() < 245 && ph_px.blue() < 245,
+        "expected placeholder pixel at (400,200), got {ph_px:?}"
+    );
 }

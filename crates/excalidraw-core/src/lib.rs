@@ -21,7 +21,7 @@ pub use bounds::{
 };
 pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
 pub use constants::*;
-pub use element::{is_transparent, Element, FillStyle, Roundness, RoundnessType, StrokeStyle};
+pub use element::{is_transparent, Element, FillStyle, ImageCrop, Roundness, RoundnessType, StrokeStyle};
 pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
 pub use scene::{Camera, Scene};
 pub use shape::{

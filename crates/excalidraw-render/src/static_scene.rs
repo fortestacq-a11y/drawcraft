@@ -9,7 +9,8 @@ use excalidraw_rough::{Op, OpSetKind};
 use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
 
 use crate::color::{apply_dark_mode_filter, parse_hex_color, with_alpha};
-use crate::painter::Painter;
+use crate::image_cache::ImageCache;
+use crate::painter::{round_rect_path, Painter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CachedOpKind {
@@ -200,6 +201,7 @@ pub fn render_static_scene(
     painter: &mut Painter,
     scene: &Scene,
     shape_cache: &mut ShapeCache,
+    image_cache: &mut ImageCache,
     logical_width: f32,
     logical_height: f32,
 ) {
@@ -226,7 +228,7 @@ pub fn render_static_scene(
         if el.is_deleted {
             continue;
         }
-        draw_element(painter, el, shape_cache, scene.dark_mode, bg);
+        draw_element(painter, el, scene, shape_cache, image_cache, scene.dark_mode, bg);
     }
 
     painter.restore();
@@ -282,7 +284,9 @@ fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f3
 fn draw_element(
     painter: &mut Painter,
     element: &Element,
+    scene: &Scene,
     shape_cache: &mut ShapeCache,
+    image_cache: &mut ImageCache,
     dark_mode: bool,
     canvas_bg: Color,
 ) {
@@ -304,7 +308,20 @@ fn draw_element(
     if element.angle != 0.0 {
         painter.rotate(element.angle as f32);
     }
+    if element.is_image() {
+        if let Some([sx, sy]) = element.scale {
+            if (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6 {
+                painter.scale_by(sx as f32, sy as f32);
+            }
+        }
+    }
     painter.translate(-shift_x, -shift_y);
+
+    if element.is_image() {
+        draw_image_element(painter, element, scene, image_cache, dark_mode, alpha);
+        painter.restore();
+        return;
+    }
 
     if element.is_frame_like() {
         let stroke = Stroke {
@@ -414,4 +431,105 @@ fn draw_element(
     }
 
     painter.restore();
+}
+
+fn draw_image_element(
+    painter: &mut Painter,
+    element: &Element,
+    scene: &Scene,
+    image_cache: &mut ImageCache,
+    dark_mode: bool,
+    alpha: f32,
+) {
+    let w = element.width as f32;
+    let h = element.height as f32;
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+
+    let cached = element
+        .file_id
+        .as_deref()
+        .filter(|_| element.status.as_deref() != Some("error"))
+        .and_then(|fid| image_cache.get_or_decode(fid, &scene.files));
+
+    if let Some(entry) = cached {
+        let mut clipped_round = false;
+        if element.roundness.is_some() {
+            let r = element.corner_radius(element.width.min(element.height)) as f32;
+            if r > 0.0 {
+                if let Some(path) = round_rect_path(0.0, 0.0, w, h, r) {
+                    clipped_round = painter.push_clip_path(&path);
+                }
+            }
+        }
+        let crop = element
+            .crop
+            .as_ref()
+            .map(|c| (c.x as f32, c.y as f32, c.width as f32, c.height as f32));
+        painter.draw_pixmap(&entry.pixmap, 0.0, 0.0, w, h, crop, alpha);
+        if clipped_round {
+            painter.pop_clip();
+        }
+    } else {
+        draw_image_placeholder(painter, w, h, dark_mode, alpha);
+    }
+}
+
+fn draw_image_placeholder(
+    painter: &mut Painter,
+    w: f32,
+    h: f32,
+    dark_mode: bool,
+    alpha: f32,
+) {
+    let bg = if dark_mode {
+        Color::from_rgba8(0x2e, 0x2e, 0x2e, 255)
+    } else {
+        Color::from_rgba8(0xe7, 0xe7, 0xe7, 255)
+    };
+    painter.fill_rect(0.0, 0.0, w, h, with_alpha(bg, alpha));
+
+    let min_dim = w.min(h);
+    let icon_size = min_dim.min((min_dim * 0.4).min(100.0));
+    if icon_size < 4.0 {
+        return;
+    }
+    let ix = w / 2.0 - icon_size / 2.0;
+    let iy = h / 2.0 - icon_size / 2.0;
+    let fg = if dark_mode {
+        Color::from_rgba8(0x75, 0x75, 0x75, 255)
+    } else {
+        Color::from_rgba8(0xa5, 0xa5, 0xa5, 255)
+    };
+    let stroke = Stroke {
+        width: (icon_size * 0.08).max(1.5),
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    };
+    painter.stroke_round_rect(
+        ix,
+        iy,
+        icon_size,
+        icon_size,
+        icon_size * 0.12,
+        with_alpha(fg, alpha),
+        &stroke,
+    );
+    let mut pb = PathBuilder::new();
+    pb.move_to(ix + icon_size * 0.18, iy + icon_size * 0.78);
+    pb.line_to(ix + icon_size * 0.42, iy + icon_size * 0.48);
+    pb.line_to(ix + icon_size * 0.60, iy + icon_size * 0.66);
+    pb.line_to(ix + icon_size * 0.72, iy + icon_size * 0.54);
+    pb.line_to(ix + icon_size * 0.84, iy + icon_size * 0.78);
+    if let Some(mountain) = pb.finish() {
+        painter.stroke(&mountain, with_alpha(fg, alpha), &stroke);
+    }
+    painter.fill_circle(
+        ix + icon_size * 0.34,
+        iy + icon_size * 0.32,
+        icon_size * 0.07,
+        with_alpha(fg, alpha),
+    );
 }

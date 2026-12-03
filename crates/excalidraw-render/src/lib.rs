@@ -2,6 +2,7 @@
 //! Free of OS-specific dependencies (WASM-compatible).
 
 pub mod color;
+pub mod image_cache;
 pub mod interactive_scene;
 pub mod painter;
 pub mod static_scene;
@@ -9,6 +10,9 @@ pub mod static_scene;
 use excalidraw_core::Scene;
 use tiny_skia::Pixmap;
 
+pub use image_cache::{
+    decode_binary_file, decode_data_url_bytes, decode_raster_bytes, encode_data_url, ImageCache,
+};
 pub use interactive_scene::InteractiveOverlay;
 use interactive_scene::render_interactive_scene;
 use painter::Painter;
@@ -50,6 +54,7 @@ impl StaticCacheKey {
 /// 2. Live interactive overlay (`selection`, `handles`, `marquee`) composited on top.
 pub struct Renderer {
     shape_cache: ShapeCache,
+    image_cache: ImageCache,
     static_cache_key: Option<StaticCacheKey>,
     static_pixmap: Option<Pixmap>,
     composite_pixmap: Option<Pixmap>,
@@ -67,6 +72,7 @@ impl Renderer {
     pub fn new() -> Self {
         Self {
             shape_cache: ShapeCache::new(),
+            image_cache: ImageCache::new(),
             static_cache_key: None,
             static_pixmap: None,
             composite_pixmap: None,
@@ -112,7 +118,14 @@ impl Renderer {
             }
             if let Some(static_pm) = self.static_pixmap.as_mut() {
                 let mut painter = Painter::new(static_pm, dpr);
-                render_static_scene(&mut painter, scene, &mut self.shape_cache, logical_w, logical_h);
+                render_static_scene(
+                    &mut painter,
+                    scene,
+                    &mut self.shape_cache,
+                    &mut self.image_cache,
+                    logical_w,
+                    logical_h,
+                );
                 self.static_cache_key = Some(key);
                 self.static_render_count += 1;
             }
