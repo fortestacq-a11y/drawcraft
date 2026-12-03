@@ -69,6 +69,34 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Cuts an axis-aligned rectangular `hole` out of an `outer` clipping rectangle
+    /// using the even-odd fill rule (matches Excalidraw arrow label gap clipping).
+    pub fn push_even_odd_hole_clip(&mut self, outer: [f32; 4], hole: [f32; 4]) -> bool {
+        let mut pb = PathBuilder::new();
+        let Some(ro) = Rect::from_xywh(outer[0], outer[1], outer[2], outer[3]) else {
+            return false;
+        };
+        pb.push_rect(ro);
+        if let Some(rh) = Rect::from_xywh(hole[0], hole[1], hole[2], hole[3]) {
+            pb.push_rect(rh);
+        }
+        let Some(path) = pb.finish() else {
+            return false;
+        };
+        let mut mask = match Mask::new(self.pixmap.width(), self.pixmap.height()) {
+            Some(m) => m,
+            None => return false,
+        };
+        mask.fill_path(&path, FillRule::EvenOdd, true, self.current);
+        if let Some(prev) = self.clips.last() {
+            for (d, p) in mask.data_mut().iter_mut().zip(prev.data().iter()) {
+                *d = ((*d as u16 * *p as u16) / 255) as u8;
+            }
+        }
+        self.clips.push(mask);
+        true
+    }
+
     pub fn pop_clip(&mut self) {
         self.clips.pop();
     }

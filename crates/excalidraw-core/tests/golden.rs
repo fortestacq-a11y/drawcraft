@@ -13,6 +13,10 @@ use excalidraw_core::transform::{
     resize_multiple_elements_from_pointer, resize_single_element_from_pointer,
     rotate_multiple_elements, rotate_single_element, OriginalElements,
 };
+use excalidraw_core::text::{
+    compute_bound_text_position, get_bound_text_max_width, get_bound_text_position_on_arrow,
+    get_container_coords,
+};
 use excalidraw_core::zindex::ZOrderAction;
 use excalidraw_core::{Element, TransformHandleDirection};
 use excalidraw_rough::{Op, OpSetKind};
@@ -400,4 +404,83 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
             );
         }
     }
+}
+
+#[derive(Deserialize)]
+struct GoldenXY {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase3Labels {
+    elements: Vec<Element>,
+    rect_pos: GoldenXY,
+    rect_coords: GoldenXY,
+    rect_max_w: f64,
+    dia_pos: GoldenXY,
+    dia_coords: GoldenXY,
+    dia_max_w: f64,
+    ell_pos: GoldenXY,
+    ell_coords: GoldenXY,
+    ell_max_w: f64,
+    arr_sharp_pos: GoldenXY,
+    arr_curved_pos: GoldenXY,
+    arr_elbow_pos: GoldenXY,
+}
+
+#[test]
+fn matches_ts_phase3_bound_text_and_arrow_labels_golden() {
+    let g: GoldenPhase3Labels =
+        serde_json::from_str(include_str!("golden_phase3_labels.json")).unwrap();
+    let by_id = |id: &str| -> &Element { g.elements.iter().find(|e| e.id == id).unwrap() };
+
+    let rp = compute_bound_text_position(by_id("rect-c"), by_id("t-rect"));
+    let rc = get_container_coords(by_id("rect-c"));
+    assert_close(rp[0], g.rect_pos.x, "rectPos.x");
+    assert_close(rp[1], g.rect_pos.y, "rectPos.y");
+    assert_close(rc[0], g.rect_coords.x, "rectCoords.x");
+    assert_close(rc[1], g.rect_coords.y, "rectCoords.y");
+    assert_close(
+        get_bound_text_max_width(by_id("rect-c"), Some(by_id("t-rect"))),
+        g.rect_max_w,
+        "rectMaxW",
+    );
+
+    let dp = compute_bound_text_position(by_id("dia-c"), by_id("t-dia"));
+    let dc = get_container_coords(by_id("dia-c"));
+    assert_close(dp[0], g.dia_pos.x, "diaPos.x");
+    assert_close(dp[1], g.dia_pos.y, "diaPos.y");
+    assert_close(dc[0], g.dia_coords.x, "diaCoords.x");
+    assert_close(dc[1], g.dia_coords.y, "diaCoords.y");
+    assert_close(
+        get_bound_text_max_width(by_id("dia-c"), Some(by_id("t-dia"))),
+        g.dia_max_w,
+        "diaMaxW",
+    );
+
+    let ep = compute_bound_text_position(by_id("ell-c"), by_id("t-ell"));
+    let ec = get_container_coords(by_id("ell-c"));
+    assert_close(ep[0], g.ell_pos.x, "ellPos.x");
+    assert_close(ep[1], g.ell_pos.y, "ellPos.y");
+    assert_close(ec[0], g.ell_coords.x, "ellCoords.x");
+    assert_close(ec[1], g.ell_coords.y, "ellCoords.y");
+    assert_close(
+        get_bound_text_max_width(by_id("ell-c"), Some(by_id("t-ell"))),
+        g.ell_max_w,
+        "ellMaxW",
+    );
+
+    let asp = get_bound_text_position_on_arrow(by_id("arr-sharp"), by_id("t-asharp"));
+    assert_close(asp[0], g.arr_sharp_pos.x, "arrSharpPos.x");
+    assert_close(asp[1], g.arr_sharp_pos.y, "arrSharpPos.y");
+
+    let acp = get_bound_text_position_on_arrow(by_id("arr-curved"), by_id("t-acurved"));
+    assert_close(acp[0], g.arr_curved_pos.x, "arrCurvedPos.x");
+    assert_close(acp[1], g.arr_curved_pos.y, "arrCurvedPos.y");
+
+    let aep = get_bound_text_position_on_arrow(by_id("arr-elbow"), by_id("t-aelbow"));
+    assert_close(aep[0], g.arr_elbow_pos.x, "arrElbowPos.x");
+    assert_close(aep[1], g.arr_elbow_pos.y, "arrElbowPos.y");
 }

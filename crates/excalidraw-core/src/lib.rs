@@ -21,7 +21,10 @@ pub use bounds::{
 };
 pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
 pub use constants::*;
-pub use element::{is_transparent, Element, FillStyle, ImageCrop, Roundness, RoundnessType, StrokeStyle};
+pub use element::{
+    is_transparent, BoundElement, Element, FillStyle, FixedPointBinding, ImageCrop, Roundness,
+    RoundnessType, StrokeStyle,
+};
 pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
 pub use scene::{Camera, Scene};
 pub use shape::{
@@ -30,10 +33,14 @@ pub use shape::{
     ArrowheadPoints, FillColorRole, FreehandOp, GeneratedShapeItem,
 };
 pub use text::{
-    build_text_outline_ops, get_line_height, get_line_height_in_px, get_line_width,
-    get_text_height, get_text_width, get_vertical_offset, measure_text, normalize_text, wrap_text,
-    TextOutlineOp, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_ASSISTANT,
-    FONT_FAMILY_CASCADIA, FONT_FAMILY_COMIC_SHANNS, FONT_FAMILY_EXCALIFONT,
-    FONT_FAMILY_HELVETICA, FONT_FAMILY_LIBERATION_SANS, FONT_FAMILY_LILITA_ONE,
-    FONT_FAMILY_NUNITO, FONT_FAMILY_VIRGIL,
+    build_text_outline_ops, compute_bound_text_position, get_bound_text_element,
+    get_bound_text_element_id, get_bound_text_max_height, get_bound_text_max_width,
+    get_bound_text_position_on_arrow, get_container_coords, get_container_element, get_line_height,
+    get_line_height_in_px, get_line_width, get_path_parameter_at_point,
+    get_point_at_path_parameter, get_text_height, get_text_width, get_vertical_offset,
+    is_valid_text_container, measure_text, normalize_text, update_bound_text_for_container,
+    wrap_text, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_BOUND_TEXT_LABEL_POSITION,
+    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_ASSISTANT, FONT_FAMILY_CASCADIA,
+    FONT_FAMILY_COMIC_SHANNS, FONT_FAMILY_EXCALIFONT, FONT_FAMILY_HELVETICA,
+    FONT_FAMILY_LIBERATION_SANS, FONT_FAMILY_LILITA_ONE, FONT_FAMILY_NUNITO, FONT_FAMILY_VIRGIL,
 };

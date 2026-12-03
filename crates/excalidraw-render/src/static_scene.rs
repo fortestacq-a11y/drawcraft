@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
 use excalidraw_core::{
-    build_text_outline_ops, generate_element_shapes, get_element_absolute_coords, get_line_height,
-    is_transparent, Element, FillColorRole, FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
-    TextOutlineOp, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    build_text_outline_ops, generate_element_shapes, get_bound_text_element,
+    get_bound_text_position_on_arrow, get_container_element, get_element_absolute_coords,
+    get_line_height, is_transparent, Element, FillColorRole, FreehandOp, GeneratedShapeItem, Scene,
+    StrokeStyle, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
 };
 use excalidraw_rough::{Op, OpSetKind};
 use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
@@ -295,18 +296,68 @@ fn draw_element(
         return;
     }
 
+    // Arrow labels derive their global top-left from their container arrow, with angle = 0.
+    let (eff_x, eff_y, eff_angle) = if element.is_text() {
+        if let Some(container) = get_container_element(element, &scene.elements) {
+            if container.is_arrow() {
+                let [lx, ly] = get_bound_text_position_on_arrow(container, element);
+                (lx, ly, 0.0)
+            } else {
+                (element.x, element.y, element.angle)
+            }
+        } else {
+            (element.x, element.y, element.angle)
+        }
+    } else {
+        (element.x, element.y, element.angle)
+    };
+
+    // Cut an even-odd label hole out of an arrow shaft if this arrow has a bound text label.
+    let arrow_label_clipped = if element.is_arrow() {
+        if let Some(label) = get_bound_text_element(element, &scene.elements) {
+            let [lx, ly] = get_bound_text_position_on_arrow(element, label);
+            let pad = BOUND_TEXT_PADDING as f32;
+            let [ax1, ay1, ax2, ay2, _, _] = get_element_absolute_coords(element);
+            let outer_half = (ax2 - ax1).abs().max((ay2 - ay1).abs()) as f32 + 200.0;
+            let acx = ((ax1 + ax2) / 2.0) as f32;
+            let acy = ((ay1 + ay2) / 2.0) as f32;
+            painter.push_even_odd_hole_clip(
+                [acx - outer_half, acy - outer_half, outer_half * 2.0, outer_half * 2.0],
+                [
+                    lx as f32 - pad,
+                    ly as f32 - pad,
+                    label.width as f32 + pad * 2.0,
+                    label.height as f32 + pad * 2.0,
+                ],
+            )
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     // Center-origin rotation matching Excalidraw's renderElement.ts:
-    // cx = (x1 + x2) / 2, cy = (y1 + y2) / 2
-    // shiftX = (x2 - x1) / 2 - (element.x - x1)
-    // shiftY = (y2 - y1) / 2 - (element.y - y1)
-    let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(element);
-    let shift_x = ((x2 - x1) / 2.0 - (element.x - x1)) as f32;
-    let shift_y = ((y2 - y1) / 2.0 - (element.y - y1)) as f32;
+    let [x1, y1, x2, y2, cx, cy] =
+        if element.is_text() && (eff_x != element.x || eff_y != element.y) {
+        [
+            eff_x,
+            eff_y,
+            eff_x + element.width,
+            eff_y + element.height,
+            eff_x + element.width / 2.0,
+            eff_y + element.height / 2.0,
+        ]
+    } else {
+        get_element_absolute_coords(element)
+    };
+    let shift_x = ((x2 - x1) / 2.0 - (eff_x - x1)) as f32;
+    let shift_y = ((y2 - y1) / 2.0 - (eff_y - y1)) as f32;
 
     painter.save();
     painter.translate(cx as f32, cy as f32);
-    if element.angle != 0.0 {
-        painter.rotate(element.angle as f32);
+    if eff_angle != 0.0 {
+        painter.rotate(eff_angle as f32);
     }
     if element.is_image() {
         if let Some([sx, sy]) = element.scale {
@@ -431,6 +482,9 @@ fn draw_element(
     }
 
     painter.restore();
+    if arrow_label_clipped {
+        painter.pop_clip();
+    }
 }
 
 fn draw_image_element(

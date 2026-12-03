@@ -1,6 +1,6 @@
 use excalidraw_core::{
-    measure_text, parse_scene, BinaryFileData, Element, ImageCrop, Roundness, RoundnessType,
-    Scene, DEFAULT_FONT_FAMILY,
+    measure_text, parse_scene, BinaryFileData, BoundElement, Element, ImageCrop, Roundness,
+    RoundnessType, Scene, DEFAULT_FONT_FAMILY,
 };
 use excalidraw_render::{encode_data_url, InteractiveOverlay, Renderer};
 use tiny_skia::{Color, Pixmap};
@@ -205,5 +205,65 @@ fn renders_phase2_elements_linear_freedraw_text_and_image() {
     assert!(
         ph_px.red() < 245 && ph_px.green() < 245 && ph_px.blue() < 245,
         "expected placeholder pixel at (400,200), got {ph_px:?}"
+    );
+}
+
+#[test]
+fn arrow_label_cuts_even_odd_gap_through_arrow_shaft() {
+    let mut scene = Scene::new();
+    // Horizontal red arrow from (20, 100) -> (260, 100) with a bound blank-middle label ("   ")
+    // or spaced text so center pixel (140, 100) is inside the padded label hole!
+    scene.elements.push(Element {
+        id: "arr".into(),
+        kind: "arrow".into(),
+        x: 20.0,
+        y: 100.0,
+        width: 240.0,
+        height: 0.0,
+        stroke_color: "#e03131".into(),
+        stroke_width: 4.0,
+        roughness: 0,
+        points: Some(vec![[0.0, 0.0], [240.0, 0.0]]),
+        end_arrowhead: Some("arrow".into()),
+        bound_elements: Some(vec![BoundElement {
+            id: "lbl".into(),
+            kind: "text".into(),
+        }]),
+        ..Default::default()
+    });
+    scene.elements.push(Element {
+        id: "lbl".into(),
+        kind: "text".into(),
+        x: 0.0,
+        y: 0.0,
+        width: 60.0,
+        height: 24.0,
+        text: Some("     ".into()),
+        container_id: Some("arr".into()),
+        font_family: Some(DEFAULT_FONT_FAMILY),
+        font_size: Some(20.0),
+        line_height: Some(1.25),
+        label_position: Some(0.5),
+        ..Default::default()
+    });
+
+    let mut renderer = Renderer::new();
+    let pm = renderer
+        .render(&scene, &InteractiveOverlay::default(), 300.0, 200.0, 1.0)
+        .unwrap();
+
+    // At x=40, y=100 (left of label), arrow shaft should be red
+    let left_px = pm.pixels()[100 * 300 + 40];
+    assert!(
+        left_px.red() > 180 && left_px.green() < 100,
+        "expected red arrow shaft at (40,100), got {left_px:?}"
+    );
+
+    // At x=140, y=100 (midpoint inside label hole), shaft is clipped -> background white!
+    let hole_px = pm.pixels()[100 * 300 + 140];
+    assert_eq!(
+        (hole_px.red(), hole_px.green(), hole_px.blue()),
+        (255, 255, 255),
+        "expected white background inside even-odd arrow label gap at (140,100), got {hole_px:?}"
     );
 }

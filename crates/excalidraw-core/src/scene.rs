@@ -13,6 +13,7 @@ use crate::groups::{
     add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements,
 };
 use crate::io::BinaryFileData;
+use crate::text::{get_bound_text_element, get_bound_text_position_on_arrow};
 use crate::zindex::{apply_zindex_action, ZOrderAction};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,6 +174,18 @@ impl Scene {
                 .max(0.85 * DEFAULT_COLLISION_THRESHOLD / self.camera.zoom);
             if hit_element_itself(point, el, threshold, false) {
                 return Some(idx);
+            }
+            if el.is_arrow() {
+                if let Some(label) = get_bound_text_element(el, &self.elements) {
+                    let [lx, ly] = get_bound_text_position_on_arrow(el, label);
+                    let mut acc = label.clone();
+                    acc.x = lx;
+                    acc.y = ly;
+                    acc.angle = 0.0;
+                    if hit_element_itself(point, &acc, threshold, true) {
+                        return Some(idx);
+                    }
+                }
             }
         }
         None

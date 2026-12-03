@@ -2,7 +2,19 @@ use std::io::Cursor;
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontVec, GlyphId, OutlineCurve, PxScale, ScaleFont};
+use excalidraw_math::{
+    bezier_equation, clamp, curve_closest_parameter, curve_length, curve_length_at_parameter,
+    curve_point_at_length, line_segment, line_segment_closest_parameter, line_segment_point_at,
+    point_distance, point_rotate_rads, Curve, LineSegment, Point,
+};
 use woff2_patched::convert_woff2_to_ttf;
+
+use crate::bounds::element_center_point;
+use crate::element::Element;
+
+pub const ARROW_LABEL_WIDTH_FRACTION: f64 = 0.7;
+pub const ARROW_LABEL_FONT_SIZE_TO_MIN_WIDTH_RATIO: f64 = 11.0;
+pub const DEFAULT_BOUND_TEXT_LABEL_POSITION: f64 = 0.5;
 
 pub const FONT_FAMILY_VIRGIL: i64 = 1;
 pub const FONT_FAMILY_HELVETICA: i64 = 2;
@@ -488,6 +500,327 @@ fn ensure_subpath(
         }
         _ => {}
     }
+}
+
+pub fn is_valid_text_container(element: &Element) -> bool {
+    matches!(
+        element.kind.as_str(),
+        "rectangle" | "stickynote" | "ellipse" | "diamond" | "arrow"
+    )
+}
+
+pub fn get_bound_text_element_id(container: &Element) -> Option<&str> {
+    container
+        .bound_elements
+        .as_deref()?
+        .iter()
+        .find(|b| b.kind == "text")
+        .map(|b| b.id.as_str())
+}
+
+pub fn get_bound_text_element<'a>(container: &Element, elements: &'a [Element]) -> Option<&'a Element> {
+    let id = get_bound_text_element_id(container)?;
+    elements.iter().find(|e| !e.is_deleted && e.id == id && e.is_text())
+}
+
+pub fn get_container_element<'a>(element: &Element, elements: &'a [Element]) -> Option<&'a Element> {
+    let cid = element.container_id.as_deref()?;
+    elements.iter().find(|e| !e.is_deleted && e.id == cid)
+}
+
+pub fn get_container_coords(container: &Element) -> Point {
+    let padding = BOUND_TEXT_PADDING;
+    let mut offset_x = padding;
+    let mut offset_y = padding;
+    if container.kind == "ellipse" {
+        offset_x += (container.width / 2.0) * (1.0 - std::f64::consts::SQRT_2 / 2.0);
+        offset_y += (container.height / 2.0) * (1.0 - std::f64::consts::SQRT_2 / 2.0);
+    } else if container.kind == "diamond" {
+        offset_x += container.width / 4.0;
+        offset_y += container.height / 4.0;
+    }
+    [container.x + offset_x, container.y + offset_y]
+}
+
+pub fn get_bound_text_max_width(container: &Element, bound_text: Option<&Element>) -> f64 {
+    if container.is_arrow() {
+        let min_width = bound_text
+            .and_then(|t| t.font_size)
+            .unwrap_or(DEFAULT_FONT_SIZE)
+            * ARROW_LABEL_FONT_SIZE_TO_MIN_WIDTH_RATIO;
+        return (ARROW_LABEL_WIDTH_FRACTION * container.width).max(min_width);
+    }
+    match container.kind.as_str() {
+        "ellipse" => ((container.width / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0,
+        "diamond" => (container.width / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
+        _ => container.width - BOUND_TEXT_PADDING * 2.0,
+    }
+}
+
+pub fn get_bound_text_max_height(container: &Element, bound_text: &Element) -> f64 {
+    if container.is_arrow() {
+        let container_height = container.height - BOUND_TEXT_PADDING * 8.0 * 2.0;
+        if container_height <= 0.0 {
+            return bound_text.height;
+        }
+        return container.height;
+    }
+    match container.kind.as_str() {
+        "ellipse" => ((container.height / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0,
+        "diamond" => (container.height / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
+        _ => container.height - BOUND_TEXT_PADDING * 2.0,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum LinearPathSegment {
+    Line(LineSegment),
+    Curve(Curve),
+}
+
+impl LinearPathSegment {
+    fn length(&self) -> f64 {
+        match *self {
+            Self::Line(s) => point_distance(s[0], s[1]),
+            Self::Curve(c) => curve_length(c),
+        }
+    }
+
+    fn closest_parameter(&self, p: Point) -> (f64, f64) {
+        match *self {
+            Self::Line(s) => {
+                let t = line_segment_closest_parameter(p, s);
+                (t, point_distance(p, line_segment_point_at(s, t)))
+            }
+            Self::Curve(c) => {
+                let t = curve_closest_parameter(c, p, 1e-3);
+                (t, point_distance(p, bezier_equation(c, t)))
+            }
+        }
+    }
+
+    fn length_at_parameter(&self, t: f64, seg_len: f64) -> f64 {
+        match *self {
+            Self::Line(_) => t * seg_len,
+            Self::Curve(c) => curve_length_at_parameter(c, t),
+        }
+    }
+
+    fn point_at_length(&self, fraction: f64, seg_len: f64) -> Point {
+        match *self {
+            Self::Line(s) => line_segment_point_at(s, fraction),
+            Self::Curve(c) => curve_point_at_length(c, fraction, Some(seg_len)),
+        }
+    }
+}
+
+pub fn get_linear_element_path_segments(element: &Element) -> Vec<LinearPathSegment> {
+    if element.is_elbow_arrow() {
+        let pts = element.points.as_deref().unwrap_or(&[]);
+        return pts
+            .windows(2)
+            .map(|w| {
+                LinearPathSegment::Line(line_segment(
+                    [element.x + w[0][0], element.y + w[0][1]],
+                    [element.x + w[1][0], element.y + w[1][1]],
+                ))
+            })
+            .collect();
+    }
+    let (lines, curves) = crate::collision::deconstruct_linear_or_freedraw_element(element);
+    if !curves.is_empty() {
+        curves.into_iter().map(LinearPathSegment::Curve).collect()
+    } else {
+        lines.into_iter().map(LinearPathSegment::Line).collect()
+    }
+}
+
+pub fn get_point_at_path_parameter(container: &Element, path_parameter: f64) -> Option<Point> {
+    if !path_parameter.is_finite() {
+        return None;
+    }
+    let segments = get_linear_element_path_segments(container);
+    if segments.is_empty() {
+        return None;
+    }
+    let lengths: Vec<f64> = segments.iter().map(|s| s.length()).collect();
+    let mut prefix_sums = Vec::with_capacity(lengths.len() + 1);
+    prefix_sums.push(0.0);
+    for l in &lengths {
+        prefix_sums.push(prefix_sums.last().unwrap() + l);
+    }
+    let total = *prefix_sums.last().unwrap();
+    let target = clamp(path_parameter, 0.0, 1.0) * total;
+    let idx = segments
+        .iter()
+        .enumerate()
+        .position(|(i, _)| target <= prefix_sums[i + 1])
+        .unwrap_or(segments.len() - 1);
+    let frac = if lengths[idx] == 0.0 {
+        0.0
+    } else {
+        clamp((target - prefix_sums[idx]) / lengths[idx], 0.0, 1.0)
+    };
+    Some(segments[idx].point_at_length(frac, lengths[idx]))
+}
+
+pub fn get_path_parameter_at_point(element: &Element, point: Point) -> Option<f64> {
+    let segments = get_linear_element_path_segments(element);
+    if segments.is_empty() {
+        return None;
+    }
+    let lengths: Vec<f64> = segments.iter().map(|s| s.length()).collect();
+    let mut prefix_sums = Vec::with_capacity(lengths.len() + 1);
+    prefix_sums.push(0.0);
+    for l in &lengths {
+        prefix_sums.push(prefix_sums.last().unwrap() + l);
+    }
+    let total = *prefix_sums.last().unwrap();
+    if total == 0.0 {
+        return None;
+    }
+    let mut best_dist = f64::INFINITY;
+    let mut best_idx = 0;
+    let mut best_t = 0.0;
+    for (i, seg) in segments.iter().enumerate() {
+        let (t, dist) = seg.closest_parameter(point);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = i;
+            best_t = t;
+        }
+    }
+    let seg_len = segments[best_idx].length_at_parameter(best_t, lengths[best_idx]);
+    Some(clamp((prefix_sums[best_idx] + seg_len) / total, 0.0, 1.0))
+}
+
+pub fn get_linear_point_global_coords(element: &Element, local_pt: Point) -> Point {
+    let center = element_center_point(element);
+    point_rotate_rads(
+        [element.x + local_pt[0], element.y + local_pt[1]],
+        center,
+        element.angle,
+    )
+}
+
+pub fn get_bound_text_element_center(element: &Element) -> Point {
+    let pts = element.points.as_deref().unwrap_or(&[]);
+    if pts.is_empty() {
+        return [element.x, element.y];
+    }
+    if pts.len() % 2 == 1 {
+        let idx = pts.len() / 2;
+        return get_linear_point_global_coords(element, pts[idx]);
+    }
+    let i = pts.len() / 2 - 1;
+    let p0 = get_linear_point_global_coords(element, pts[i]);
+    let p1 = get_linear_point_global_coords(element, pts[i + 1]);
+    [(p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0]
+}
+
+/// Port of `LinearElementEditor.getBoundTextElementPosition` from `linearElementEditor.ts`.
+pub fn get_bound_text_position_on_arrow(arrow: &Element, label: &Element) -> Point {
+    let pts = arrow.points.as_deref().unwrap_or(&[]);
+    if pts.len() < 2 {
+        return [label.x, label.y];
+    }
+    if arrow.is_arrow() {
+        if let Some(lp) = label.label_position {
+            if let Some(pt) = get_point_at_path_parameter(arrow, lp) {
+                return [pt[0] - label.width / 2.0, pt[1] - label.height / 2.0];
+            }
+        }
+    }
+    let c = get_bound_text_element_center(arrow);
+    [c[0] - label.width / 2.0, c[1] - label.height / 2.0]
+}
+
+/// Port of `computeBoundTextPosition` from `packages/element/src/textElement.ts`.
+pub fn compute_bound_text_position(container: &Element, bound_text: &Element) -> Point {
+    if container.is_arrow() {
+        return get_bound_text_position_on_arrow(container, bound_text);
+    }
+    let coords = get_container_coords(container);
+    let max_h = get_bound_text_max_height(container, bound_text);
+    let max_w = get_bound_text_max_width(container, Some(bound_text));
+
+    let y = match bound_text.vertical_align.as_deref().unwrap_or("middle") {
+        "top" => coords[1],
+        "bottom" => coords[1] + (max_h - bound_text.height),
+        _ => coords[1] + (max_h / 2.0 - bound_text.height / 2.0),
+    };
+    let x = match bound_text.text_align.as_deref().unwrap_or("center") {
+        "left" => coords[0],
+        "right" => coords[0] + (max_w - bound_text.width),
+        _ => coords[0] + (max_w / 2.0 - bound_text.width / 2.0),
+    };
+
+    if container.angle != 0.0 {
+        let content_center = [coords[0] + max_w / 2.0, coords[1] + max_h / 2.0];
+        let text_center = [x + bound_text.width / 2.0, y + bound_text.height / 2.0];
+        let [rx, ry] = point_rotate_rads(text_center, content_center, container.angle);
+        return [rx - bound_text.width / 2.0, ry - bound_text.height / 2.0];
+    }
+    [x, y]
+}
+
+/// Re-wraps and repositions any bound text element when its container changes (move/resize/rotate/edit).
+pub fn update_bound_text_for_container(
+    elements: &mut [Element],
+    container_id: &str,
+    next_nonce: &mut dyn FnMut() -> i64,
+    now_ms: i64,
+) {
+    let Some(container) = elements
+        .iter()
+        .find(|e| !e.is_deleted && e.id == container_id)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(text_id) = get_bound_text_element_id(&container).map(|s| s.to_string()) else {
+        return;
+    };
+    let Some(text_idx) = elements
+        .iter()
+        .position(|e| !e.is_deleted && e.id == text_id && e.is_text())
+    else {
+        return;
+    };
+
+    let ff = elements[text_idx]
+        .font_family
+        .unwrap_or(DEFAULT_FONT_FAMILY);
+    let fs = elements[text_idx].font_size.unwrap_or(DEFAULT_FONT_SIZE);
+    let lh = elements[text_idx]
+        .line_height
+        .unwrap_or_else(|| get_line_height(ff));
+    let max_w = get_bound_text_max_width(&container, Some(&elements[text_idx])).max(1.0);
+    let orig_text = elements[text_idx]
+        .original_text
+        .as_deref()
+        .or(elements[text_idx].text.as_deref())
+        .unwrap_or("")
+        .to_string();
+    let wrapped = wrap_text(&orig_text, ff, fs, max_w);
+    let (mw, mh) = measure_text(&wrapped, ff, fs, lh);
+
+    elements[text_idx].text = Some(wrapped);
+    elements[text_idx].original_text = Some(orig_text);
+    elements[text_idx].width = mw;
+    elements[text_idx].height = mh;
+    if !container.is_arrow() {
+        let [tx, ty] = compute_bound_text_position(&container, &elements[text_idx]);
+        elements[text_idx].x = tx;
+        elements[text_idx].y = ty;
+        elements[text_idx].angle = container.angle;
+    } else {
+        let [tx, ty] = get_bound_text_position_on_arrow(&container, &elements[text_idx]);
+        elements[text_idx].x = tx;
+        elements[text_idx].y = ty;
+        elements[text_idx].angle = 0.0;
+    }
+    elements[text_idx].bump_version(next_nonce(), now_ms);
 }
 
 #[cfg(test)]
