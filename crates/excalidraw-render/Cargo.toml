@@ -1,0 +1,11 @@
+[package]
+name = "excalidraw-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+excalidraw-math = { workspace = true }
+excalidraw-rough = { workspace = true }
+excalidraw-core = { workspace = true }
+tiny-skia = { workspace = true }

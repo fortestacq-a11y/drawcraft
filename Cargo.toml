@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/excalidraw-math",
+    "crates/excalidraw-rough",
+    "crates/excalidraw-core",
+    "crates/excalidraw-render",
+    "crates/excalidraw-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+excalidraw-math = { path = "crates/excalidraw-math" }
+excalidraw-rough = { path = "crates/excalidraw-rough" }
+excalidraw-core = { path = "crates/excalidraw-core" }
+excalidraw-render = { path = "crates/excalidraw-render" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tiny-skia = "0.11"
+eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"] }
+rfd = "0.15"
+getrandom = "0.2"
+log = "0.4"
+env_logger = "0.11"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
