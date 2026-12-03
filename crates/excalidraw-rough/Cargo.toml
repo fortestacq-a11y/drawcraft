@@ -5,5 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-excalidraw-math = { workspace = true }
+
+[dev-dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
