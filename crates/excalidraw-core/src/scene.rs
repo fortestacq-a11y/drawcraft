@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use excalidraw_math::Point;
 
+use crate::binding::fix_bindings_after_deletion;
 use crate::bounds::{get_common_bounds, get_element_bounds, Bounds};
 use crate::collision::hit_element_itself;
 use crate::constants::{
@@ -13,7 +14,9 @@ use crate::groups::{
     add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements,
 };
 use crate::io::BinaryFileData;
-use crate::text::{get_bound_text_element, get_bound_text_position_on_arrow};
+use crate::text::{
+    get_bound_text_element, get_bound_text_position_on_arrow, is_valid_text_container,
+};
 use crate::zindex::{apply_zindex_action, ZOrderAction};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,6 +194,26 @@ impl Scene {
         None
     }
 
+    /// Hit-test helper for double-click actions: falls back to checking the interior of
+    /// empty/transparent text containers (`rectangle`, `diamond`, `ellipse`) so double-clicking
+    /// the center of an unfilled box still creates/edits its bound label.
+    pub fn hit_test_for_double_click(&self, point: Point) -> Option<usize> {
+        if let Some(idx) = self.hit_test_topmost(point) {
+            return Some(idx);
+        }
+        for (idx, el) in self.elements.iter().enumerate().rev() {
+            if el.is_deleted || !is_valid_text_container(el) || el.is_arrow() {
+                continue;
+            }
+            let threshold = (el.stroke_width / 2.0 + 0.1)
+                .max(0.85 * DEFAULT_COLLISION_THRESHOLD / self.camera.zoom);
+            if hit_element_itself(point, el, threshold, true) {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
     pub fn normalize_group_selection(&mut self) {
         self.selected_group_ids = select_groups_from_elements(
             &self.elements,
@@ -284,21 +307,42 @@ impl Scene {
         if self.selected_element_ids.is_empty() {
             return false;
         }
-        let mut changed = false;
+        let mut to_delete = self.selected_element_ids.clone();
+        // Also delete bound text owned by deleted containers/arrows.
+        for el in &self.elements {
+            if !el.is_deleted
+                && el.is_text()
+                && el
+                    .container_id
+                    .as_ref()
+                    .is_some_and(|cid| self.selected_element_ids.contains(cid))
+            {
+                to_delete.insert(el.id.clone());
+            }
+        }
+        let mut deleted_ids = Vec::new();
         let mut nonce = self.nonce_counter;
         for el in &mut self.elements {
-            if !el.is_deleted && self.selected_element_ids.contains(&el.id) {
+            if !el.is_deleted && to_delete.contains(&el.id) {
                 el.is_deleted = true;
                 nonce = nonce.wrapping_mul(48271).max(1);
                 el.bump_version(nonce & 0x7FFF_FFFF, updated_ms);
-                changed = true;
+                deleted_ids.push(el.id.clone());
             }
         }
-        self.nonce_counter = nonce;
-        if changed {
+        if !deleted_ids.is_empty() {
+            let mut gen = || {
+                nonce = nonce.wrapping_mul(48271).max(1);
+                nonce & 0x7FFF_FFFF
+            };
+            fix_bindings_after_deletion(&mut self.elements, &deleted_ids, &mut gen, updated_ms);
+            self.nonce_counter = nonce;
             self.clear_selection();
             self.bump_static_revision();
+            true
+        } else {
+            self.nonce_counter = nonce;
+            false
         }
-        changed
     }
 }

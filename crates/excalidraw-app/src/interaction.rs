@@ -1,20 +1,29 @@
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
+use excalidraw_core::binding::{
+    bind_arrow_endpoint, find_bindable_target, fix_bindings_after_deletion, unbind_arrow_endpoint,
+    update_bound_elements,
+};
 use excalidraw_core::bounds::{
     element_center_point, get_element_absolute_coords, get_transform_handles,
     get_transform_handles_from_coords, hit_test_transform_handles, Bounds,
     TransformHandleDirection, TransformHandleType,
 };
+use excalidraw_core::elbow::update_elbow_arrow_route;
 use excalidraw_core::groups::get_selected_group_for_element;
+use excalidraw_core::text::{
+    get_bound_text_element, is_valid_text_container, update_bound_text_for_container,
+};
 use excalidraw_core::transform::{
     get_perfect_element_size, resize_multiple_elements_from_pointer,
     resize_single_element_from_pointer, rotate_multiple_elements, rotate_single_element,
     OriginalElements,
 };
 use excalidraw_core::{
-    get_line_height, measure_text, BinaryFileData, Element, Roundness, RoundnessType, Scene,
-    DEFAULT_ADAPTIVE_RADIUS, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_TRANSFORM_HANDLE_SPACING,
+    get_line_height, measure_text, BinaryFileData, BoundElement, Element, Roundness,
+    RoundnessType, Scene, DEFAULT_ADAPTIVE_RADIUS, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    DEFAULT_TRANSFORM_HANDLE_SPACING,
 };
 use excalidraw_math::{point_rotate_rads, Point};
 use excalidraw_render::{decode_raster_bytes, encode_data_url};
@@ -191,9 +200,11 @@ pub struct EditorController {
     pub scene: Scene,
     pub active_tool: Tool,
     pub tool_locked: bool,
+    pub default_arrow_elbowed: bool,
     pub interaction: Interaction,
     pub editing_text: Option<EditingTextState>,
     pub editing_linear_id: Option<String>,
+    pub suggested_binding_target_ids: Vec<String>,
     pub status_message: Option<String>,
 }
 
@@ -209,9 +220,11 @@ impl EditorController {
             scene: Scene::new(),
             active_tool: Tool::Selection,
             tool_locked: false,
+            default_arrow_elbowed: false,
             interaction: Interaction::None,
             editing_text: None,
             editing_linear_id: None,
+            suggested_binding_target_ids: Vec::new(),
             status_message: None,
         }
     }
@@ -227,6 +240,7 @@ impl EditorController {
         self.scene.files = loaded.files;
         self.editing_text = None;
         self.editing_linear_id = None;
+        self.suggested_binding_target_ids.clear();
         self.interaction = Interaction::None;
         self.scene.clear_selection();
         if let Some(bounds) = self.scene.content_bounds() {
@@ -320,6 +334,165 @@ impl EditorController {
         None
     }
 
+    pub fn open_bound_text_editor_for_container(&mut self, container_id: &str) -> bool {
+        let Some(container_idx) = self
+            .scene
+            .elements
+            .iter()
+            .position(|e| !e.is_deleted && e.id == container_id)
+        else {
+            return false;
+        };
+        if !is_valid_text_container(&self.scene.elements[container_idx]) {
+            return false;
+        }
+        if let Some(existing) =
+            get_bound_text_element(&self.scene.elements[container_idx], &self.scene.elements)
+                .cloned()
+        {
+            self.scene.clear_selection();
+            self.scene.selected_element_ids.insert(container_id.to_string());
+            self.editing_text = Some(EditingTextState {
+                element_id: existing.id,
+                buffer: existing.original_text.or(existing.text).unwrap_or_default(),
+            });
+            return true;
+        }
+
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let text_id = random_id();
+        let stroke_color = self.scene.elements[container_idx].stroke_color.clone();
+        let lh = get_line_height(DEFAULT_FONT_FAMILY);
+        let text_el = Element {
+            id: text_id.clone(),
+            kind: "text".to_string(),
+            width: 8.0,
+            height: DEFAULT_FONT_SIZE * lh,
+            stroke_color,
+            seed: random_seed(),
+            text: Some(String::new()),
+            original_text: Some(String::new()),
+            font_size: Some(DEFAULT_FONT_SIZE),
+            font_family: Some(DEFAULT_FONT_FAMILY),
+            line_height: Some(lh),
+            text_align: Some("center".to_string()),
+            vertical_align: Some("middle".to_string()),
+            container_id: Some(container_id.to_string()),
+            auto_resize: Some(true),
+            created: Some(now),
+            updated: now,
+            ..Default::default()
+        };
+        {
+            let c = &mut self.scene.elements[container_idx];
+            let bound = c.bound_elements.get_or_insert_with(Vec::new);
+            if !bound.iter().any(|b| b.id == text_id) {
+                bound.push(BoundElement {
+                    id: text_id.clone(),
+                    kind: "text".to_string(),
+                });
+            }
+            nonce = nonce.wrapping_mul(48271).max(1);
+            c.bump_version(nonce & 0x7FFF_FFFF, now);
+        }
+        let insert_at = (container_idx + 1).min(self.scene.elements.len());
+        self.scene.elements.insert(insert_at, text_el);
+        let mut gen = || {
+            nonce = nonce.wrapping_mul(48271).max(1);
+            nonce & 0x7FFF_FFFF
+        };
+        update_bound_text_for_container(&mut self.scene.elements, container_id, &mut gen, now);
+        self.scene.clear_selection();
+        self.scene.selected_element_ids.insert(container_id.to_string());
+        self.scene.bump_static_revision();
+        self.editing_text = Some(EditingTextState {
+            element_id: text_id,
+            buffer: String::new(),
+        });
+        true
+    }
+
+    pub fn set_selected_arrow_style(&mut self, style: &str) {
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let mut gen = || {
+            nonce = nonce.wrapping_mul(48271).max(1);
+            nonce & 0x7FFF_FFFF
+        };
+        let selected_ids: Vec<String> = self.scene.selected_element_ids.iter().cloned().collect();
+        let mut changed = false;
+        let snapshot = self.scene.elements.clone();
+        for el in &mut self.scene.elements {
+            if !el.is_deleted && el.is_linear() && selected_ids.contains(&el.id) {
+                match style {
+                    "sharp" => {
+                        el.elbowed = None;
+                        el.roundness = None;
+                    }
+                    "curved" => {
+                        el.elbowed = None;
+                        el.roundness = Some(Roundness {
+                            kind: RoundnessType::ProportionalRadius,
+                            value: None,
+                        });
+                    }
+                    "elbow" if el.is_arrow() => {
+                        el.elbowed = Some(true);
+                        el.roundness = None;
+                        update_elbow_arrow_route(el, &snapshot, false, self.scene.camera.zoom);
+                    }
+                    _ => continue,
+                }
+                el.bump_version(gen(), now);
+                changed = true;
+            }
+        }
+        if changed {
+            for cid in &selected_ids {
+                update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
+            }
+            self.scene.bump_static_revision();
+        }
+    }
+
+    pub fn toggle_selected_arrowhead(&mut self, is_start: bool) {
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let mut gen = || {
+            nonce = nonce.wrapping_mul(48271).max(1);
+            nonce & 0x7FFF_FFFF
+        };
+        let selected_ids: Vec<String> = self.scene.selected_element_ids.iter().cloned().collect();
+        let mut changed = false;
+        const CYCLE: &[Option<&str>] = &[
+            None,
+            Some("arrow"),
+            Some("triangle"),
+            Some("bar"),
+            Some("circle"),
+        ];
+        for el in &mut self.scene.elements {
+            if !el.is_deleted && el.is_linear() && selected_ids.contains(&el.id) {
+                let slot = if is_start {
+                    &mut el.start_arrowhead
+                } else {
+                    &mut el.end_arrowhead
+                };
+                let idx = CYCLE
+                    .iter()
+                    .position(|c| c.as_deref() == slot.as_deref())
+                    .unwrap_or(0);
+                *slot = CYCLE[(idx + 1) % CYCLE.len()].map(str::to_string);
+                el.bump_version(gen(), now);
+                changed = true;
+            }
+        }
+        if changed {
+            self.scene.bump_static_revision();
+        }
+    }
+
     pub fn update_text_edit(&mut self, text: String) {
         let Some(state) = self.editing_text.as_mut() else {
             return;
@@ -327,8 +500,10 @@ impl EditorController {
         state.buffer = text.clone();
         let target_id = state.element_id.clone();
         let now = now_ms();
-        let nonce = self.scene.next_nonce();
+        let mut nonce = self.scene.next_nonce();
+        let mut container_id: Option<String> = None;
         if let Some(el) = self.scene.elements.iter_mut().find(|e| e.id == target_id) {
+            container_id = el.container_id.clone();
             let ff = el.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
             let fs = el.font_size.unwrap_or(DEFAULT_FONT_SIZE);
             let lh = el.line_height.unwrap_or_else(|| get_line_height(ff));
@@ -340,6 +515,14 @@ impl EditorController {
             el.bump_version(nonce, now);
             self.scene.bump_static_revision();
         }
+        if let Some(cid) = container_id {
+            let mut gen = || {
+                nonce = nonce.wrapping_mul(48271).max(1);
+                nonce & 0x7FFF_FFFF
+            };
+            update_bound_text_for_container(&mut self.scene.elements, &cid, &mut gen, now);
+            self.scene.bump_static_revision();
+        }
     }
 
     pub fn commit_text_edit(&mut self) {
@@ -347,6 +530,9 @@ impl EditorController {
             return;
         };
         let is_empty = state.buffer.trim().is_empty();
+        let mut container_id: Option<String> = None;
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
         if is_empty {
             if let Some(pos) = self
                 .scene
@@ -354,19 +540,31 @@ impl EditorController {
                 .iter()
                 .position(|e| e.id == state.element_id)
             {
+                container_id = self.scene.elements[pos].container_id.clone();
                 self.scene.elements.remove(pos);
                 self.scene.selected_element_ids.remove(&state.element_id);
+                if let Some(cid) = &container_id {
+                    if let Some(c) = self.scene.elements.iter_mut().find(|e| &e.id == cid) {
+                        if let Some(bound) = c.bound_elements.as_mut() {
+                            bound.retain(|b| b.id != state.element_id);
+                            if bound.is_empty() {
+                                c.bound_elements = None;
+                            }
+                        }
+                        nonce = nonce.wrapping_mul(48271).max(1);
+                        c.bump_version(nonce & 0x7FFF_FFFF, now);
+                    }
+                }
                 self.scene.bump_static_revision();
             }
         } else {
-            let now = now_ms();
-            let nonce = self.scene.next_nonce();
             if let Some(el) = self
                 .scene
                 .elements
                 .iter_mut()
                 .find(|e| e.id == state.element_id)
             {
+                container_id = el.container_id.clone();
                 let ff = el.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
                 let fs = el.font_size.unwrap_or(DEFAULT_FONT_SIZE);
                 let lh = el.line_height.unwrap_or_else(|| get_line_height(ff));
@@ -378,6 +576,14 @@ impl EditorController {
                 el.bump_version(nonce, now);
                 self.scene.bump_static_revision();
             }
+            if let Some(cid) = container_id {
+                let mut gen = || {
+                    nonce = nonce.wrapping_mul(48271).max(1);
+                    nonce & 0x7FFF_FFFF
+                };
+                update_bound_text_for_container(&mut self.scene.elements, &cid, &mut gen, now);
+                self.scene.bump_static_revision();
+            }
         }
         if !self.tool_locked {
             self.active_tool = Tool::Selection;
@@ -385,9 +591,16 @@ impl EditorController {
     }
 
     pub fn finish_linear_creation(&mut self) {
+        self.suggested_binding_target_ids.clear();
         let prev = std::mem::replace(&mut self.interaction, Interaction::None);
         if let Interaction::CreatingLinear { index, .. } = prev {
             let mut remove = false;
+            let now = now_ms();
+            let mut nonce = self.scene.next_nonce();
+            let mut gen = || {
+                nonce = nonce.wrapping_mul(48271).max(1);
+                nonce & 0x7FFF_FFFF
+            };
             if let Some(el) = self.scene.elements.get_mut(index) {
                 normalize_linear_anchor(el);
                 let total_len: f64 = el
@@ -407,6 +620,17 @@ impl EditorController {
                 let id = self.scene.elements[index].id.clone();
                 self.scene.elements.remove(index);
                 self.scene.selected_element_ids.remove(&id);
+                fix_bindings_after_deletion(&mut self.scene.elements, &[id], &mut gen, now);
+            } else if let Some(el) = self.scene.elements.get(index) {
+                if el.is_elbow_arrow() {
+                    let snapshot = self.scene.elements.clone();
+                    update_elbow_arrow_route(
+                        &mut self.scene.elements[index],
+                        &snapshot,
+                        false,
+                        self.scene.camera.zoom,
+                    );
+                }
             }
             self.scene.bump_static_revision();
             if !self.tool_locked {
@@ -690,6 +914,7 @@ impl EditorController {
             }
             Tool::Arrow | Tool::Line => {
                 let is_arrow = self.active_tool == Tool::Arrow;
+                let elbowed = is_arrow && self.default_arrow_elbowed;
                 let now = now_ms();
                 let el = Element {
                     id: random_id(),
@@ -697,10 +922,15 @@ impl EditorController {
                     x: scene_pt[0],
                     y: scene_pt[1],
                     seed: random_seed(),
-                    roundness: Some(Roundness {
-                        kind: RoundnessType::ProportionalRadius,
-                        value: None,
-                    }),
+                    roundness: if elbowed {
+                        None
+                    } else {
+                        Some(Roundness {
+                            kind: RoundnessType::ProportionalRadius,
+                            value: None,
+                        })
+                    },
+                    elbowed: if elbowed { Some(true) } else { None },
                     points: Some(vec![[0.0, 0.0], [0.0, 0.0]]),
                     end_arrowhead: if is_arrow {
                         Some("arrow".to_string())
@@ -711,8 +941,37 @@ impl EditorController {
                     updated: now,
                     ..Default::default()
                 };
+                let arrow_id = el.id.clone();
                 self.scene.elements.push(el);
                 let index = self.scene.elements.len() - 1;
+                self.suggested_binding_target_ids.clear();
+                if is_arrow && !ctrl {
+                    if let Some(t_idx) = find_bindable_target(
+                        &self.scene.elements,
+                        scene_pt,
+                        self.scene.camera.zoom,
+                        Some(&arrow_id),
+                    ) {
+                        let tid = self.scene.elements[t_idx].id.clone();
+                        let mut nonce = self.scene.next_nonce();
+                        let mut gen = || {
+                            nonce = nonce.wrapping_mul(48271).max(1);
+                            nonce & 0x7FFF_FFFF
+                        };
+                        bind_arrow_endpoint(
+                            &mut self.scene.elements,
+                            index,
+                            true,
+                            &tid,
+                            "orbit",
+                            Some(scene_pt),
+                            self.scene.camera.zoom,
+                            &mut gen,
+                            now,
+                        );
+                        self.suggested_binding_target_ids.push(tid);
+                    }
+                }
                 self.scene.clear_selection();
                 self.scene
                     .selected_element_ids
@@ -818,29 +1077,45 @@ impl EditorController {
             return;
         }
         let scene_pt = self.scene.camera.screen_to_scene(screen.0, screen.1);
-        if let Some(idx) = self.scene.hit_test_topmost(scene_pt) {
+        if let Some(idx) = self.scene.hit_test_for_double_click(scene_pt) {
             let el = self.scene.elements[idx].clone();
-            if el.is_text() {
-                self.scene.clear_selection();
-                self.scene.selected_element_ids.insert(el.id.clone());
-                self.editing_text = Some(EditingTextState {
-                    element_id: el.id,
-                    buffer: el.text.unwrap_or_default(),
-                });
-            } else if el.is_linear() && !el.is_elbow_arrow() {
-                self.scene.clear_selection();
-                self.scene.selected_element_ids.insert(el.id.clone());
-                self.editing_linear_id = Some(el.id);
-            } else if !el.group_ids.is_empty() {
+            if !el.group_ids.is_empty()
+                && self.scene.editing_group_id.as_deref()
+                    != el.group_ids.first().map(String::as_str)
+            {
                 self.scene.editing_group_id = el.group_ids.first().cloned();
                 self.scene.selected_group_ids.clear();
                 self.scene.selected_element_ids.clear();
                 self.scene.selected_element_ids.insert(el.id);
+            } else if el.is_text() {
+                self.scene.clear_selection();
+                self.scene.selected_element_ids.insert(el.id.clone());
+                self.editing_text = Some(EditingTextState {
+                    element_id: el.id,
+                    buffer: el.original_text.or(el.text).unwrap_or_default(),
+                });
+            } else if is_valid_text_container(&el) {
+                self.open_bound_text_editor_for_container(&el.id);
+            } else if el.is_linear() && !el.is_elbow_arrow() {
+                self.scene.clear_selection();
+                self.scene.selected_element_ids.insert(el.id.clone());
+                self.editing_linear_id = Some(el.id);
             }
         }
     }
 
+    #[cfg(test)]
     pub fn pointer_moved(&mut self, screen: (f32, f32), shift: bool, alt: bool) {
+        self.pointer_moved_with_mods(screen, shift, alt, false);
+    }
+
+    pub fn pointer_moved_with_mods(
+        &mut self,
+        screen: (f32, f32),
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    ) {
         let scene_pt = self.scene.camera.screen_to_scene(screen.0, screen.1);
         let now = now_ms();
         match &mut self.interaction {
@@ -868,6 +1143,7 @@ impl EditorController {
                 let dx = scene_pt[0] - origin[0];
                 let dy = scene_pt[1] - origin[1];
                 let mut nonce = self.scene.next_nonce();
+                let mut moved_ids = Vec::new();
                 for el in &mut self.scene.elements {
                     if let Some(&(ox, oy)) = original.get(&el.id) {
                         if !el.locked {
@@ -875,8 +1151,19 @@ impl EditorController {
                             el.y = oy + dy;
                             nonce = nonce.wrapping_mul(48271).max(1);
                             el.bump_version(nonce & 0x7FFF_FFFF, now);
+                            moved_ids.push(el.id.clone());
                         }
                     }
+                }
+                if !moved_ids.is_empty() {
+                    let mut gen = || {
+                        nonce = nonce.wrapping_mul(48271).max(1);
+                        nonce & 0x7FFF_FFFF
+                    };
+                    for cid in &moved_ids {
+                        update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
+                    }
+                    update_bound_elements(&mut self.scene.elements, &moved_ids, &mut gen, now);
                 }
                 self.scene.bump_static_revision();
             }
@@ -922,6 +1209,11 @@ impl EditorController {
                         now,
                     );
                 }
+                let changed = selected_ids.clone();
+                for cid in &changed {
+                    update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
+                }
+                update_bound_elements(&mut self.scene.elements, &changed, &mut gen, now);
                 self.scene.bump_static_revision();
             }
             Interaction::Rotating {
@@ -960,6 +1252,11 @@ impl EditorController {
                         now,
                     );
                 }
+                let changed = selected_ids.clone();
+                for cid in &changed {
+                    update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
+                }
+                update_bound_elements(&mut self.scene.elements, &changed, &mut gen, now);
                 self.scene.bump_static_revision();
             }
             Interaction::Creating { index, origin } => {
@@ -996,11 +1293,12 @@ impl EditorController {
                 has_dragged,
                 ..
             } => {
+                let idx = *index;
                 if (scene_pt[0] - origin[0]).hypot(scene_pt[1] - origin[1]) > 4.0 {
                     *has_dragged = true;
                 }
-                let nonce = self.scene.next_nonce();
-                if let Some(el) = self.scene.elements.get_mut(*index) {
+                let mut nonce = self.scene.next_nonce();
+                if let Some(el) = self.scene.elements.get_mut(idx) {
                     let rel = [scene_pt[0] - el.x, scene_pt[1] - el.y];
                     if let Some(pts) = el.points.as_mut() {
                         let prev = pts
@@ -1015,6 +1313,46 @@ impl EditorController {
                     }
                     update_linear_dimensions(el);
                     el.bump_version(nonce, now);
+                }
+                self.suggested_binding_target_ids.clear();
+                if self.scene.elements.get(idx).is_some_and(Element::is_arrow) {
+                    let arrow_id = self.scene.elements[idx].id.clone();
+                    let zoom = self.scene.camera.zoom;
+                    let mut gen = || {
+                        nonce = nonce.wrapping_mul(48271).max(1);
+                        nonce & 0x7FFF_FFFF
+                    };
+                    let end_target = if !ctrl {
+                        find_bindable_target(&self.scene.elements, scene_pt, zoom, Some(&arrow_id))
+                            .map(|ti| self.scene.elements[ti].id.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(tid) = end_target {
+                        bind_arrow_endpoint(
+                            &mut self.scene.elements,
+                            idx,
+                            false,
+                            &tid,
+                            "orbit",
+                            Some(scene_pt),
+                            zoom,
+                            &mut gen,
+                            now,
+                        );
+                        self.suggested_binding_target_ids.push(tid);
+                    } else {
+                        unbind_arrow_endpoint(&mut self.scene.elements, idx, false, &mut gen, now);
+                    }
+                    if self.scene.elements[idx].is_elbow_arrow() {
+                        let snapshot = self.scene.elements.clone();
+                        update_elbow_arrow_route(
+                            &mut self.scene.elements[idx],
+                            &snapshot,
+                            true,
+                            zoom,
+                        );
+                    }
                 }
                 self.scene.bump_static_revision();
             }
@@ -1050,31 +1388,80 @@ impl EditorController {
                 }
             }
             Interaction::DraggingLinearPoint { index, point_idx } => {
-                let nonce = self.scene.next_nonce();
-                if let Some(el) = self.scene.elements.get_mut(*index) {
+                let idx = *index;
+                let pidx = *point_idx;
+                let mut nonce = self.scene.next_nonce();
+                let mut pts_len = 0usize;
+                if let Some(el) = self.scene.elements.get_mut(idx) {
                     let center = element_center_point(el);
                     let unrotated = point_rotate_rads(scene_pt, center, -el.angle);
                     let mut rel = [unrotated[0] - el.x, unrotated[1] - el.y];
                     if shift {
                         if let Some(pts) = el.points.as_deref() {
-                            if let Some(&prev) = (*point_idx)
+                            if let Some(&prev) = pidx
                                 .checked_sub(1)
                                 .and_then(|i| pts.get(i))
-                                .or_else(|| pts.get(*point_idx + 1))
+                                .or_else(|| pts.get(pidx + 1))
                             {
                                 rel = snap_angle_point(prev, rel);
                             }
                         }
                     }
                     if let Some(pts) = el.points.as_mut() {
-                        if let Some(slot) = pts.get_mut(*point_idx) {
+                        pts_len = pts.len();
+                        if let Some(slot) = pts.get_mut(pidx) {
                             *slot = rel;
                         }
                     }
                     normalize_linear_anchor(el);
                     el.bump_version(nonce, now);
-                    self.scene.bump_static_revision();
                 }
+                self.suggested_binding_target_ids.clear();
+                if self.scene.elements.get(idx).is_some_and(Element::is_arrow)
+                    && (pidx == 0 || pidx + 1 == pts_len)
+                {
+                    let is_start = pidx == 0;
+                    let arrow_id = self.scene.elements[idx].id.clone();
+                    let zoom = self.scene.camera.zoom;
+                    let mut gen = || {
+                        nonce = nonce.wrapping_mul(48271).max(1);
+                        nonce & 0x7FFF_FFFF
+                    };
+                    let target = if !ctrl {
+                        find_bindable_target(&self.scene.elements, scene_pt, zoom, Some(&arrow_id))
+                            .map(|ti| self.scene.elements[ti].id.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(tid) = target {
+                        bind_arrow_endpoint(
+                            &mut self.scene.elements,
+                            idx,
+                            is_start,
+                            &tid,
+                            "orbit",
+                            Some(scene_pt),
+                            zoom,
+                            &mut gen,
+                            now,
+                        );
+                        self.suggested_binding_target_ids.push(tid);
+                    } else {
+                        unbind_arrow_endpoint(&mut self.scene.elements, idx, is_start, &mut gen, now);
+                    }
+                    if self.scene.elements[idx].is_elbow_arrow() {
+                        let snapshot = self.scene.elements.clone();
+                        update_elbow_arrow_route(
+                            &mut self.scene.elements[idx],
+                            &snapshot,
+                            true,
+                            zoom,
+                        );
+                    }
+                    let aid = self.scene.elements[idx].id.clone();
+                    update_bound_text_for_container(&mut self.scene.elements, &aid, &mut gen, now);
+                }
+                self.scene.bump_static_revision();
             }
         }
     }
@@ -1087,13 +1474,20 @@ impl EditorController {
             has_dragged: false,
         } = self.interaction
         {
-            self.interaction = Interaction::CreatingLinear {
-                index,
-                origin,
-                multi_point: true,
-                has_dragged: false,
-            };
-            return;
+            let is_elbow = self
+                .scene
+                .elements
+                .get(index)
+                .is_some_and(Element::is_elbow_arrow);
+            if !is_elbow {
+                self.interaction = Interaction::CreatingLinear {
+                    index,
+                    origin,
+                    multi_point: true,
+                    has_dragged: false,
+                };
+                return;
+            }
         }
         if matches!(
             self.interaction,
@@ -1106,6 +1500,7 @@ impl EditorController {
         }
 
         let prev = std::mem::replace(&mut self.interaction, Interaction::None);
+        self.suggested_binding_target_ids.clear();
         match prev {
             Interaction::Creating { index, .. } => {
                 if let Some(el) = self.scene.elements.get(index) {
@@ -1122,6 +1517,12 @@ impl EditorController {
             }
             Interaction::CreatingLinear { index, .. } => {
                 let mut remove = false;
+                let now = now_ms();
+                let mut nonce = self.scene.next_nonce();
+                let mut gen = || {
+                    nonce = nonce.wrapping_mul(48271).max(1);
+                    nonce & 0x7FFF_FFFF
+                };
                 if let Some(el) = self.scene.elements.get_mut(index) {
                     normalize_linear_anchor(el);
                     let len: f64 = el
@@ -1141,10 +1542,44 @@ impl EditorController {
                     let id = self.scene.elements[index].id.clone();
                     self.scene.elements.remove(index);
                     self.scene.selected_element_ids.remove(&id);
+                    fix_bindings_after_deletion(&mut self.scene.elements, &[id], &mut gen, now);
+                } else if let Some(el) = self.scene.elements.get(index) {
+                    if el.is_elbow_arrow() {
+                        let snapshot = self.scene.elements.clone();
+                        update_elbow_arrow_route(
+                            &mut self.scene.elements[index],
+                            &snapshot,
+                            false,
+                            self.scene.camera.zoom,
+                        );
+                    }
                 }
                 self.scene.bump_static_revision();
                 if !self.tool_locked {
                     self.active_tool = Tool::Selection;
+                }
+            }
+            Interaction::DraggingLinearPoint { index, .. } => {
+                if let Some(el) = self.scene.elements.get(index) {
+                    let aid = el.id.clone();
+                    let is_elbow = el.is_elbow_arrow();
+                    if is_elbow {
+                        let snapshot = self.scene.elements.clone();
+                        update_elbow_arrow_route(
+                            &mut self.scene.elements[index],
+                            &snapshot,
+                            false,
+                            self.scene.camera.zoom,
+                        );
+                    }
+                    let mut nonce = self.scene.next_nonce();
+                    let now = now_ms();
+                    let mut gen = || {
+                        nonce = nonce.wrapping_mul(48271).max(1);
+                        nonce & 0x7FFF_FFFF
+                    };
+                    update_bound_text_for_container(&mut self.scene.elements, &aid, &mut gen, now);
+                    self.scene.bump_static_revision();
                 }
             }
             Interaction::CreatingFreedraw { index, .. } => {
@@ -1296,5 +1731,166 @@ mod tests {
         assert_eq!(ctrl.scene.elements.len(), 5);
         assert_eq!(ctrl.scene.elements[4].kind, "image");
         assert_eq!(ctrl.scene.files.len(), 1);
+    }
+
+    #[test]
+    fn phase4_arrow_binding_follow_elbow_and_labels() {
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+
+        // Create two rectangles: A at (50, 100, 120x80), B at (360, 240, 120x80)
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_down((50.0, 100.0), false, false, false);
+        ctrl.pointer_moved((170.0, 180.0), false, false);
+        ctrl.pointer_up();
+
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_down((360.0, 240.0), false, false, false);
+        ctrl.pointer_moved((480.0, 320.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements.len(), 2);
+        let id_a = ctrl.scene.elements[0].id.clone();
+        let id_b = ctrl.scene.elements[1].id.clone();
+
+        // 1. Draw an elbow arrow from right edge of A to top edge of B
+        ctrl.default_arrow_elbowed = true;
+        ctrl.active_tool = Tool::Arrow;
+        ctrl.pointer_down((170.0, 140.0), false, false, false);
+        assert!(
+            ctrl.suggested_binding_target_ids.contains(&id_a),
+            "start should detect rect A bind target"
+        );
+        ctrl.pointer_moved((420.0, 240.0), false, false);
+        assert!(
+            ctrl.suggested_binding_target_ids.contains(&id_b),
+            "end should detect rect B bind target"
+        );
+        ctrl.pointer_up();
+        assert!(ctrl.suggested_binding_target_ids.is_empty());
+
+        let arrow_idx = 2;
+        assert!(ctrl.scene.elements[arrow_idx].is_elbow_arrow());
+        assert_eq!(
+            ctrl.scene.elements[arrow_idx]
+                .start_binding
+                .as_ref()
+                .map(|b| b.element_id.as_str()),
+            Some(id_a.as_str())
+        );
+        assert_eq!(
+            ctrl.scene.elements[arrow_idx]
+                .end_binding
+                .as_ref()
+                .map(|b| b.element_id.as_str()),
+            Some(id_b.as_str())
+        );
+        assert!(
+            ctrl.scene.elements[arrow_idx]
+                .points
+                .as_ref()
+                .unwrap()
+                .len()
+                >= 3,
+            "elbow arrow should route >=3 orthogonal points"
+        );
+
+        // 2. Add label to elbow arrow by double clicking the arrow (first find midpoint on first segment)
+        let arr = &ctrl.scene.elements[arrow_idx];
+        let p0 = arr.points.as_ref().unwrap()[0];
+        let p1 = arr.points.as_ref().unwrap()[1];
+        let mid_arrow = (
+            (arr.x + (p0[0] + p1[0]) / 2.0) as f32,
+            (arr.y + (p0[1] + p1[1]) / 2.0) as f32,
+        );
+        ctrl.pointer_double_click(mid_arrow);
+        assert!(ctrl.editing_text.is_some(), "double clicking arrow opens label edit");
+        ctrl.update_text_edit("Flow".to_string());
+        ctrl.commit_text_edit();
+        assert_eq!(ctrl.scene.elements.len(), 4);
+        assert_eq!(
+            ctrl.scene.elements[3].container_id.as_deref(),
+            Some(ctrl.scene.elements[arrow_idx].id.as_str())
+        );
+        let label_x_before = ctrl.scene.elements[3].x;
+
+        // 3. Double click Rect A -> creates container-bound text
+        ctrl.pointer_double_click((110.0, 140.0));
+        assert!(ctrl.editing_text.is_some(), "double clicking rect opens bound text");
+        ctrl.update_text_edit("Source Box".to_string());
+        ctrl.commit_text_edit();
+        assert_eq!(ctrl.scene.elements.len(), 5);
+        assert_eq!(ctrl.scene.elements[1].container_id.as_deref(), Some(id_a.as_str()));
+
+        // Find current indices cleanly
+        let b_idx = ctrl.scene.elements.iter().position(|e| e.id == id_b).unwrap();
+        let arr_x_before = ctrl
+            .scene
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap()
+            .x;
+        let arr_id = ctrl
+            .scene
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap()
+            .id
+            .clone();
+
+        // 4. Move Rect B (drag its left border) -> bound arrow and arrow label update automatically!
+        ctrl.pointer_down((360.0, 280.0), false, false, false);
+        ctrl.pointer_moved((460.0, 340.0), false, false);
+        ctrl.pointer_up();
+        assert!((ctrl.scene.elements[b_idx].x - 460.0).abs() < 1e-6);
+
+        let arr_after = ctrl.scene.elements.iter().find(|e| e.id == arr_id).unwrap();
+        let last_pt = arr_after.points.as_ref().unwrap().last().unwrap();
+        assert!(
+            arr_after.x + last_pt[0] > 460.0,
+            "arrow end should follow moved Rect B: {} + {}",
+            arr_after.x,
+            last_pt[0]
+        );
+        let _ = arr_x_before;
+        let arrow_label = ctrl
+            .scene
+            .elements
+            .iter()
+            .find(|e| e.container_id.as_deref() == Some(&arr_id))
+            .unwrap();
+        assert!(
+            arrow_label.x > label_x_before,
+            "arrow label should track re-routed arrow: before={label_x_before}, after={}",
+            arrow_label.x
+        );
+
+        // 5. Delete Rect B -> arrow.end_binding cleared AND Rect B selected cleanup works!
+        ctrl.scene.clear_selection();
+        ctrl.scene.selected_element_ids.insert(id_b);
+        assert!(ctrl.scene.delete_selected(now_ms()));
+        let arr_after_del = ctrl.scene.elements.iter().find(|e| e.id == arr_id).unwrap();
+        assert!(
+            arr_after_del.end_binding.is_none(),
+            "deleting Rect B should clear arrow end_binding"
+        );
+        assert!(
+            arr_after_del.start_binding.is_some(),
+            "arrow start_binding to Rect A must remain"
+        );
+
+        // 6. Delete Rect A -> Rect A AND its bound text child are both deleted, and arrow start_binding cleared
+        ctrl.scene.clear_selection();
+        ctrl.scene.selected_element_ids.insert(id_a.clone());
+        assert!(ctrl.scene.delete_selected(now_ms()));
+        assert!(ctrl
+            .scene
+            .elements
+            .iter()
+            .filter(|e| e.container_id.as_deref() == Some(&id_a))
+            .all(|e| e.is_deleted));
+        let arr_after_del_a = ctrl.scene.elements.iter().find(|e| e.id == arr_id).unwrap();
+        assert!(arr_after_del_a.start_binding.is_none());
     }
 }

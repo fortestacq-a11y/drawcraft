@@ -1,10 +1,10 @@
 use excalidraw_core::{
-    element_center_point, get_element_absolute_coords, get_transform_handles,
+    element_center_point, get_binding_gap, get_element_absolute_coords, get_transform_handles,
     get_transform_handles_from_coords, Bounds, DEFAULT_TRANSFORM_HANDLE_SPACING, Scene,
     SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
 };
 use excalidraw_math::point_rotate_rads;
-use tiny_skia::{Color, Stroke};
+use tiny_skia::{Color, PathBuilder, Rect, Stroke};
 
 use crate::color::parse_hex_color;
 use crate::painter::Painter;
@@ -13,6 +13,7 @@ use crate::painter::Painter;
 pub struct InteractiveOverlay {
     pub marquee: Option<Bounds>,
     pub editing_linear_element_id: Option<String>,
+    pub highlighted_binding_target_ids: Vec<String>,
 }
 
 pub fn render_interactive_scene(
@@ -31,6 +32,63 @@ pub fn render_interactive_scene(
     painter.save();
     painter.scale_by(zoom, zoom);
     painter.translate(scene.camera.scroll_x as f32, scene.camera.scroll_y as f32);
+
+    // Suggested binding target highlights (exact shape contour + padding gap)
+    if !overlay.highlighted_binding_target_ids.is_empty() {
+        let bind_color = if scene.dark_mode {
+            Color::from_rgba8(0xa5, 0xa2, 0xf5, 220)
+        } else {
+            Color::from_rgba8(0x69, 0x65, 0xdb, 220)
+        };
+        for target_id in &overlay.highlighted_binding_target_ids {
+            if let Some(el) = scene
+                .elements
+                .iter()
+                .find(|e| !e.is_deleted && &e.id == target_id)
+            {
+                let gap = get_binding_gap(el) as f32;
+                let lw = (el.stroke_width.clamp(1.75, 4.0) as f32) / zoom.max(0.25);
+                let stroke = Stroke {
+                    width: lw,
+                    ..Default::default()
+                };
+                let [_, _, _, _, cx, cy] = get_element_absolute_coords(el);
+                painter.save();
+                painter.translate(cx as f32, cy as f32);
+                painter.rotate(el.angle as f32);
+                painter.translate(-cx as f32, -cy as f32);
+                let x = el.x as f32 - gap;
+                let y = el.y as f32 - gap;
+                let w = el.width as f32 + gap * 2.0;
+                let h = el.height as f32 + gap * 2.0;
+                match el.kind.as_str() {
+                    "ellipse" => {
+                        if let Some(r) = Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) {
+                            if let Some(path) = PathBuilder::from_oval(r) {
+                                painter.stroke(&path, bind_color, &stroke);
+                            }
+                        }
+                    }
+                    "diamond" => {
+                        let mut pb = PathBuilder::new();
+                        pb.move_to(x + w / 2.0, y);
+                        pb.line_to(x + w, y + h / 2.0);
+                        pb.line_to(x + w / 2.0, y + h);
+                        pb.line_to(x, y + h / 2.0);
+                        pb.close();
+                        if let Some(path) = pb.finish() {
+                            painter.stroke(&path, bind_color, &stroke);
+                        }
+                    }
+                    _ => {
+                        let r = el.corner_radius(el.width.min(el.height)) as f32;
+                        painter.stroke_round_rect(x, y, w, h, r, bind_color, &stroke);
+                    }
+                }
+                painter.restore();
+            }
+        }
+    }
 
     // Marquee selection box
     if let Some(m) = overlay.marquee {

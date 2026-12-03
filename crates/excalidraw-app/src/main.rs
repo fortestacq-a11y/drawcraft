@@ -3,10 +3,11 @@ mod interaction;
 use std::path::PathBuf;
 
 use eframe::egui;
+use excalidraw_core::text::is_valid_text_container;
 use excalidraw_core::zindex::ZOrderAction;
 use excalidraw_core::{serialize_scene, DEFAULT_GRID_SIZE, MAX_ZOOM, MIN_ZOOM};
 use excalidraw_render::{InteractiveOverlay, Renderer};
-use interaction::{now_ms, random_id, EditorController, Tool};
+use interaction::{now_ms, random_id, EditorController, Interaction, Tool};
 
 const SAMPLE_SCENE_JSON: &str =
     include_str!("../../excalidraw-core/tests/sample_scene.excalidraw");
@@ -216,8 +217,23 @@ impl ExcalidrawDesktopApp {
                 self.ctrl.scene.delete_selected(now_ms());
             }
             if i.key_pressed(egui::Key::Enter) {
-                self.ctrl.finish_linear_creation();
-                self.ctrl.editing_linear_id = None;
+                if matches!(self.ctrl.interaction, Interaction::CreatingLinear { .. }) {
+                    self.ctrl.finish_linear_creation();
+                } else if self.ctrl.editing_linear_id.is_some() {
+                    self.ctrl.editing_linear_id = None;
+                } else {
+                    let sel_cid = {
+                        let sel = self.ctrl.scene.selected_elements();
+                        if sel.len() == 1 && is_valid_text_container(sel[0]) {
+                            Some(sel[0].id.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(cid) = sel_cid {
+                        self.ctrl.open_bound_text_editor_for_container(&cid);
+                    }
+                }
             }
             if i.key_pressed(egui::Key::Escape) {
                 self.ctrl.finish_linear_creation();
@@ -353,7 +369,7 @@ impl eframe::App for ExcalidrawDesktopApp {
                 if !matches!(self.ctrl.interaction, interaction::Interaction::None) {
                     if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                         let local = (pos.x - rect.min.x, pos.y - rect.min.y);
-                        self.ctrl.pointer_moved(local, shift, alt);
+                        self.ctrl.pointer_moved_with_mods(local, shift, alt, ctrl);
                     }
                 }
 
@@ -366,6 +382,7 @@ impl eframe::App for ExcalidrawDesktopApp {
                 let overlay = InteractiveOverlay {
                     marquee: self.ctrl.marquee_bounds(),
                     editing_linear_element_id: self.ctrl.editing_linear_id.clone(),
+                    highlighted_binding_target_ids: self.ctrl.suggested_binding_target_ids.clone(),
                 };
                 if let Some(pm) = self
                     .renderer
@@ -468,6 +485,97 @@ impl eframe::App for ExcalidrawDesktopApp {
                         });
                     });
             });
+
+        // Contextual Arrow / Label sub-bar below top toolbar when relevant
+        let contextual_sel = {
+            let sel = self.ctrl.scene.selected_elements();
+            if sel.len() == 1 {
+                Some((
+                    sel[0].id.clone(),
+                    sel[0].is_linear(),
+                    sel[0].is_arrow(),
+                    sel[0].is_elbow_arrow(),
+                    sel[0].roundness.is_some(),
+                    is_valid_text_container(sel[0]),
+                    sel[0].start_arrowhead.clone(),
+                    sel[0].end_arrowhead.clone(),
+                ))
+            } else {
+                None
+            }
+        };
+        if self.ctrl.active_tool == Tool::Arrow || contextual_sel.is_some() {
+            egui::Area::new(egui::Id::new("context_toolbar"))
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 56.0])
+                .show(ctx, |ui| {
+                    egui::Frame::window(ui.style())
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if self.ctrl.active_tool == Tool::Arrow {
+                                    ui.checkbox(&mut self.ctrl.default_arrow_elbowed, "Elbowed Arrow");
+                                }
+                                if let Some((
+                                    sel_id,
+                                    is_linear,
+                                    is_arrow,
+                                    is_elbow,
+                                    is_curved,
+                                    is_container,
+                                    start_ah,
+                                    end_ah,
+                                )) = contextual_sel
+                                {
+                                    if is_linear {
+                                        if ui
+                                            .selectable_label(!is_elbow && !is_curved, "Sharp")
+                                            .clicked()
+                                        {
+                                            self.ctrl.set_selected_arrow_style("sharp");
+                                        }
+                                        if ui
+                                            .selectable_label(!is_elbow && is_curved, "Curved")
+                                            .clicked()
+                                        {
+                                            self.ctrl.set_selected_arrow_style("curved");
+                                        }
+                                        if is_arrow
+                                            && ui.selectable_label(is_elbow, "Elbow").clicked()
+                                        {
+                                            self.ctrl.set_selected_arrow_style("elbow");
+                                        }
+                                        if !is_elbow {
+                                            let editing = self.ctrl.editing_linear_id.as_deref()
+                                                == Some(sel_id.as_str());
+                                            if ui.selectable_label(editing, "Edit Pts").clicked() {
+                                                self.ctrl.editing_linear_id =
+                                                    if editing { None } else { Some(sel_id.clone()) };
+                                            }
+                                        }
+                                        ui.separator();
+                                        let sh = start_ah.as_deref().unwrap_or("none");
+                                        let eh = end_ah.as_deref().unwrap_or("none");
+                                        if ui.button(format!("Start: {sh}")).clicked() {
+                                            self.ctrl.toggle_selected_arrowhead(true);
+                                        }
+                                        if ui.button(format!("End: {eh}")).clicked() {
+                                            self.ctrl.toggle_selected_arrowhead(false);
+                                        }
+                                    }
+                                    if is_container {
+                                        if is_linear {
+                                            ui.separator();
+                                        }
+                                        if ui.button("Label (Enter)").clicked() {
+                                            self.ctrl.open_bound_text_editor_for_container(&sel_id);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                });
+        }
 
         // Bottom-left Zoom & Cache Telemetry Island
         egui::Area::new(egui::Id::new("bottom_status"))

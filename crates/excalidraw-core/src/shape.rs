@@ -223,8 +223,19 @@ pub fn generate_elbow_arrow_shape(route_points: &[[f64; 2]], radius: f64) -> Str
     d.join(" ")
 }
 
-pub fn get_arrowhead_size(arrowhead: &str) -> f64 {
+/// Normalizes legacy Excalidraw arrowhead names (`dot`, `crowfoot_*`) to canonical names.
+pub fn normalize_arrowhead(arrowhead: &str) -> &str {
     match arrowhead {
+        "dot" => "circle",
+        "crowfoot_one" => "cardinality_one",
+        "crowfoot_many" => "cardinality_many",
+        "crowfoot_one_or_many" => "cardinality_one_or_many",
+        other => other,
+    }
+}
+
+pub fn get_arrowhead_size(arrowhead: &str) -> f64 {
+    match normalize_arrowhead(arrowhead) {
         "arrow" => 25.0,
         "diamond" | "diamond_outline" => 12.0,
         "cardinality_many" | "cardinality_one_or_many" | "cardinality_zero_or_many" => {
@@ -238,6 +249,7 @@ pub fn get_arrowhead_size(arrowhead: &str) -> f64 {
 }
 
 pub fn get_arrowhead_angle(arrowhead: &str, size: Option<f64>) -> f64 {
+    let arrowhead = normalize_arrowhead(arrowhead);
     let size = size.unwrap_or_else(|| get_arrowhead_size(arrowhead));
     match arrowhead {
         "bar" => 90.0,
@@ -423,6 +435,7 @@ pub fn get_arrowhead_points(
     arrowhead: &str,
     offset_multiplier: f64,
 ) -> Option<ArrowheadPoints> {
+    let arrowhead = normalize_arrowhead(arrowhead);
     let first = shape.first()?;
     let ops = get_curve_path_ops(first);
     if ops.len() < 2 {
@@ -642,6 +655,7 @@ fn get_arrowhead_shapes(
     rg: &RoughGenerator,
     options: &RoughOptions,
 ) -> Vec<(Drawable, FillColorRole)> {
+    let arrowhead = normalize_arrowhead(arrowhead);
     match arrowhead {
         "circle" | "circle_outline" => {
             let role = if arrowhead == "circle_outline" {
