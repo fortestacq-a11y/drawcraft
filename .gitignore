@@ -1,4 +1,7 @@
 /target
+/dist
 Cargo.lock
 *.png
 *.svg
+!crates/drawcraft-app/assets/*.png
+!crates/drawcraft-app/assets/*.svg

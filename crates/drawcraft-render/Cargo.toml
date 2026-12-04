@@ -1,0 +1,17 @@
+[package]
+name = "drawcraft-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+drawcraft-math = { workspace = true }
+drawcraft-rough = { workspace = true }
+drawcraft-core = { workspace = true }
+tiny-skia = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }
+crc32fast = { workspace = true }
+image = { workspace = true }

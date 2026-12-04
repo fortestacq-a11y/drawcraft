@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=DrawCraft
+Comment=Pure-Rust hand-drawn whiteboard & diagramming studio
+Exec=/usr/bin/drawcraft %f
+Icon=drawcraft
+Terminal=false
+Type=Application
+Categories=Graphics;VectorGraphics;Office;
+Keywords=drawcraft;diagram;whiteboard;sketch;drawing;
+MimeType=application/x-drawcraft;application/vnd.drawcraft+json;
+StartupWMClass=drawcraft
+StartupNotify=true

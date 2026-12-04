@@ -1,0 +1,22 @@
+[package]
+name = "drawcraft-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "drawcraft"
+path = "src/main.rs"
+
+[dependencies]
+drawcraft-math = { workspace = true }
+drawcraft-rough = { workspace = true }
+drawcraft-core = { workspace = true }
+drawcraft-render = { workspace = true }
+tiny-skia = { workspace = true }
+image = { workspace = true }
+eframe = { workspace = true }
+rfd = { workspace = true }
+getrandom = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }

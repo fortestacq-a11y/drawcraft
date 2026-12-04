@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/excalidraw-math",
-    "crates/excalidraw-rough",
-    "crates/excalidraw-core",
-    "crates/excalidraw-render",
-    "crates/excalidraw-app",
+    "crates/drawcraft-math",
+    "crates/drawcraft-rough",
+    "crates/drawcraft-core",
+    "crates/drawcraft-render",
+    "crates/drawcraft-app",
 ]
 
 [workspace.package]
@@ -14,10 +14,10 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-excalidraw-math = { path = "crates/excalidraw-math" }
-excalidraw-rough = { path = "crates/excalidraw-rough" }
-excalidraw-core = { path = "crates/excalidraw-core" }
-excalidraw-render = { path = "crates/excalidraw-render" }
+drawcraft-math = { path = "crates/drawcraft-math" }
+drawcraft-rough = { path = "crates/drawcraft-rough" }
+drawcraft-core = { path = "crates/drawcraft-core" }
+drawcraft-render = { path = "crates/drawcraft-render" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
