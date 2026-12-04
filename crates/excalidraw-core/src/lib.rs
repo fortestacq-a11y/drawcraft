@@ -12,6 +12,7 @@ pub mod heading;
 pub mod io;
 pub mod scene;
 pub mod shape;
+pub mod snapping;
 pub mod text;
 pub mod transform;
 pub mod zindex;
@@ -38,6 +39,11 @@ pub use shape::{
     adjust_roughness, generate_element_shape, generate_element_shapes, generate_rough_options,
     get_arrowhead_points, get_curve_path_ops, get_freedraw_outline_points, is_path_a_loop,
     ArrowheadPoints, FillColorRole, FreehandOp, GeneratedShapeItem,
+};
+pub use snapping::{
+    get_grid_point, get_snap_distance, get_snap_lines_at_pointer, is_snapping_enabled,
+    snap_dragged_elements, snap_new_element, snap_resizing_elements, PointerSnapResult,
+    SnapDirection, SnapLine, SnapResult, SNAP_DISTANCE,
 };
 pub use text::{
     build_text_outline_ops, compute_bound_text_position, get_bound_text_element,

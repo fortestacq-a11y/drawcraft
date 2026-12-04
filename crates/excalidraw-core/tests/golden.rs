@@ -16,6 +16,10 @@ use excalidraw_core::shape::{
     generate_element_shape, generate_element_shapes, get_freedraw_outline_points,
     GeneratedShapeItem,
 };
+use excalidraw_core::snapping::{
+    get_grid_point, get_snap_lines_at_pointer, snap_dragged_elements, snap_resizing_elements,
+    SnapLine,
+};
 use excalidraw_core::transform::{
     resize_multiple_elements_from_pointer, resize_single_element_from_pointer,
     rotate_multiple_elements, rotate_single_element, OriginalElements,
@@ -728,4 +732,167 @@ fn matches_ts_phase4_bindings_and_elbow_golden() {
     });
     update_elbow_arrow_route(&mut arr_grid, &g.bindables, false, 1.0);
     assert_route("routedElbowGrid", &arr_grid, &g.routed_elbow_grid);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenGridCase {
+    pt: [f64; 2],
+    grid_size: i64,
+    expected: [f64; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenSnapResult {
+    snap_offset: GoldenXY,
+    snap_lines: Vec<SnapLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPointerSnapResult {
+    origin_offset: GoldenXY,
+    snap_lines: Vec<SnapLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase5Snapping {
+    elements: Vec<Element>,
+    resize_updated: Element,
+    grid_cases: Vec<GoldenGridCase>,
+    drag_point_snap: GoldenSnapResult,
+    drag_gap_center: GoldenSnapResult,
+    drag_gap_side: GoldenSnapResult,
+    resize_snap: GoldenSnapResult,
+    pointer_snap: GoldenPointerSnapResult,
+}
+
+fn assert_snap_lines_close(name: &str, got: &[SnapLine], exp: &[SnapLine]) {
+    assert_eq!(
+        got.len(),
+        exp.len(),
+        "{name} snapLines count: got {got:?}, exp {exp:?}"
+    );
+    for (i, (gl, el)) in got.iter().zip(exp.iter()).enumerate() {
+        match (gl, el) {
+            (SnapLine::Points { points: gp }, SnapLine::Points { points: ep }) => {
+                assert_eq!(gp.len(), ep.len(), "{name}[{i}] points len");
+                for (j, (g, e)) in gp.iter().zip(ep.iter()).enumerate() {
+                    assert_close(g[0], e[0], &format!("{name}[{i}].p[{j}].x"));
+                    assert_close(g[1], e[1], &format!("{name}[{i}].p[{j}].y"));
+                }
+            }
+            (
+                SnapLine::Gap {
+                    direction: gd,
+                    points: gp,
+                },
+                SnapLine::Gap {
+                    direction: ed,
+                    points: ep,
+                },
+            ) => {
+                assert_eq!(gd, ed, "{name}[{i}] gap direction");
+                for j in 0..2 {
+                    assert_close(gp[j][0], ep[j][0], &format!("{name}[{i}].gp[{j}].x"));
+                    assert_close(gp[j][1], ep[j][1], &format!("{name}[{i}].gp[{j}].y"));
+                }
+            }
+            (
+                SnapLine::Pointer {
+                    direction: gd,
+                    points: gp,
+                },
+                SnapLine::Pointer {
+                    direction: ed,
+                    points: ep,
+                },
+            ) => {
+                assert_eq!(gd, ed, "{name}[{i}] pointer direction");
+                for j in 0..2 {
+                    assert_close(gp[j][0], ep[j][0], &format!("{name}[{i}].pp[{j}].x"));
+                    assert_close(gp[j][1], ep[j][1], &format!("{name}[{i}].pp[{j}].y"));
+                }
+            }
+            _ => panic!("{name}[{i}] variant mismatch: got {gl:?}, exp {el:?}"),
+        }
+    }
+}
+
+#[test]
+fn matches_ts_phase5_snapping_golden() {
+    let g: GoldenPhase5Snapping =
+        serde_json::from_str(include_str!("golden_phase5_snapping.json")).unwrap();
+    let by_id = |id: &str| -> &Element { g.elements.iter().find(|e| e.id == id).unwrap() };
+    let vis = Some([0.0, 0.0, 2000.0, 2000.0]);
+
+    for tc in &g.grid_cases {
+        let got = get_grid_point(tc.pt[0], tc.pt[1], Some(tc.grid_size));
+        assert_close(got[0], tc.expected[0], "grid.x");
+        assert_close(got[1], tc.expected[1], "grid.y");
+    }
+
+    let res_a = snap_dragged_elements(
+        &g.elements,
+        &[by_id("moved")],
+        [-96.0, -195.0],
+        1.0,
+        true,
+        vis,
+    );
+    assert_close(res_a.snap_offset[0], g.drag_point_snap.snap_offset.x, "dragPointSnap.x");
+    assert_close(res_a.snap_offset[1], g.drag_point_snap.snap_offset.y, "dragPointSnap.y");
+    assert_snap_lines_close("dragPointSnap", &res_a.snap_lines, &g.drag_point_snap.snap_lines);
+
+    let res_b = snap_dragged_elements(
+        &g.elements,
+        &[by_id("gap-box")],
+        [37.0, -98.0],
+        1.0,
+        true,
+        vis,
+    );
+    assert_close(res_b.snap_offset[0], g.drag_gap_center.snap_offset.x, "dragGapCenter.x");
+    assert_close(res_b.snap_offset[1], g.drag_gap_center.snap_offset.y, "dragGapCenter.y");
+    assert_snap_lines_close("dragGapCenter", &res_b.snap_lines, &g.drag_gap_center.snap_lines);
+
+    let res_c = snap_dragged_elements(
+        &g.elements,
+        &[by_id("gap-box")],
+        [297.0, -98.0],
+        1.0,
+        true,
+        vis,
+    );
+    assert_close(res_c.snap_offset[0], g.drag_gap_side.snap_offset.x, "dragGapSide.x");
+    assert_close(res_c.snap_offset[1], g.drag_gap_side.snap_offset.y, "dragGapSide.y");
+    assert_snap_lines_close("dragGapSide", &res_c.snap_lines, &g.drag_gap_side.snap_lines);
+
+    let mut resize_all = g.elements.clone();
+    for el in &mut resize_all {
+        if el.id == "res" {
+            *el = g.resize_updated.clone();
+        }
+    }
+    let res_r = snap_resizing_elements(
+        &resize_all,
+        &[&g.resize_updated],
+        &[by_id("res")],
+        [17.0, 38.0],
+        TransformHandleDirection::Se,
+        1.0,
+        true,
+        vis,
+    );
+    assert_close(res_r.snap_offset[0], g.resize_snap.snap_offset.x, "resizeSnap.x");
+    assert_close(res_r.snap_offset[1], g.resize_snap.snap_offset.y, "resizeSnap.y");
+    assert_snap_lines_close("resizeSnap", &res_r.snap_lines, &g.resize_snap.snap_lines);
+
+    let ptr_refs: Vec<Element> = g.elements.iter().take(4).cloned().collect();
+    let res_p = get_snap_lines_at_pointer(&ptr_refs, [103.0, 96.0], 1.0, true, vis);
+    assert_close(res_p.origin_offset[0], g.pointer_snap.origin_offset.x, "pointerSnap.x");
+    assert_close(res_p.origin_offset[1], g.pointer_snap.origin_offset.y, "pointerSnap.y");
+    assert_snap_lines_close("pointerSnap", &res_p.snap_lines, &g.pointer_snap.snap_lines);
 }

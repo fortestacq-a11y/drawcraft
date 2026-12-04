@@ -1,0 +1,582 @@
+{
+  "elements": [
+    {
+      "id": "r1",
+      "type": "rectangle",
+      "x": 100,
+      "y": 100,
+      "width": 120,
+      "height": 80,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "r2",
+      "type": "rectangle",
+      "x": 300,
+      "y": 100,
+      "width": 120,
+      "height": 80,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "d1",
+      "type": "diamond",
+      "x": 100,
+      "y": 260,
+      "width": 120,
+      "height": 100,
+      "angle": 0.2,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "e1",
+      "type": "ellipse",
+      "x": 500,
+      "y": 220,
+      "width": 140,
+      "height": 90,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "moved",
+      "type": "rectangle",
+      "x": 200,
+      "y": 300,
+      "width": 100,
+      "height": 60,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "gap-box",
+      "type": "rectangle",
+      "x": 200,
+      "y": 220,
+      "width": 40,
+      "height": 40,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "res",
+      "type": "rectangle",
+      "x": 100,
+      "y": 300,
+      "width": 100,
+      "height": 60,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false
+    }
+  ],
+  "resizeUpdated": {
+    "id": "res",
+    "type": "rectangle",
+    "x": 100,
+    "y": 300,
+    "width": 120,
+    "height": 100,
+    "angle": 0,
+    "strokeColor": "#1e1e1e",
+    "backgroundColor": "transparent",
+    "fillStyle": "hachure",
+    "strokeWidth": 2,
+    "strokeStyle": "solid",
+    "roughness": 1,
+    "opacity": 100,
+    "roundness": null,
+    "seed": 101,
+    "version": 1,
+    "versionNonce": 1,
+    "index": "a0",
+    "isDeleted": false,
+    "groupIds": [],
+    "frameId": null,
+    "boundElements": null,
+    "updated": 1,
+    "link": null,
+    "locked": false
+  },
+  "gridCases": [
+    {
+      "pt": [
+        127.3,
+        89.2
+      ],
+      "gridSize": 20,
+      "expected": [
+        120,
+        80
+      ]
+    },
+    {
+      "pt": [
+        -13,
+        29
+      ],
+      "gridSize": 20,
+      "expected": [
+        -20,
+        20
+      ]
+    }
+  ],
+  "dragPointSnap": {
+    "snapOffset": {
+      "x": -2.8039950000000005,
+      "y": -5
+    },
+    "snapLines": [
+      {
+        "type": "points",
+        "points": [
+          [
+            101.196005,
+            100
+          ],
+          [
+            101.196005,
+            160
+          ],
+          [
+            101.196005,
+            298.07984
+          ]
+        ]
+      },
+      {
+        "type": "points",
+        "points": [
+          [
+            100,
+            100
+          ],
+          [
+            101.196005,
+            100
+          ],
+          [
+            201.196005,
+            100
+          ],
+          [
+            220,
+            100
+          ],
+          [
+            300,
+            100
+          ],
+          [
+            420,
+            100
+          ]
+        ]
+      }
+    ]
+  },
+  "dragGapCenter": {
+    "snapOffset": {
+      "x": 3,
+      "y": -2
+    },
+    "snapLines": [
+      {
+        "type": "points",
+        "points": [
+          [
+            160,
+            140
+          ],
+          [
+            260,
+            140
+          ],
+          [
+            360,
+            140
+          ]
+        ]
+      },
+      {
+        "type": "gap",
+        "direction": "horizontal",
+        "points": [
+          [
+            220,
+            140
+          ],
+          [
+            240,
+            140
+          ]
+        ]
+      },
+      {
+        "type": "gap",
+        "direction": "horizontal",
+        "points": [
+          [
+            280,
+            140
+          ],
+          [
+            300,
+            140
+          ]
+        ]
+      }
+    ]
+  },
+  "dragGapSide": {
+    "snapOffset": {
+      "x": 3,
+      "y": -2
+    },
+    "snapLines": [
+      {
+        "type": "points",
+        "points": [
+          [
+            500,
+            120
+          ],
+          [
+            500,
+            160
+          ],
+          [
+            500,
+            265
+          ]
+        ]
+      },
+      {
+        "type": "points",
+        "points": [
+          [
+            160,
+            140
+          ],
+          [
+            360,
+            140
+          ],
+          [
+            520,
+            140
+          ]
+        ]
+      },
+      {
+        "type": "gap",
+        "direction": "horizontal",
+        "points": [
+          [
+            220,
+            140
+          ],
+          [
+            300,
+            140
+          ]
+        ]
+      },
+      {
+        "type": "gap",
+        "direction": "horizontal",
+        "points": [
+          [
+            420,
+            140
+          ],
+          [
+            500,
+            140
+          ]
+        ]
+      }
+    ]
+  },
+  "resizeSnap": {
+    "snapOffset": {
+      "x": 1.8039949999999862,
+      "y": 0
+    },
+    "snapLines": [
+      {
+        "type": "points",
+        "points": [
+          [
+            100,
+            100
+          ],
+          [
+            100,
+            180
+          ],
+          [
+            100,
+            300
+          ],
+          [
+            100,
+            400
+          ]
+        ]
+      },
+      {
+        "type": "points",
+        "points": [
+          [
+            220,
+            100
+          ],
+          [
+            220,
+            180
+          ],
+          [
+            220,
+            240
+          ],
+          [
+            220,
+            300
+          ],
+          [
+            220,
+            400
+          ]
+        ]
+      },
+      {
+        "type": "points",
+        "points": [
+          [
+            100,
+            300
+          ],
+          [
+            200,
+            300
+          ],
+          [
+            220,
+            300
+          ],
+          [
+            300,
+            300
+          ]
+        ]
+      }
+    ]
+  },
+  "pointerSnap": {
+    "originOffset": {
+      "x": -1.8039950000000005,
+      "y": 4
+    },
+    "snapLines": [
+      {
+        "type": "pointer",
+        "points": [
+          [
+            101.196005,
+            298.07984
+          ],
+          [
+            101.196005,
+            96
+          ]
+        ],
+        "direction": "vertical"
+      },
+      {
+        "type": "pointer",
+        "points": [
+          [
+            100,
+            100
+          ],
+          [
+            103,
+            100
+          ]
+        ],
+        "direction": "horizontal"
+      },
+      {
+        "type": "pointer",
+        "points": [
+          [
+            220,
+            100
+          ],
+          [
+            103,
+            100
+          ]
+        ],
+        "direction": "horizontal"
+      },
+      {
+        "type": "pointer",
+        "points": [
+          [
+            300,
+            100
+          ],
+          [
+            103,
+            100
+          ]
+        ],
+        "direction": "horizontal"
+      },
+      {
+        "type": "pointer",
+        "points": [
+          [
+            420,
+            100
+          ],
+          [
+            103,
+            100
+          ]
+        ],
+        "direction": "horizontal"
+      }
+    ]
+  }
+}
