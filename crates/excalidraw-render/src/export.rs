@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 
@@ -6,10 +6,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use excalidraw_core::{
     generate_element_shapes, get_bound_text_element, get_bound_text_position_on_arrow,
-    get_common_bounds, get_container_element, get_element_absolute_coords, get_line_height,
-    get_line_height_in_px, get_vertical_offset, is_path_a_loop, is_transparent, normalize_text,
-    serialize_scene, Camera, Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem,
-    Scene, StrokeStyle, BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    get_common_bounds, get_container_element, get_element_absolute_coords, get_frame_like_title,
+    get_line_height, get_line_height_in_px, get_vertical_offset, is_frame_clippable,
+    is_path_a_loop, is_transparent, normalize_text, serialize_scene, truncate_frame_title,
+    Camera, Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem, Scene,
+    StrokeStyle, BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    FONT_FAMILY_HELVETICA, FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE,
+    FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_COLOR,
+    FRAME_STROKE_WIDTH,
 };
 use excalidraw_rough::{Op, OpSetKind};
 use flate2::read::ZlibDecoder;
@@ -18,10 +22,12 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use tiny_skia::Pixmap;
 
-use crate::color::{apply_dark_mode_filter, color_to_hex, parse_hex_color};
+use crate::color::{
+    apply_dark_mode_filter, color_to_hex, parse_hex_color, remove_dark_mode_filter,
+};
 use crate::image_cache::ImageCache;
 use crate::painter::Painter;
-use crate::static_scene::{render_static_scene, ShapeCache};
+use crate::static_scene::{render_static_scene_with_options, ShapeCache};
 
 pub const DEFAULT_EXPORT_PADDING: f64 = 10.0;
 pub const EXCALIDRAW_MIME_TYPE: &str = "application/vnd.excalidraw+json";
@@ -223,15 +229,57 @@ fn export_bounds_and_size(scene: &Scene, cfg: &ExportConfig) -> (f64, f64, f64, 
     (min_x, min_y, content_w + padding * 2.0, content_h + padding * 2.0, padding)
 }
 
+fn prepare_export_scene_with_frame_labels(scene: &Scene, dark_mode: bool) -> Scene {
+    let mut out = scene.clone();
+    let label_color = if dark_mode {
+        parse_hex_color(FRAME_NAME_COLOR_DARK)
+            .map(|c| color_to_hex(remove_dark_mode_filter(c)))
+            .unwrap_or_else(|| FRAME_NAME_COLOR_LIGHT.to_string())
+    } else {
+        FRAME_NAME_COLOR_LIGHT.to_string()
+    };
+    let lh_px = get_line_height_in_px(FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT);
+    let mut expanded = Vec::with_capacity(out.elements.len() + 4);
+    for el in out.elements {
+        if !el.is_deleted && el.is_frame_like() {
+            let truncated = truncate_frame_title(get_frame_like_title(&el), el.width);
+            if !truncated.is_empty() {
+                expanded.push(Element {
+                    id: format!("__frame-label-{}", el.id),
+                    kind: "text".to_string(),
+                    x: el.x,
+                    y: el.y - FRAME_NAME_OFFSET_Y - lh_px,
+                    width: el.width.max(1.0),
+                    height: lh_px,
+                    stroke_color: label_color.clone(),
+                    font_family: Some(FONT_FAMILY_HELVETICA),
+                    font_size: Some(FRAME_NAME_FONT_SIZE),
+                    line_height: Some(FRAME_NAME_LINE_HEIGHT),
+                    text_align: Some("left".to_string()),
+                    vertical_align: Some("top".to_string()),
+                    text: Some(truncated.clone()),
+                    original_text: Some(truncated),
+                    auto_resize: Some(true),
+                    opacity: el.opacity,
+                    ..Default::default()
+                });
+            }
+        }
+        expanded.push(el);
+    }
+    out.elements = expanded;
+    out
+}
+
 /// Renders the scene to a cropped PNG image with optional transparent background, dark mode,
 /// scale factor (`1x`, `2x`, `3x`), and embedded `.excalidraw` metadata chunk.
 pub fn export_to_png_bytes(scene: &Scene, cfg: &ExportConfig) -> Result<Vec<u8>, String> {
     let scale = cfg.export_scale.max(0.25);
-    let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(scene, cfg);
+    let mut export_scene = prepare_export_scene_with_frame_labels(scene, cfg.export_with_dark_mode);
+    let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(&export_scene, cfg);
     let px_w = (logical_w * scale).round().max(1.0) as u32;
     let px_h = (logical_h * scale).round().max(1.0) as u32;
 
-    let mut export_scene = scene.clone();
     export_scene.dark_mode = cfg.export_with_dark_mode;
     export_scene.grid_mode_enabled = false;
     export_scene.view_background_color = if cfg.export_background {
@@ -254,13 +302,16 @@ pub fn export_to_png_bytes(scene: &Scene, cfg: &ExportConfig) -> Result<Vec<u8>,
     let mut painter = Painter::new(&mut pixmap, 1.0);
     let mut shape_cache = ShapeCache::new();
     let mut image_cache = ImageCache::new();
-    render_static_scene(
+    let empty_erasure = HashSet::new();
+    render_static_scene_with_options(
         &mut painter,
         &export_scene,
         &mut shape_cache,
         &mut image_cache,
         px_w as f32,
         px_h as f32,
+        &empty_erasure,
+        true,
     );
 
     let raw_png = pixmap
@@ -368,16 +419,17 @@ fn color_hex_for_svg(hex: &str, dark_mode: bool) -> Option<String> {
 /// arrow label masks, embedded image symbols, dark-mode filtering, and optional embedded scene JSON.
 pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String, String> {
     let scale = cfg.export_scale.max(0.25);
-    let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(scene, cfg);
+    let export_scene = prepare_export_scene_with_frame_labels(scene, cfg.export_with_dark_mode);
+    let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(&export_scene, cfg);
     let offset_x = -min_x + padding;
     let offset_y = -min_y + padding;
     let export_w = logical_w * scale;
     let export_h = logical_h * scale;
 
-    let canvas_bg_hex = if is_transparent(&scene.view_background_color) {
+    let canvas_bg_hex = if is_transparent(&export_scene.view_background_color) {
         COLOR_WHITE
     } else {
-        scene.view_background_color.as_str()
+        export_scene.view_background_color.as_str()
     };
     let effective_bg =
         color_hex_for_svg(canvas_bg_hex, cfg.export_with_dark_mode).unwrap_or_else(|| {
@@ -389,7 +441,7 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
         });
 
     let mut used_fonts: BTreeSet<i64> = BTreeSet::new();
-    for el in scene.non_deleted_elements() {
+    for el in export_scene.non_deleted_elements() {
         if el.is_text() {
             used_fonts.insert(el.font_family.unwrap_or(DEFAULT_FONT_FAMILY));
         }
@@ -412,7 +464,7 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
     defs_body.push_str("    </style>\n");
 
     let mut body = String::new();
-    if cfg.export_background && !is_transparent(&scene.view_background_color) {
+    if cfg.export_background && !is_transparent(&export_scene.view_background_color) {
         let _ = writeln!(
             body,
             "  <rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
@@ -423,19 +475,48 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
     }
 
     let mut emitted_symbols: BTreeSet<String> = BTreeSet::new();
+    let mut emitted_frame_clips: BTreeSet<String> = BTreeSet::new();
 
-    for el in scene.non_deleted_elements() {
+    for el in export_scene.non_deleted_elements() {
         if el.is_text()
             && el
                 .container_id
                 .as_ref()
-                .is_some_and(|_| get_container_element(el, &scene.elements).is_some())
+                .is_some_and(|_| get_container_element(el, &export_scene.elements).is_some())
         {
             continue;
         }
+        let mut clip_id_to_wrap: Option<String> = None;
+        if let Some(fid) = &el.frame_id {
+            if is_frame_clippable(el, &export_scene.elements) {
+                if let Some(frame) = export_scene
+                    .elements
+                    .iter()
+                    .find(|f| !f.is_deleted && &f.id == fid && f.is_frame_like())
+                {
+                    let cid = format!("frame-clip-{}", xml_escape(&frame.id));
+                    if emitted_frame_clips.insert(frame.id.clone()) {
+                        let _ = writeln!(
+                            defs_body,
+                            "    <clipPath id=\"{cid}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" ry=\"{}\"/></clipPath>",
+                            fmt_num(frame.x + offset_x),
+                            fmt_num(frame.y + offset_y),
+                            fmt_num(frame.width),
+                            fmt_num(frame.height),
+                            fmt_num(FRAME_RADIUS),
+                            fmt_num(FRAME_RADIUS)
+                        );
+                    }
+                    clip_id_to_wrap = Some(cid);
+                }
+            }
+        }
+        if let Some(cid) = &clip_id_to_wrap {
+            let _ = writeln!(body, "  <g clip-path=\"url(#{cid})\">");
+        }
         render_element_to_svg(
             el,
-            scene,
+            &export_scene,
             offset_x,
             offset_y,
             cfg.export_with_dark_mode,
@@ -444,10 +525,10 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
             &mut body,
             &mut emitted_symbols,
         );
-        if let Some(bt) = get_bound_text_element(el, &scene.elements) {
+        if let Some(bt) = get_bound_text_element(el, &export_scene.elements) {
             render_element_to_svg(
                 bt,
-                scene,
+                &export_scene,
                 offset_x,
                 offset_y,
                 cfg.export_with_dark_mode,
@@ -456,6 +537,9 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
                 &mut body,
                 &mut emitted_symbols,
             );
+        }
+        if clip_id_to_wrap.is_some() {
+            body.push_str("  </g>\n");
         }
     }
 
@@ -553,14 +637,27 @@ fn render_element_to_svg(
     };
 
     if el.is_frame_like() {
-        let fc = color_hex_for_svg("#bbbbbb", dark_mode).unwrap_or_else(|| "#bbbbbb".to_string());
+        let fc = if el.kind == "magicframe" {
+            if dark_mode {
+                color_hex_for_svg("#1d8264", true).unwrap_or_else(|| "#1d8264".to_string())
+            } else {
+                "#7affd7".to_string()
+            }
+        } else {
+            color_hex_for_svg(FRAME_STROKE_COLOR, dark_mode)
+                .unwrap_or_else(|| FRAME_STROKE_COLOR.to_string())
+        };
         let _ = writeln!(
             body,
-            "  <rect transform=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" ry=\"8\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\"/>",
+            "  <rect transform=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"{}/>",
             transform,
             fmt_num(el.width),
             fmt_num(el.height),
-            xml_escape(&fc)
+            fmt_num(FRAME_RADIUS),
+            fmt_num(FRAME_RADIUS),
+            xml_escape(&fc),
+            fmt_num(FRAME_STROKE_WIDTH),
+            opacity_attr
         );
         return;
     }

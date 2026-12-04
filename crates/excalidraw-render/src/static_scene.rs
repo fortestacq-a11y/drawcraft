@@ -1,10 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use excalidraw_core::{
     build_text_outline_ops, generate_element_shapes, get_bound_text_element,
     get_bound_text_position_on_arrow, get_container_element, get_element_absolute_coords,
-    get_line_height, is_transparent, Element, FillColorRole, FreehandOp, GeneratedShapeItem, Scene,
-    StrokeStyle, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    get_line_height, is_frame_clippable, is_transparent, Element, FillColorRole, FreehandOp,
+    GeneratedShapeItem, Scene, StrokeStyle, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_FONT_FAMILY,
+    DEFAULT_FONT_SIZE, ELEMENT_READY_TO_ERASE_OPACITY, FRAME_RADIUS, FRAME_STROKE_COLOR,
+    FRAME_STROKE_WIDTH,
 };
 use excalidraw_rough::{Op, OpSetKind};
 use tiny_skia::{Color, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash};
@@ -164,7 +166,7 @@ fn freehand_ops_to_path(ops: &[FreehandOp]) -> Option<Path> {
     pb.finish()
 }
 
-fn text_ops_to_path(ops: &[TextOutlineOp]) -> Option<Path> {
+pub(crate) fn text_ops_to_path(ops: &[TextOutlineOp]) -> Option<Path> {
     let mut pb = PathBuilder::new();
     let mut has_cmd = false;
     for op in ops {
@@ -206,6 +208,29 @@ pub fn render_static_scene(
     logical_width: f32,
     logical_height: f32,
 ) {
+    render_static_scene_with_options(
+        painter,
+        scene,
+        shape_cache,
+        image_cache,
+        logical_width,
+        logical_height,
+        &HashSet::new(),
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_static_scene_with_options(
+    painter: &mut Painter,
+    scene: &Scene,
+    shape_cache: &mut ShapeCache,
+    image_cache: &mut ImageCache,
+    logical_width: f32,
+    logical_height: f32,
+    elements_pending_erasure: &HashSet<String>,
+    is_export: bool,
+) {
     let transparent_bg = is_transparent(&scene.view_background_color);
     let fallback_bg = if scene.dark_mode {
         Color::from_rgba8(0x12, 0x12, 0x12, 255)
@@ -229,7 +254,17 @@ pub fn render_static_scene(
         if el.is_deleted {
             continue;
         }
-        draw_element(painter, el, scene, shape_cache, image_cache, scene.dark_mode, bg);
+        draw_element(
+            painter,
+            el,
+            scene,
+            shape_cache,
+            image_cache,
+            scene.dark_mode,
+            bg,
+            elements_pending_erasure,
+            is_export,
+        );
     }
 
     painter.restore();
@@ -318,6 +353,7 @@ fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f3
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_element(
     painter: &mut Painter,
     element: &Element,
@@ -326,11 +362,48 @@ fn draw_element(
     image_cache: &mut ImageCache,
     dark_mode: bool,
     canvas_bg: Color,
+    elements_pending_erasure: &HashSet<String>,
+    is_export: bool,
 ) {
-    let alpha = (element.opacity as f32 / 100.0).clamp(0.0, 1.0);
+    let containing_frame = element.frame_id.as_deref().and_then(|fid| {
+        scene
+            .elements
+            .iter()
+            .find(|e| !e.is_deleted && e.id == fid && e.is_frame_like())
+    });
+    let frame_opacity = containing_frame
+        .map(|f| (f.opacity.clamp(0, 100) as f32) / 100.0)
+        .unwrap_or(1.0);
+    let mut alpha = frame_opacity * (element.opacity.clamp(0, 100) as f32 / 100.0);
+    if elements_pending_erasure.contains(&element.id)
+        || containing_frame.is_some_and(|f| elements_pending_erasure.contains(&f.id))
+    {
+        alpha *= (ELEMENT_READY_TO_ERASE_OPACITY as f32) / 100.0;
+    }
     if alpha <= 0.0 {
         return;
     }
+
+    let frame_zoom = if is_export {
+        1.0
+    } else {
+        scene.camera.zoom.max(0.01) as f32
+    };
+    let frame_clipped = if let Some(frame) = containing_frame {
+        if is_frame_clippable(element, &scene.elements) {
+            painter.push_clip_round_rect(
+                frame.x as f32,
+                frame.y as f32,
+                frame.width as f32,
+                frame.height as f32,
+                (FRAME_RADIUS as f32) / frame_zoom,
+            )
+        } else {
+            false
+        }
+    } else {
+        false
+    };
 
     // Arrow labels derive their global top-left from their container arrow, with angle = 0.
     let (eff_x, eff_y, eff_angle) = if element.is_text() {
@@ -407,26 +480,49 @@ fn draw_element(
     if element.is_image() {
         draw_image_element(painter, element, scene, image_cache, dark_mode, alpha);
         painter.restore();
+        if arrow_label_clipped {
+            painter.pop_clip();
+        }
+        if frame_clipped {
+            painter.pop_clip();
+        }
         return;
     }
 
     if element.is_frame_like() {
         let stroke = Stroke {
-            width: 2.0,
+            width: (FRAME_STROKE_WIDTH as f32) / frame_zoom,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()
+        };
+        let frame_stroke_col = if element.kind == "magicframe" {
+            if dark_mode {
+                apply_dark_mode_filter(Color::from_rgba8(0x1d, 0x82, 0x64, 255), true)
+            } else {
+                Color::from_rgba8(0x7a, 0xff, 0xd7, 255)
+            }
+        } else {
+            let base = parse_hex_color(FRAME_STROKE_COLOR)
+                .unwrap_or(Color::from_rgba8(0xbb, 0xbb, 0xbb, 255));
+            apply_dark_mode_filter(base, dark_mode)
         };
         painter.stroke_round_rect(
             0.0,
             0.0,
             element.width as f32,
             element.height as f32,
-            8.0,
-            with_alpha(Color::from_rgba8(0xbb, 0xbb, 0xbb, 255), alpha),
+            (FRAME_RADIUS as f32) / frame_zoom,
+            with_alpha(frame_stroke_col, alpha),
             &stroke,
         );
         painter.restore();
+        if arrow_label_clipped {
+            painter.pop_clip();
+        }
+        if frame_clipped {
+            painter.pop_clip();
+        }
         return;
     }
 
@@ -519,6 +615,9 @@ fn draw_element(
 
     painter.restore();
     if arrow_label_clipped {
+        painter.pop_clip();
+    }
+    if frame_clipped {
         painter.pop_clip();
     }
 }

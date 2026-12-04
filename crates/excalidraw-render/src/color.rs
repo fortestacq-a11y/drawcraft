@@ -77,6 +77,19 @@ pub fn apply_dark_mode_filter(color: Color, dark_mode: bool) -> Color {
     Color::from_rgba8(r, g, b, cu.alpha())
 }
 
+/// Exact inverse of `apply_dark_mode_filter` ported from `removeDarkModeFilter`
+/// in `packages/common/src/colors.ts`.
+pub fn remove_dark_mode_filter(color: Color) -> Color {
+    let cu = color.to_color_u8();
+    let (hr, hg, hb) = css_hue_rotate(cu.red() as f64, cu.green() as f64, cu.blue() as f64, 180.0);
+    let p = 0.93;
+    let denom = 1.0 - 2.0 * p;
+    let restore = |c: u8| -> u8 {
+        (((c as f64 - 255.0 * p) / denom).clamp(0.0, 255.0) + 0.5).floor() as u8
+    };
+    Color::from_rgba8(restore(hr), restore(hg), restore(hb), cu.alpha())
+}
+
 pub fn with_alpha(color: Color, alpha: f32) -> Color {
     let cu = color.to_color_u8();
     let a = ((cu.alpha() as f32) * alpha.clamp(0.0, 1.0)).round() as u8;

@@ -8,6 +8,9 @@ pub mod interactive_scene;
 pub mod painter;
 pub mod static_scene;
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use excalidraw_core::Scene;
 use tiny_skia::Pixmap;
 
@@ -23,7 +26,7 @@ pub use image_cache::{
 pub use interactive_scene::InteractiveOverlay;
 use interactive_scene::render_interactive_scene;
 use painter::Painter;
-use static_scene::{render_static_scene, ShapeCache};
+use static_scene::{render_static_scene_with_options, ShapeCache};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct StaticCacheKey {
@@ -37,10 +40,24 @@ struct StaticCacheKey {
     dark_mode: bool,
     view_background_color: String,
     grid_mode_enabled: bool,
+    erasure_hash: u64,
 }
 
 impl StaticCacheKey {
-    fn from_scene(scene: &Scene, pixel_w: u32, pixel_h: u32, dpr: f32) -> Self {
+    fn from_scene(scene: &Scene, overlay: &InteractiveOverlay, pixel_w: u32, pixel_h: u32, dpr: f32) -> Self {
+        let erasure_hash = if overlay.elements_pending_erasure.is_empty() {
+            0
+        } else {
+            let mut ids: Vec<&str> = overlay
+                .elements_pending_erasure
+                .iter()
+                .map(String::as_str)
+                .collect();
+            ids.sort_unstable();
+            let mut h = DefaultHasher::new();
+            ids.hash(&mut h);
+            h.finish().max(1)
+        };
         Self {
             static_revision: scene.static_revision,
             pixel_w,
@@ -52,6 +69,7 @@ impl StaticCacheKey {
             dark_mode: scene.dark_mode,
             view_background_color: scene.view_background_color.clone(),
             grid_mode_enabled: scene.grid_mode_enabled,
+            erasure_hash,
         }
     }
 }
@@ -106,7 +124,7 @@ impl Renderer {
         let pixel_w = (logical_w * dpr).round().max(1.0) as u32;
         let pixel_h = (logical_h * dpr).round().max(1.0) as u32;
 
-        let key = StaticCacheKey::from_scene(scene, pixel_w, pixel_h, dpr);
+        let key = StaticCacheKey::from_scene(scene, overlay, pixel_w, pixel_h, dpr);
         let cache_valid = self.static_cache_key.as_ref() == Some(&key)
             && self
                 .static_pixmap
@@ -125,13 +143,15 @@ impl Renderer {
             }
             if let Some(static_pm) = self.static_pixmap.as_mut() {
                 let mut painter = Painter::new(static_pm, dpr);
-                render_static_scene(
+                render_static_scene_with_options(
                     &mut painter,
                     scene,
                     &mut self.shape_cache,
                     &mut self.image_cache,
                     logical_w,
                     logical_h,
+                    &overlay.elements_pending_erasure,
+                    false,
                 );
                 self.static_cache_key = Some(key);
                 self.static_render_count += 1;

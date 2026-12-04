@@ -73,6 +73,17 @@ impl<'a> Painter<'a> {
         }
     }
 
+    pub fn push_clip_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+        if r <= 0.0 {
+            return self.push_clip_rect(x, y, w, h);
+        }
+        if let Some(path) = round_rect_path(x, y, w, h, r) {
+            self.push_clip_path(&path)
+        } else {
+            false
+        }
+    }
+
     /// Cuts an axis-aligned rectangular `hole` out of an `outer` clipping rectangle
     /// using the even-odd fill rule (matches Excalidraw arrow label gap clipping).
     pub fn push_even_odd_hole_clip(&mut self, outer: [f32; 4], hole: [f32; 4]) -> bool {

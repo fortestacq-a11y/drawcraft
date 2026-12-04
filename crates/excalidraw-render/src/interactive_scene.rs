@@ -1,13 +1,20 @@
+use std::collections::HashSet;
+
 use excalidraw_core::{
-    element_center_point, get_binding_gap, get_element_absolute_coords, get_transform_handles,
-    get_transform_handles_from_coords, Bounds, Scene, SnapDirection, SnapLine,
-    DEFAULT_TRANSFORM_HANDLE_SPACING, SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
+    build_text_outline_ops, element_center_point, get_binding_gap, get_element_absolute_coords,
+    get_frame_like_title, get_line_height_in_px, get_transform_handles,
+    get_transform_handles_from_coords, truncate_frame_title, Bounds, Scene, SnapDirection,
+    SnapLine, TrailPoint, DEFAULT_TRANSFORM_HANDLE_SPACING, FONT_FAMILY_HELVETICA,
+    FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT,
+    FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_WIDTH, SELECTION_COLOR_DARK,
+    SELECTION_COLOR_LIGHT,
 };
 use excalidraw_math::point_rotate_rads;
 use tiny_skia::{Color, PathBuilder, Rect, Stroke};
 
 use crate::color::parse_hex_color;
 use crate::painter::Painter;
+use crate::static_scene::text_ops_to_path;
 
 #[derive(Clone, Debug, Default)]
 pub struct InteractiveOverlay {
@@ -15,6 +22,10 @@ pub struct InteractiveOverlay {
     pub editing_linear_element_id: Option<String>,
     pub highlighted_binding_target_ids: Vec<String>,
     pub snap_lines: Vec<SnapLine>,
+    pub frame_to_highlight_id: Option<String>,
+    pub elements_pending_erasure: HashSet<String>,
+    pub laser_trails: Vec<Vec<TrailPoint>>,
+    pub eraser_trail: Vec<TrailPoint>,
 }
 
 pub fn render_interactive_scene(
@@ -111,6 +122,47 @@ pub fn render_interactive_scene(
             scene.camera.scroll_x as f32,
             scene.camera.scroll_y as f32,
         );
+    }
+
+    // Frame drop target highlight
+    if let Some(fid) = &overlay.frame_to_highlight_id {
+        if let Some(frame) = scene.elements.iter().find(|e| !e.is_deleted && &e.id == fid) {
+            let hl_color = crate::color::apply_dark_mode_filter(
+                Color::from_rgba8(0, 118, 255, 255),
+                scene.dark_mode,
+            );
+            let stroke = Stroke {
+                width: (FRAME_STROKE_WIDTH as f32) / zoom,
+                ..Default::default()
+            };
+            painter.stroke_round_rect(
+                frame.x as f32,
+                frame.y as f32,
+                frame.width as f32,
+                frame.height as f32,
+                (FRAME_RADIUS as f32) / zoom,
+                hl_color,
+                &stroke,
+            );
+        }
+    }
+
+    // Frame title labels rendered crisp above frames at 14px screen scale
+    render_frame_names(painter, scene, zoom);
+
+    // Ephemeral laser pointer trails & eraser trail
+    if !overlay.eraser_trail.is_empty() {
+        let col = if scene.dark_mode {
+            Color::from_rgba8(255, 255, 255, 51)
+        } else {
+            Color::from_rgba8(0, 0, 0, 51)
+        };
+        draw_trail_polygon(painter, &overlay.eraser_trail, col);
+    }
+    for trail in &overlay.laser_trails {
+        if !trail.is_empty() {
+            draw_trail_polygon(painter, trail, Color::from_rgba8(255, 0, 0, 235));
+        }
     }
 
     let selected = scene.selected_elements();
@@ -333,6 +385,58 @@ fn render_snap_lines(
                     }
                 }
             }
+        }
+    }
+}
+
+fn draw_trail_polygon(painter: &mut Painter, pts: &[TrailPoint], color: Color) {
+    if pts.len() < 3 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(pts[0][0] as f32, pts[0][1] as f32);
+    for p in &pts[1..] {
+        pb.line_to(p[0] as f32, p[1] as f32);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        painter.fill(&path, color);
+    }
+}
+
+fn render_frame_names(painter: &mut Painter, scene: &Scene, zoom: f32) {
+    let color = if scene.dark_mode {
+        parse_hex_color(FRAME_NAME_COLOR_DARK).unwrap_or(Color::from_rgba8(0x7a, 0x7a, 0x7a, 255))
+    } else {
+        parse_hex_color(FRAME_NAME_COLOR_LIGHT).unwrap_or(Color::from_rgba8(0x99, 0x99, 0x99, 255))
+    };
+    let z = zoom as f64;
+    let fs = FRAME_NAME_FONT_SIZE / z;
+    let lh_px = get_line_height_in_px(FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT) / z;
+    let off_y = FRAME_NAME_OFFSET_Y / z;
+
+    for el in &scene.elements {
+        if el.is_deleted || !el.is_frame_like() {
+            continue;
+        }
+        let max_w_px = (el.width * z).max(0.0);
+        let truncated = truncate_frame_title(get_frame_like_title(el), max_w_px);
+        if truncated.is_empty() {
+            continue;
+        }
+        let ops = build_text_outline_ops(
+            &truncated,
+            FONT_FAMILY_HELVETICA,
+            fs,
+            FRAME_NAME_LINE_HEIGHT,
+            el.width.max(1.0),
+            "left",
+        );
+        if let Some(path) = text_ops_to_path(&ops) {
+            painter.save();
+            painter.translate(el.x as f32, (el.y - off_y - lh_px) as f32);
+            painter.fill(&path, color);
+            painter.restore();
         }
     }
 }

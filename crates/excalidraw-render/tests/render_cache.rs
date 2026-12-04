@@ -367,3 +367,101 @@ fn exports_png_and_svg_with_embedded_scene_and_roundtrips() {
     assert_eq!(reparsed_svg.elements.len(), scene.elements.len());
     assert_eq!(reparsed_svg.elements[10].id, scene.elements[10].id);
 }
+
+#[test]
+fn renders_frames_clipped_trails_erasure_and_frame_export() {
+    use excalidraw_core::{Element, FillStyle, LaserPointerConfig, LaserPointerTrail};
+
+    let mut scene = Scene::new();
+    let mut frame = Element {
+        id: "f1".to_string(),
+        kind: "frame".to_string(),
+        x: 40.0,
+        y: 50.0,
+        width: 120.0,
+        height: 100.0,
+        name: Some("Card Frame".to_string()),
+        roughness: 0,
+        ..Default::default()
+    };
+    frame.stroke_color = "#bbb".to_string();
+
+    // Child box extends outside right edge of frame (x=100..220); pixels beyond x=160 must clip
+    let child_box = Element {
+        id: "c1".to_string(),
+        kind: "rectangle".to_string(),
+        x: 100.0,
+        y: 70.0,
+        width: 120.0,
+        height: 50.0,
+        background_color: "#e03131".to_string(),
+        stroke_color: "#e03131".to_string(),
+        fill_style: FillStyle::Solid,
+        roughness: 0,
+        frame_id: Some("f1".to_string()),
+        ..Default::default()
+    };
+
+    // Child arrow extending beyond right edge must NOT be clipped
+    let child_arrow = Element {
+        id: "a1".to_string(),
+        kind: "arrow".to_string(),
+        x: 100.0,
+        y: 100.0,
+        width: 100.0,
+        height: 0.0,
+        stroke_color: "#1971c2".to_string(),
+        roughness: 0,
+        stroke_width: 4.0,
+        points: Some(vec![[0.0, 0.0], [100.0, 0.0]]),
+        end_arrowhead: Some("arrow".to_string()),
+        frame_id: Some("f1".to_string()),
+        ..Default::default()
+    };
+
+    scene.elements = vec![child_box, child_arrow, frame];
+
+    let mut renderer = Renderer::new();
+    let mut overlay = InteractiveOverlay::default();
+    let pm = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+
+    // Inside frame + child_box at (130, 80): red fill present (not white background)
+    let in_px = pm.pixels()[80 * 300 + 130];
+    assert!(in_px.red() > 200 && in_px.blue() < 80, "expected red inside frame at (130,80), got {in_px:?}");
+
+    // Outside frame right edge (frame stops at x=160) at (185, 80): clipped child_box must remain white
+    let out_px = pm.pixels()[80 * 300 + 185];
+    assert_eq!((out_px.red(), out_px.green(), out_px.blue()), (255, 255, 255), "child_box outside frame must be clipped at (185,80), got {out_px:?}");
+
+    // Unclipped child_arrow at (180, 100): blue stroke must NOT be clipped
+    let arr_px = pm.pixels()[100 * 300 + 180];
+    assert!(arr_px.blue() > 150 && arr_px.red() < 80, "arrow extending outside frame must not be clipped, got {arr_px:?}");
+
+    // Laser trail renders on interactive overlay without invalidating static cache
+    let before_static = renderer.static_render_count;
+    let mut laser = LaserPointerTrail::new(LaserPointerConfig::laser(true));
+    laser.add_point([20.0, 180.0, 1000.0]);
+    laser.add_point([60.0, 180.0, 1010.0]);
+    laser.add_point([100.0, 180.0, 1020.0]);
+    overlay.laser_trails = vec![laser.stroke_outline(Some(4.0), 1020.0)];
+    let pm2 = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+    let laser_px = pm2.pixels()[180 * 300 + 60];
+    assert_eq!(renderer.static_render_count, before_static, "laser trail must hit static cache");
+    assert!(laser_px.red() > 200 && laser_px.green() < 80, "expected red laser trail at (60,180), got {laser_px:?}");
+
+    // SVG export includes frame clipPath and frame label text
+    let svg = export_to_svg_string(
+        &scene,
+        &ExportConfig {
+            export_background: true,
+            export_with_dark_mode: false,
+            export_embed_scene: false,
+            export_scale: 1.0,
+            padding: 10.0,
+        },
+    )
+    .unwrap();
+    assert!(svg.contains("<clipPath id=\"frame-clip-f1\">"));
+    assert!(svg.contains("clip-path=\"url(#frame-clip-f1)\""));
+    assert!(svg.contains(">Card Frame</text>"));
+}
