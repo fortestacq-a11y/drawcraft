@@ -7,7 +7,7 @@ use excalidraw_core::text::is_valid_text_container;
 use excalidraw_core::zindex::ZOrderAction;
 use excalidraw_core::{serialize_scene, MAX_ZOOM, MIN_ZOOM};
 use excalidraw_render::{InteractiveOverlay, Renderer};
-use interaction::{now_ms, random_id, EditorController, Interaction, Tool};
+use interaction::{EditorController, Interaction, Tool};
 
 const SAMPLE_SCENE_JSON: &str =
     include_str!("../../excalidraw-core/tests/sample_scene.excalidraw");
@@ -157,19 +157,61 @@ impl ExcalidrawDesktopApp {
             self.open_image_dialog(viewport_w, viewport_h);
         }
 
+        let mut copy_to_os_clipboard: Option<String> = None;
+        let mut paste_from_event: Option<String> = None;
+        let mut paste_fallback_requested = false;
+
         ctx.input(|i| {
             let cmd = i.modifiers.ctrl || i.modifiers.command;
             let shift = i.modifiers.shift;
             let alt = i.modifiers.alt;
 
+            if cmd && !shift && i.key_pressed(egui::Key::Z) {
+                self.ctrl.undo();
+            }
+            if (cmd && shift && i.key_pressed(egui::Key::Z)) || (cmd && i.key_pressed(egui::Key::Y))
+            {
+                self.ctrl.redo();
+            }
+            if cmd && i.key_pressed(egui::Key::D) {
+                self.ctrl.duplicate_selected(10.0, 10.0);
+            }
+            for ev in &i.events {
+                match ev {
+                    egui::Event::Copy => {
+                        if let Some(json) = self.ctrl.copy_selected() {
+                            copy_to_os_clipboard = Some(json);
+                        }
+                    }
+                    egui::Event::Cut => {
+                        if let Some(json) = self.ctrl.cut_selected() {
+                            copy_to_os_clipboard = Some(json);
+                        }
+                    }
+                    egui::Event::Paste(text) => {
+                        paste_from_event = Some(text.clone());
+                    }
+                    _ => {}
+                }
+            }
+            if cmd && i.key_pressed(egui::Key::C) && copy_to_os_clipboard.is_none() {
+                copy_to_os_clipboard = self.ctrl.copy_selected();
+            }
+            if cmd && i.key_pressed(egui::Key::X) && copy_to_os_clipboard.is_none() {
+                copy_to_os_clipboard = self.ctrl.cut_selected();
+            }
+            if cmd && i.key_pressed(egui::Key::V) && paste_from_event.is_none() {
+                paste_fallback_requested = true;
+            }
+
             if cmd && i.key_pressed(egui::Key::A) {
                 self.ctrl.scene.select_all();
             }
             if cmd && !shift && i.key_pressed(egui::Key::G) {
-                self.ctrl.scene.group_selected(random_id(), now_ms());
+                self.ctrl.group_selected();
             }
             if cmd && shift && i.key_pressed(egui::Key::G) {
-                self.ctrl.scene.ungroup_selected(now_ms());
+                self.ctrl.ungroup_selected();
             }
             if cmd && i.key_pressed(egui::Key::OpenBracket) {
                 let act = if shift {
@@ -177,7 +219,7 @@ impl ExcalidrawDesktopApp {
                 } else {
                     ZOrderAction::SendBackward
                 };
-                self.ctrl.scene.zindex_action(act);
+                self.ctrl.zindex_action(act);
             }
             if cmd && i.key_pressed(egui::Key::CloseBracket) {
                 let act = if shift {
@@ -185,7 +227,7 @@ impl ExcalidrawDesktopApp {
                 } else {
                     ZOrderAction::BringForward
                 };
-                self.ctrl.scene.zindex_action(act);
+                self.ctrl.zindex_action(act);
             }
             if cmd && i.key_pressed(egui::Key::Num0) {
                 self.ctrl.scene.camera.zoom = 1.0;
@@ -216,8 +258,27 @@ impl ExcalidrawDesktopApp {
             if !cmd && alt && i.key_pressed(egui::Key::S) {
                 self.ctrl.scene.toggle_objects_snap_mode();
             }
+            if !cmd && !alt {
+                let mut nx = 0.0;
+                let mut ny = 0.0;
+                if i.key_pressed(egui::Key::ArrowLeft) {
+                    nx -= 1.0;
+                }
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    nx += 1.0;
+                }
+                if i.key_pressed(egui::Key::ArrowUp) {
+                    ny -= 1.0;
+                }
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    ny += 1.0;
+                }
+                if nx != 0.0 || ny != 0.0 {
+                    self.ctrl.nudge_selected(nx, ny, shift);
+                }
+            }
             if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
-                self.ctrl.scene.delete_selected(now_ms());
+                self.ctrl.delete_selected();
             }
             if i.key_pressed(egui::Key::Enter) {
                 if matches!(self.ctrl.interaction, Interaction::CreatingLinear { .. }) {
@@ -274,6 +335,28 @@ impl ExcalidrawDesktopApp {
                 }
             }
         });
+
+        if let Some(txt) = copy_to_os_clipboard {
+            ctx.copy_text(txt);
+        }
+        let paste_target = ctx
+            .input(|i| i.pointer.hover_pos())
+            .map(|p| self.ctrl.scene.camera.screen_to_scene(p.x, p.y))
+            .or_else(|| {
+                Some(
+                    self.ctrl
+                        .scene
+                        .camera
+                        .screen_to_scene(viewport_w / 2.0, viewport_h / 2.0),
+                )
+            });
+        if let Some(pasted) = paste_from_event {
+            self.ctrl.paste_text(&pasted, paste_target);
+        } else if paste_fallback_requested {
+            if let Some(cached) = self.ctrl.clipboard_text.clone() {
+                self.ctrl.paste_text(&cached, paste_target);
+            }
+        }
     }
 }
 
@@ -460,17 +543,38 @@ impl eframe::App for ExcalidrawDesktopApp {
                             {
                                 self.ctrl.tool_locked = !self.ctrl.tool_locked;
                             }
+                            if ui
+                                .add_enabled(self.ctrl.history.can_undo(), egui::Button::new("Undo"))
+                                .clicked()
+                            {
+                                self.ctrl.undo();
+                            }
+                            if ui
+                                .add_enabled(self.ctrl.history.can_redo(), egui::Button::new("Redo"))
+                                .clicked()
+                            {
+                                self.ctrl.redo();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.ctrl.scene.selected_element_ids.is_empty(),
+                                    egui::Button::new("Dup"),
+                                )
+                                .clicked()
+                            {
+                                self.ctrl.duplicate_selected(10.0, 10.0);
+                            }
                             if ui.button("Group").clicked() {
-                                self.ctrl.scene.group_selected(random_id(), now_ms());
+                                self.ctrl.group_selected();
                             }
                             if ui.button("Ungroup").clicked() {
-                                self.ctrl.scene.ungroup_selected(now_ms());
+                                self.ctrl.ungroup_selected();
                             }
                             if ui.button("Back").clicked() {
-                                self.ctrl.scene.zindex_action(ZOrderAction::SendBackward);
+                                self.ctrl.zindex_action(ZOrderAction::SendBackward);
                             }
                             if ui.button("Front").clicked() {
-                                self.ctrl.scene.zindex_action(ZOrderAction::BringForward);
+                                self.ctrl.zindex_action(ZOrderAction::BringForward);
                             }
                             ui.separator();
                             if ui

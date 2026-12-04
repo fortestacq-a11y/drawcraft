@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use excalidraw_core::binding::{
@@ -10,8 +10,12 @@ use excalidraw_core::bounds::{
     get_transform_handles_from_coords, hit_test_transform_handles, Bounds,
     TransformHandleDirection, TransformHandleType,
 };
+use excalidraw_core::duplicate::{
+    build_clipboard_json, duplicate_elements, parse_clipboard_json, translate_elements,
+};
 use excalidraw_core::elbow::update_elbow_arrow_route;
 use excalidraw_core::groups::get_selected_group_for_element;
+use excalidraw_core::history::{History, HistoryEntry};
 use excalidraw_core::snapping::{
     get_grid_point, get_snap_lines_at_pointer, is_snapping_enabled, snap_dragged_elements,
     snap_new_element, snap_resizing_elements, SnapLine,
@@ -24,6 +28,7 @@ use excalidraw_core::transform::{
     resize_single_element_from_pointer, rotate_multiple_elements, rotate_single_element,
     OriginalElements,
 };
+use excalidraw_core::zindex::ZOrderAction;
 use excalidraw_core::{
     get_line_height, measure_text, BinaryFileData, BoundElement, Element, Roundness,
     RoundnessType, Scene, DEFAULT_ADAPTIVE_RADIUS, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
@@ -49,6 +54,7 @@ pub enum Tool {
 pub struct EditingTextState {
     pub element_id: String,
     pub buffer: String,
+    pub before_snapshot: HistoryEntry,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +216,9 @@ pub struct EditorController {
     pub editing_linear_id: Option<String>,
     pub suggested_binding_target_ids: Vec<String>,
     pub snap_lines: Vec<SnapLine>,
+    pub history: History,
+    pending_gesture_before: Option<HistoryEntry>,
+    pub clipboard_text: Option<String>,
     pub status_message: Option<String>,
 }
 
@@ -231,6 +240,9 @@ impl EditorController {
             editing_linear_id: None,
             suggested_binding_target_ids: Vec::new(),
             snap_lines: Vec::new(),
+            history: History::default(),
+            pending_gesture_before: None,
+            clipboard_text: None,
             status_message: None,
         }
     }
@@ -248,6 +260,8 @@ impl EditorController {
         self.editing_linear_id = None;
         self.suggested_binding_target_ids.clear();
         self.snap_lines.clear();
+        self.history.clear();
+        self.pending_gesture_before = None;
         self.interaction = Interaction::None;
         self.scene.clear_selection();
         if let Some(bounds) = self.scene.content_bounds() {
@@ -341,6 +355,341 @@ impl EditorController {
         None
     }
 
+    fn flush_pending_history(&mut self) {
+        if let Some(before) = self.pending_gesture_before.take() {
+            let after = HistoryEntry::capture(&self.scene);
+            self.history.record_if_changed(before, &after);
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if self.editing_text.is_some() {
+            self.commit_text_edit();
+        }
+        if matches!(
+            self.interaction,
+            Interaction::CreatingLinear {
+                multi_point: true,
+                ..
+            }
+        ) {
+            self.finish_linear_creation();
+        }
+        self.interaction = Interaction::None;
+        self.editing_linear_id = None;
+        self.suggested_binding_target_ids.clear();
+        self.snap_lines.clear();
+        self.pending_gesture_before = None;
+        let ok = self.history.undo(&mut self.scene);
+        if ok {
+            self.status_message = Some("Undo".to_string());
+        }
+        ok
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if self.editing_text.is_some() {
+            self.commit_text_edit();
+        }
+        self.interaction = Interaction::None;
+        self.editing_linear_id = None;
+        self.suggested_binding_target_ids.clear();
+        self.snap_lines.clear();
+        self.pending_gesture_before = None;
+        let ok = self.history.redo(&mut self.scene);
+        if ok {
+            self.status_message = Some("Redo".to_string());
+        }
+        ok
+    }
+
+    pub fn delete_selected(&mut self) -> bool {
+        let before = HistoryEntry::capture(&self.scene);
+        let ok = self.scene.delete_selected(now_ms());
+        if ok {
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        }
+        ok
+    }
+
+    pub fn group_selected(&mut self) -> bool {
+        let before = HistoryEntry::capture(&self.scene);
+        let ok = self.scene.group_selected(random_id(), now_ms());
+        if ok {
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        }
+        ok
+    }
+
+    pub fn ungroup_selected(&mut self) -> bool {
+        let before = HistoryEntry::capture(&self.scene);
+        let ok = self.scene.ungroup_selected(now_ms());
+        if ok {
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        }
+        ok
+    }
+
+    pub fn zindex_action(&mut self, action: ZOrderAction) -> bool {
+        let before = HistoryEntry::capture(&self.scene);
+        let ok = self.scene.zindex_action(action);
+        if ok {
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        }
+        ok
+    }
+
+    pub fn duplicate_selected(&mut self, dx: f64, dy: f64) -> bool {
+        if self.scene.selected_element_ids.is_empty() {
+            return false;
+        }
+        let before = HistoryEntry::capture(&self.scene);
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let mut seed = self.scene.next_seed();
+        let res = duplicate_elements(
+            &self.scene.elements,
+            Some(&self.scene.selected_element_ids),
+            self.scene.editing_group_id.as_deref(),
+            &self.scene.selected_group_ids,
+            true,
+            &mut random_id,
+            &mut || {
+                seed = seed.wrapping_mul(48271).max(1);
+                seed & 0x7FFF_FFFF
+            },
+            &mut || {
+                nonce = nonce.wrapping_mul(48271).max(1);
+                nonce & 0x7FFF_FFFF
+            },
+            now,
+        );
+        if res.duplicated_elements.is_empty() {
+            return false;
+        }
+        let dup_ids: Vec<String> = res.duplicated_elements.iter().map(|d| d.id.clone()).collect();
+        self.scene.elements = res.elements_with_duplicates;
+        let grid_sz = if self.scene.grid_mode_enabled && self.scene.grid_size > 0 {
+            Some(self.scene.grid_size)
+        } else {
+            None
+        };
+        translate_elements(
+            &mut self.scene.elements,
+            &dup_ids,
+            dx,
+            dy,
+            grid_sz,
+            &mut || {
+                nonce = nonce.wrapping_mul(48271).max(1);
+                nonce & 0x7FFF_FFFF
+            },
+            now,
+        );
+        self.scene.selected_element_ids.clear();
+        for id in dup_ids {
+            let is_bound_text = self
+                .scene
+                .elements
+                .iter()
+                .find(|e| e.id == id)
+                .is_some_and(|e| e.is_text() && e.container_id.is_some());
+            if !is_bound_text {
+                self.scene.selected_element_ids.insert(id);
+            }
+        }
+        self.scene.normalize_group_selection();
+        self.scene.bump_static_revision();
+        self.history
+            .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        true
+    }
+
+    pub fn copy_selected(&mut self) -> Option<String> {
+        let json = build_clipboard_json(
+            &self.scene.elements,
+            &self.scene.files,
+            &self.scene.selected_element_ids,
+        )?;
+        self.clipboard_text = Some(json.clone());
+        self.status_message = Some("Copied selection".to_string());
+        Some(json)
+    }
+
+    pub fn cut_selected(&mut self) -> Option<String> {
+        let json = self.copy_selected()?;
+        self.delete_selected();
+        self.status_message = Some("Cut selection".to_string());
+        Some(json)
+    }
+
+    pub fn paste_text(&mut self, raw: &str, target_center: Option<Point>) -> bool {
+        let before = HistoryEntry::capture(&self.scene);
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let mut seed = self.scene.next_seed();
+
+        if let Some(clip) = parse_clipboard_json(raw) {
+            for (fid, fdata) in clip.files {
+                self.scene.files.entry(fid).or_insert(fdata);
+            }
+            let empty_groups = HashSet::new();
+            let res = duplicate_elements(
+                &clip.elements,
+                None,
+                None,
+                &empty_groups,
+                true,
+                &mut random_id,
+                &mut || {
+                    seed = seed.wrapping_mul(48271).max(1);
+                    seed & 0x7FFF_FFFF
+                },
+                &mut || {
+                    nonce = nonce.wrapping_mul(48271).max(1);
+                    nonce & 0x7FFF_FFFF
+                },
+                now,
+            );
+            if res.duplicated_elements.is_empty() {
+                return false;
+            }
+            let mut pasted = res.duplicated_elements;
+            let paste_ids: Vec<String> = pasted.iter().map(|e| e.id.clone()).collect();
+            let refs: Vec<&Element> = pasted.iter().collect();
+            let (dx, dy) = match (target_center, get_common_bounds(refs.into_iter())) {
+                (Some([tx, ty]), Some([min_x, min_y, max_x, max_y])) => {
+                    (tx - (min_x + max_x) / 2.0, ty - (min_y + max_y) / 2.0)
+                }
+                _ => (10.0, 10.0),
+            };
+            self.scene.elements.append(&mut pasted);
+            let grid_sz = if self.scene.grid_mode_enabled && self.scene.grid_size > 0 {
+                Some(self.scene.grid_size)
+            } else {
+                None
+            };
+            translate_elements(
+                &mut self.scene.elements,
+                &paste_ids,
+                dx,
+                dy,
+                grid_sz,
+                &mut || {
+                    nonce = nonce.wrapping_mul(48271).max(1);
+                    nonce & 0x7FFF_FFFF
+                },
+                now,
+            );
+            self.scene.clear_selection();
+            for id in paste_ids {
+                let is_bound_text = self
+                    .scene
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.is_text() && e.container_id.is_some());
+                if !is_bound_text {
+                    self.scene.selected_element_ids.insert(id);
+                }
+            }
+            self.scene.normalize_group_selection();
+            self.scene.bump_static_revision();
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+            self.clipboard_text = Some(raw.to_string());
+            self.status_message = Some("Pasted elements".to_string());
+            return true;
+        }
+
+        // Plain-text paste fallback
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let lh = get_line_height(DEFAULT_FONT_FAMILY);
+        let (mw, mh) = measure_text(trimmed, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, lh);
+        let [cx, cy] = target_center.unwrap_or([100.0, 100.0]);
+        let id = random_id();
+        let el = Element {
+            id: id.clone(),
+            kind: "text".to_string(),
+            x: cx - mw / 2.0,
+            y: cy - mh / 2.0,
+            width: mw,
+            height: mh,
+            seed: random_seed(),
+            text: Some(trimmed.to_string()),
+            original_text: Some(trimmed.to_string()),
+            font_size: Some(DEFAULT_FONT_SIZE),
+            font_family: Some(DEFAULT_FONT_FAMILY),
+            line_height: Some(lh),
+            text_align: Some("left".to_string()),
+            vertical_align: Some("top".to_string()),
+            auto_resize: Some(true),
+            created: Some(now),
+            updated: now,
+            ..Default::default()
+        };
+        self.scene.elements.push(el);
+        self.scene.clear_selection();
+        self.scene.selected_element_ids.insert(id);
+        self.scene.bump_static_revision();
+        self.history
+            .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        true
+    }
+
+    pub fn nudge_selected(&mut self, dir_x: f64, dir_y: f64, shift: bool) -> bool {
+        if self.scene.selected_element_ids.is_empty() {
+            return false;
+        }
+        let before = HistoryEntry::capture(&self.scene);
+        let step = if self.scene.grid_mode_enabled && self.scene.grid_size > 0 {
+            self.scene.grid_size as f64
+        } else if shift {
+            10.0
+        } else {
+            1.0
+        };
+        let dx = dir_x * step;
+        let dy = dir_y * step;
+        let now = now_ms();
+        let mut nonce = self.scene.next_nonce();
+        let mut gen = || {
+            nonce = nonce.wrapping_mul(48271).max(1);
+            nonce & 0x7FFF_FFFF
+        };
+        let mut target_ids: Vec<String> = Vec::new();
+        for el in &mut self.scene.elements {
+            if !el.is_deleted
+                && !el.locked
+                && (self.scene.selected_element_ids.contains(&el.id)
+                    || el
+                        .container_id
+                        .as_ref()
+                        .is_some_and(|cid| self.scene.selected_element_ids.contains(cid)))
+            {
+                el.x += dx;
+                el.y += dy;
+                el.bump_version(gen(), now);
+                target_ids.push(el.id.clone());
+            }
+        }
+        if target_ids.is_empty() {
+            return false;
+        }
+        update_bound_elements(&mut self.scene.elements, &target_ids, &mut gen, now);
+        self.scene.bump_static_revision();
+        self.history
+            .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        true
+    }
+
     pub fn open_bound_text_editor_for_container(&mut self, container_id: &str) -> bool {
         let Some(container_idx) = self
             .scene
@@ -353,6 +702,7 @@ impl EditorController {
         if !is_valid_text_container(&self.scene.elements[container_idx]) {
             return false;
         }
+        let before_snapshot = HistoryEntry::capture(&self.scene);
         if let Some(existing) =
             get_bound_text_element(&self.scene.elements[container_idx], &self.scene.elements)
                 .cloned()
@@ -362,6 +712,7 @@ impl EditorController {
             self.editing_text = Some(EditingTextState {
                 element_id: existing.id,
                 buffer: existing.original_text.or(existing.text).unwrap_or_default(),
+                before_snapshot,
             });
             return true;
         }
@@ -416,11 +767,13 @@ impl EditorController {
         self.editing_text = Some(EditingTextState {
             element_id: text_id,
             buffer: String::new(),
+            before_snapshot,
         });
         true
     }
 
     pub fn set_selected_arrow_style(&mut self, style: &str) {
+        let before = HistoryEntry::capture(&self.scene);
         let now = now_ms();
         let mut nonce = self.scene.next_nonce();
         let mut gen = || {
@@ -460,10 +813,13 @@ impl EditorController {
                 update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
             }
             self.scene.bump_static_revision();
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
         }
     }
 
     pub fn toggle_selected_arrowhead(&mut self, is_start: bool) {
+        let before = HistoryEntry::capture(&self.scene);
         let now = now_ms();
         let mut nonce = self.scene.next_nonce();
         let mut gen = || {
@@ -497,6 +853,8 @@ impl EditorController {
         }
         if changed {
             self.scene.bump_static_revision();
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
         }
     }
 
@@ -592,6 +950,9 @@ impl EditorController {
                 self.scene.bump_static_revision();
             }
         }
+        let after = HistoryEntry::capture(&self.scene);
+        self.history
+            .record_if_changed(state.before_snapshot, &after);
         if !self.tool_locked {
             self.active_tool = Tool::Selection;
         }
@@ -641,6 +1002,7 @@ impl EditorController {
                 }
             }
             self.scene.bump_static_revision();
+            self.flush_pending_history();
             if !self.tool_locked {
                 self.active_tool = Tool::Selection;
             }
@@ -654,6 +1016,7 @@ impl EditorController {
         viewport_w: f32,
         viewport_h: f32,
     ) -> Result<String, String> {
+        let before = HistoryEntry::capture(&self.scene);
         let pixmap = decode_raster_bytes(bytes)
             .ok_or_else(|| "Unsupported or corrupt image data".to_string())?;
         let nat_w = pixmap.width() as f64;
@@ -706,6 +1069,8 @@ impl EditorController {
         self.scene.selected_element_ids.insert(el_id.clone());
         self.active_tool = Tool::Selection;
         self.scene.bump_static_revision();
+        self.history
+            .record_if_changed(before, &HistoryEntry::capture(&self.scene));
         Ok(el_id)
     }
 
@@ -775,6 +1140,7 @@ impl EditorController {
             Tool::Hand => {}
             Tool::Selection => {
                 if let Some((idx, pi)) = self.hit_editing_linear_point(scene_pt) {
+                    self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                     self.interaction = Interaction::DraggingLinearPoint {
                         index: idx,
                         point_idx: pi,
@@ -783,6 +1149,7 @@ impl EditorController {
                 }
 
                 if let Some(handle) = self.hit_transform_handle(scene_pt) {
+                    self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                     let selected_ids: Vec<String> =
                         self.scene.selected_elements().iter().map(|e| e.id.clone()).collect();
                     let original: OriginalElements = self
@@ -861,6 +1228,7 @@ impl EditorController {
                         .filter(|e| !e.is_deleted && self.scene.selected_element_ids.contains(&e.id))
                         .map(|e| (e.id.clone(), (e.x, e.y)))
                         .collect();
+                    self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                     self.interaction = Interaction::Moving {
                         origin: scene_pt,
                         original,
@@ -877,6 +1245,7 @@ impl EditorController {
                 }
             }
             Tool::Rectangle | Tool::Diamond | Tool::Ellipse => {
+                self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                 let kind = match self.active_tool {
                     Tool::Rectangle => "rectangle",
                     Tool::Diamond => "diamond",
@@ -919,6 +1288,7 @@ impl EditorController {
                 self.interaction = Interaction::Creating { index, origin };
             }
             Tool::Arrow | Tool::Line => {
+                self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                 let is_arrow = self.active_tool == Tool::Arrow;
                 let elbowed = is_arrow && self.default_arrow_elbowed;
                 let start_pt = if !is_arrow {
@@ -1006,6 +1376,7 @@ impl EditorController {
                 };
             }
             Tool::Freedraw => {
+                self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                 let now = now_ms();
                 let el = Element {
                     id: random_id(),
@@ -1035,6 +1406,7 @@ impl EditorController {
                 };
             }
             Tool::Text => {
+                let before_snapshot = HistoryEntry::capture(&self.scene);
                 if let Some(idx) = self.scene.hit_test_topmost(scene_pt) {
                     let hit = self.scene.elements[idx].clone();
                     if hit.is_text() {
@@ -1043,10 +1415,12 @@ impl EditorController {
                         self.editing_text = Some(EditingTextState {
                             element_id: hit.id,
                             buffer: hit.text.unwrap_or_default(),
+                            before_snapshot,
                         });
                         return;
                     }
                 }
+                let origin = self.snap_creation_origin(scene_pt, ctrl);
                 let now = now_ms();
                 let id = random_id();
                 let lh = get_line_height(DEFAULT_FONT_FAMILY);
@@ -1054,8 +1428,8 @@ impl EditorController {
                 let el = Element {
                     id: id.clone(),
                     kind: "text".to_string(),
-                    x: scene_pt[0],
-                    y: scene_pt[1],
+                    x: origin[0],
+                    y: origin[1],
                     width: mw.max(8.0),
                     height: mh.max(DEFAULT_FONT_SIZE * lh),
                     seed: random_seed(),
@@ -1078,6 +1452,7 @@ impl EditorController {
                 self.editing_text = Some(EditingTextState {
                     element_id: id,
                     buffer: String::new(),
+                    before_snapshot,
                 });
             }
         }
@@ -1109,11 +1484,13 @@ impl EditorController {
                 self.scene.selected_element_ids.clear();
                 self.scene.selected_element_ids.insert(el.id);
             } else if el.is_text() {
+                let before_snapshot = HistoryEntry::capture(&self.scene);
                 self.scene.clear_selection();
                 self.scene.selected_element_ids.insert(el.id.clone());
                 self.editing_text = Some(EditingTextState {
                     element_id: el.id,
                     buffer: el.original_text.or(el.text).unwrap_or_default(),
+                    before_snapshot,
                 });
             } else if is_valid_text_container(&el) {
                 self.open_bound_text_editor_for_container(&el.id);
@@ -1819,6 +2196,7 @@ impl EditorController {
             }
             _ => {}
         }
+        self.flush_pending_history();
     }
 }
 
@@ -2173,5 +2551,79 @@ mod tests {
         assert_eq!(ctrl.scene.elements[1].x, 140.0);
         ctrl.pointer_up();
         assert!(ctrl.snap_lines.is_empty());
+    }
+
+    #[test]
+    fn phase6_undo_redo_copy_paste_duplicate_nudge_and_delete() {
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+
+        // 1. Create box + label -> 2 history entries (create rect, edit bound text)
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_down((50.0, 50.0), false, false, false);
+        ctrl.pointer_moved((170.0, 130.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements.len(), 1);
+        assert_eq!(ctrl.history.undo_len(), 1);
+
+        let box_id = ctrl.scene.elements[0].id.clone();
+        assert!(ctrl.open_bound_text_editor_for_container(&box_id));
+        ctrl.update_text_edit("Node".to_string());
+        ctrl.commit_text_edit();
+        assert_eq!(ctrl.scene.elements.len(), 2);
+        assert_eq!(ctrl.history.undo_len(), 2);
+
+        // 2. Nudge by 10px with Shift -> moves container AND bound text
+        ctrl.scene.clear_selection();
+        ctrl.scene.selected_element_ids.insert(box_id.clone());
+        assert!(ctrl.nudge_selected(1.0, 0.0, true));
+        assert_eq!(ctrl.scene.elements[0].x, 60.0);
+        assert_eq!(ctrl.history.undo_len(), 3);
+
+        // Undo nudge & redo nudge
+        assert!(ctrl.undo());
+        assert_eq!(ctrl.scene.elements[0].x, 50.0);
+        assert!(ctrl.history.can_redo());
+        assert!(ctrl.redo());
+        assert_eq!(ctrl.scene.elements[0].x, 60.0);
+
+        // 3. Duplicate selected box -> duplicates box + bound text with remapped container_id
+        assert!(ctrl.duplicate_selected(20.0, 30.0));
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 4);
+        let dup_box_id = ctrl
+            .scene
+            .selected_element_ids
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
+        assert_ne!(dup_box_id, box_id);
+        let dup_text = ctrl
+            .scene
+            .elements
+            .iter()
+            .find(|e| e.is_text() && e.container_id.as_deref() == Some(dup_box_id.as_str()))
+            .expect("duplicated container must keep bound text");
+        assert_eq!(dup_text.text.as_deref(), Some("Node"));
+
+        // 4. Copy + Cut + Paste
+        let clip = ctrl.copy_selected().unwrap();
+        assert!(clip.contains("excalidraw/clipboard"));
+        assert!(ctrl.cut_selected().is_some());
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 2);
+        assert!(ctrl.paste_text(&clip, Some([300.0, 200.0])));
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 4);
+
+        // Plain-text paste fallback
+        assert!(ctrl.paste_text("Hello Clipboard", Some([400.0, 300.0])));
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 5);
+
+        // Undo back removes plain text, then paste, then cut!
+        assert!(ctrl.undo());
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 4);
+        assert!(ctrl.undo());
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 2);
+        assert!(ctrl.undo()); // undoes cut (restores duplicated box + text)
+        assert_eq!(ctrl.scene.non_deleted_elements().count(), 4);
     }
 }
