@@ -7,8 +7,12 @@ use excalidraw_core::binding::{
 };
 use excalidraw_core::bounds::{get_element_absolute_coords, get_element_bounds, get_transform_handles};
 use excalidraw_core::collision::{distance_to_element, hit_element_itself};
+use excalidraw_core::duplicate::{
+    build_clipboard_json, duplicate_elements, parse_clipboard_json, CLIPBOARD_TYPE,
+};
 use excalidraw_core::elbow::update_elbow_arrow_route;
 use excalidraw_core::element::FixedPointBinding;
+use excalidraw_core::history::{History, HistoryEntry};
 use excalidraw_core::groups::{add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements};
 use excalidraw_core::io::{parse_scene, serialize_scene};
 use excalidraw_core::scene::Scene;
@@ -895,4 +899,147 @@ fn matches_ts_phase5_snapping_golden() {
     assert_close(res_p.origin_offset[0], g.pointer_snap.origin_offset.x, "pointerSnap.x");
     assert_close(res_p.origin_offset[1], g.pointer_snap.origin_offset.y, "pointerSnap.y");
     assert_snap_lines_close("pointerSnap", &res_p.snap_lines, &g.pointer_snap.snap_lines);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase6DupBindings {
+    start_target: Option<String>,
+    end_target: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase6Duplicate {
+    elements: Vec<Element>,
+    duplicated_kinds: Vec<String>,
+    z_order_ids: Vec<String>,
+    #[serde(rename = "dupArrAB")]
+    dup_arr_ab: GoldenPhase6DupBindings,
+    dup_arr_out: GoldenPhase6DupBindings,
+}
+
+#[test]
+fn matches_ts_phase6_duplicate_clipboard_and_history_golden() {
+    let g: GoldenPhase6Duplicate =
+        serde_json::from_str(include_str!("golden_phase6_duplicate.json")).unwrap();
+
+    let target_ids: HashSet<String> = ["boxA", "boxB", "arrAB", "arrOut"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let sel_groups: HashSet<String> = ["grp-1"].into_iter().map(str::to_string).collect();
+
+    let mut id_counter = 0usize;
+    let mut seed_counter = 500u32;
+    let mut nonce_counter = 900i64;
+    let res = duplicate_elements(
+        &g.elements,
+        Some(&target_ids),
+        None,
+        &sel_groups,
+        true,
+        &mut || {
+            id_counter += 1;
+            format!("rust-dup-{id_counter}")
+        },
+        &mut || {
+            seed_counter += 1;
+            seed_counter
+        },
+        &mut || {
+            nonce_counter += 1;
+            nonce_counter
+        },
+        42,
+    );
+
+    let got_kinds: Vec<String> = res.duplicated_elements.iter().map(|e| e.kind.clone()).collect();
+    assert_eq!(got_kinds, g.duplicated_kinds);
+
+    // Map duplicate IDs back to `DUP:<origId>` to match TS zOrderIds order exactly
+    let dup_to_orig: HashMap<String, String> = res
+        .orig_id_to_dup_id
+        .iter()
+        .map(|(o, d)| (d.clone(), o.clone()))
+        .collect();
+    let got_zorder: Vec<String> = res
+        .elements_with_duplicates
+        .iter()
+        .map(|e| {
+            dup_to_orig
+                .get(&e.id)
+                .map(|o| format!("DUP:{o}"))
+                .unwrap_or_else(|| e.id.clone())
+        })
+        .collect();
+    assert_eq!(got_zorder, g.z_order_ids);
+
+    // Verify bindings remapping
+    let dup_arr_ab_id = &res.orig_id_to_dup_id["arrAB"];
+    let dup_arr_out_id = &res.orig_id_to_dup_id["arrOut"];
+    let dup_box_a_id = &res.orig_id_to_dup_id["boxA"];
+    let dup_box_b_id = &res.orig_id_to_dup_id["boxB"];
+    let dup_txt_a_id = &res.orig_id_to_dup_id["txtA"];
+
+    let dup_arr_ab = res
+        .duplicated_elements
+        .iter()
+        .find(|e| &e.id == dup_arr_ab_id)
+        .unwrap();
+    let dup_arr_out = res
+        .duplicated_elements
+        .iter()
+        .find(|e| &e.id == dup_arr_out_id)
+        .unwrap();
+    let dup_txt_a = res
+        .duplicated_elements
+        .iter()
+        .find(|e| &e.id == dup_txt_a_id)
+        .unwrap();
+
+    if g.dup_arr_ab.start_target.is_some() {
+        assert_eq!(
+            dup_arr_ab.start_binding.as_ref().map(|b| &b.element_id),
+            Some(dup_box_a_id)
+        );
+    }
+    if g.dup_arr_ab.end_target.is_some() {
+        assert_eq!(
+            dup_arr_ab.end_binding.as_ref().map(|b| &b.element_id),
+            Some(dup_box_b_id)
+        );
+    }
+    if g.dup_arr_out.start_target.is_some() {
+        assert_eq!(
+            dup_arr_out.start_binding.as_ref().map(|b| &b.element_id),
+            Some(dup_box_b_id)
+        );
+    }
+    if g.dup_arr_out.end_target.is_none() {
+        assert!(dup_arr_out.end_binding.is_none());
+    }
+    assert_eq!(dup_txt_a.container_id.as_deref(), Some(dup_box_a_id.as_str()));
+
+    // Verify clipboard JSON round-trip includes bound text & parses cleanly
+    let clip_sel: HashSet<String> = ["boxA"].into_iter().map(str::to_string).collect();
+    let json = build_clipboard_json(&g.elements, &HashMap::new(), &clip_sel).unwrap();
+    let parsed = parse_clipboard_json(&json).unwrap();
+    assert_eq!(parsed.kind, CLIPBOARD_TYPE);
+    assert_eq!(parsed.elements.len(), 2); // boxA + txtA
+
+    // Verify History record_if_changed / undo / redo preserves redo across selection-only changes
+    let mut scene = Scene::new();
+    scene.elements = g.elements.clone();
+    let before = HistoryEntry::capture(&scene);
+    let mut history = History::default();
+    assert!(!history.record_if_changed(before.clone(), &HistoryEntry::capture(&scene)));
+    scene.elements[0].x += 50.0;
+    let after = HistoryEntry::capture(&scene);
+    assert!(history.record_if_changed(before, &after));
+    assert!(history.undo(&mut scene));
+    assert_close(scene.elements[0].x, 50.0, "undo restores x");
+    assert!(history.can_redo());
+    assert!(history.redo(&mut scene));
+    assert_close(scene.elements[0].x, 100.0, "redo restores x");
 }

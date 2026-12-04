@@ -1,0 +1,308 @@
+{
+  "elements": [
+    {
+      "id": "boxA",
+      "type": "rectangle",
+      "x": 50,
+      "y": 100,
+      "width": 140,
+      "height": 80,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [
+        "grp-1"
+      ],
+      "frameId": null,
+      "boundElements": [
+        {
+          "id": "txtA",
+          "type": "text"
+        },
+        {
+          "id": "arrAB",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "txtA",
+      "type": "text",
+      "x": 90,
+      "y": 127.5,
+      "width": 60,
+      "height": 25,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [
+        "grp-1"
+      ],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false,
+      "text": "Node A",
+      "originalText": "Node A",
+      "fontSize": 20,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "middle",
+      "containerId": "boxA",
+      "lineHeight": 1.25
+    },
+    {
+      "id": "boxB",
+      "type": "rectangle",
+      "x": 300,
+      "y": 100,
+      "width": 140,
+      "height": 80,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [
+        "grp-1"
+      ],
+      "frameId": null,
+      "boundElements": [
+        {
+          "id": "arrAB",
+          "type": "arrow"
+        },
+        {
+          "id": "arrOut",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "boxC",
+      "type": "rectangle",
+      "x": 560,
+      "y": 100,
+      "width": 140,
+      "height": 80,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": [
+        {
+          "id": "arrOut",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "arrAB",
+      "type": "arrow",
+      "x": 195,
+      "y": 140,
+      "width": 100,
+      "height": 0,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          100,
+          0
+        ]
+      ],
+      "startBinding": {
+        "elementId": "boxA",
+        "mode": "orbit",
+        "fixedPoint": [
+          1,
+          0.5001
+        ]
+      },
+      "endBinding": {
+        "elementId": "boxB",
+        "mode": "orbit",
+        "fixedPoint": [
+          0,
+          0.5001
+        ]
+      },
+      "startArrowhead": null,
+      "endArrowhead": "arrow"
+    },
+    {
+      "id": "arrOut",
+      "type": "arrow",
+      "x": 445,
+      "y": 140,
+      "width": 110,
+      "height": 0,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "roundness": null,
+      "seed": 101,
+      "version": 1,
+      "versionNonce": 1,
+      "index": "a0",
+      "isDeleted": false,
+      "groupIds": [],
+      "frameId": null,
+      "boundElements": null,
+      "updated": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          110,
+          0
+        ]
+      ],
+      "startBinding": {
+        "elementId": "boxB",
+        "mode": "orbit",
+        "fixedPoint": [
+          1,
+          0.5001
+        ]
+      },
+      "endBinding": {
+        "elementId": "boxC",
+        "mode": "orbit",
+        "fixedPoint": [
+          0,
+          0.5001
+        ]
+      },
+      "startArrowhead": null,
+      "endArrowhead": "arrow"
+    }
+  ],
+  "origIdToDupId": {
+    "boxA": "sHGzS27WRNVkuzQkpKqMQ",
+    "txtA": "OPSionKqGUp8JRRRvnAbp",
+    "boxB": "t4gFhPVlPqnKTrt-SCXoI",
+    "arrAB": "zHnLm92uHuEkf8FCNfkLE",
+    "arrOut": "3yXPGLaORxkMHvRGu2IAn"
+  },
+  "duplicatedIds": [
+    "sHGzS27WRNVkuzQkpKqMQ",
+    "OPSionKqGUp8JRRRvnAbp",
+    "t4gFhPVlPqnKTrt-SCXoI",
+    "zHnLm92uHuEkf8FCNfkLE",
+    "3yXPGLaORxkMHvRGu2IAn"
+  ],
+  "duplicatedKinds": [
+    "rectangle",
+    "text",
+    "rectangle",
+    "arrow",
+    "arrow"
+  ],
+  "zOrderIds": [
+    "boxA",
+    "txtA",
+    "boxB",
+    "DUP:boxA",
+    "DUP:txtA",
+    "DUP:boxB",
+    "boxC",
+    "arrAB",
+    "DUP:arrAB",
+    "arrOut",
+    "DUP:arrOut"
+  ],
+  "dupArrAB": {
+    "startTarget": "sHGzS27WRNVkuzQkpKqMQ",
+    "endTarget": "t4gFhPVlPqnKTrt-SCXoI"
+  },
+  "dupArrOut": {
+    "startTarget": "t4gFhPVlPqnKTrt-SCXoI",
+    "endTarget": null
+  },
+  "dupTxtAContainer": "sHGzS27WRNVkuzQkpKqMQ"
+}

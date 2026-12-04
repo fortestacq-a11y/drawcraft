@@ -5,10 +5,12 @@ pub mod binding;
 pub mod bounds;
 pub mod collision;
 pub mod constants;
+pub mod duplicate;
 pub mod elbow;
 pub mod element;
 pub mod groups;
 pub mod heading;
+pub mod history;
 pub mod io;
 pub mod scene;
 pub mod shape;
@@ -29,10 +31,16 @@ pub use bounds::{
 };
 pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
 pub use constants::*;
+pub use duplicate::{
+    build_clipboard_json, duplicate_elements, duplicate_single_element,
+    fix_duplicated_bindings_after_duplication, parse_clipboard_json, translate_elements,
+    ClipboardData, DuplicateResult, CLIPBOARD_TYPE,
+};
 pub use element::{
     is_transparent, BoundElement, Element, FillStyle, FixedPointBinding, ImageCrop, Roundness,
     RoundnessType, StrokeStyle,
 };
+pub use history::{History, HistoryEntry, DEFAULT_HISTORY_LIMIT};
 pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
 pub use scene::{Camera, Scene};
 pub use shape::{
