@@ -1,7 +1,12 @@
-# DrawCraft
+<p align="center">
+  <img src="crates/drawcraft-app/assets/app_icon_128.png" alt="DrawCraft Logo" width="112" height="112" />
+</p>
 
-DrawCraft is a pure-Rust hand-drawn whiteboard and diagramming desktop application
-rendered with `tiny-skia` and procedural sketchy geometry.
+<h1 align="center">DrawCraft</h1>
+
+<p align="center">
+  Pure-Rust hand-drawn whiteboard and diagramming desktop application rendered with <code>tiny-skia</code> and procedural sketchy geometry.
+</p>
 
 DrawCraft is based on Excalidraw and keeps compatibility with `.excalidraw` and
 `.excalidrawlib` files alongside DrawCraft's `.drawcraft` and `.drawcraftlib` formats.
