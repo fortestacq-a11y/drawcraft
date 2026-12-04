@@ -133,6 +133,24 @@ impl Scene {
         self.static_revision = self.static_revision.wrapping_add(1);
     }
 
+    pub fn toggle_grid_mode(&mut self) {
+        self.grid_mode_enabled = !self.grid_mode_enabled;
+        if self.grid_mode_enabled {
+            self.objects_snap_mode_enabled = false;
+            if self.grid_size <= 0 {
+                self.grid_size = DEFAULT_GRID_SIZE;
+            }
+        }
+        self.bump_static_revision();
+    }
+
+    pub fn toggle_objects_snap_mode(&mut self) {
+        self.objects_snap_mode_enabled = !self.objects_snap_mode_enabled;
+        if self.objects_snap_mode_enabled {
+            self.grid_mode_enabled = false;
+        }
+    }
+
     pub fn next_nonce(&mut self) -> i64 {
         self.nonce_counter = self.nonce_counter.wrapping_mul(48271).max(1);
         self.nonce_counter & 0x7FFF_FFFF

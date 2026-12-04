@@ -1,6 +1,6 @@
 use excalidraw_core::{
     measure_text, parse_scene, BinaryFileData, BoundElement, Element, ImageCrop, Roundness,
-    RoundnessType, Scene, DEFAULT_FONT_FAMILY,
+    RoundnessType, Scene, SnapDirection, SnapLine, DEFAULT_FONT_FAMILY,
 };
 use excalidraw_render::{encode_data_url, InteractiveOverlay, Renderer};
 use tiny_skia::{Color, Pixmap};
@@ -265,5 +265,53 @@ fn arrow_label_cuts_even_odd_gap_through_arrow_shaft() {
         (hole_px.red(), hole_px.green(), hole_px.blue()),
         (255, 255, 255),
         "expected white background inside even-odd arrow label gap at (140,100), got {hole_px:?}"
+    );
+}
+
+#[test]
+fn renders_grid_and_snap_alignment_guides() {
+    let mut scene = Scene::new();
+    scene.grid_mode_enabled = true;
+    scene.grid_size = 20;
+    scene.grid_step = 5;
+
+    let mut renderer = Renderer::new();
+    let overlay = InteractiveOverlay {
+        snap_lines: vec![
+            SnapLine::Points {
+                points: vec![[50.0, 20.0], [50.0, 180.0]],
+            },
+            SnapLine::Gap {
+                direction: SnapDirection::Horizontal,
+                points: [[120.0, 100.0], [220.0, 100.0]],
+            },
+        ],
+        ..Default::default()
+    };
+
+    let pm = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+
+    // Grid bold line at x=100 (multiple of grid_size*step = 100) should be #dddddd (221)
+    let grid_px = pm.pixels()[15 * 300 + 100];
+    assert_eq!(
+        (grid_px.red(), grid_px.green(), grid_px.blue()),
+        (0xdd, 0xdd, 0xdd),
+        "expected bold grid pixel at (100,15), got {grid_px:?}"
+    );
+
+    // Alignment snap line (#ff6b6b = 255, 107, 107) at x=50, y=90
+    let snap_px = pm.pixels()[90 * 300 + 50];
+    assert_eq!(
+        (snap_px.red(), snap_px.green(), snap_px.blue()),
+        (0xff, 0x6b, 0x6b),
+        "expected snap alignment guide pixel at (50,90), got {snap_px:?}"
+    );
+
+    // Horizontal gap guide at x=170, y=100
+    let gap_px = pm.pixels()[100 * 300 + 170];
+    assert_eq!(
+        (gap_px.red(), gap_px.green(), gap_px.blue()),
+        (0xff, 0x6b, 0x6b),
+        "expected gap guide pixel at (170,100), got {gap_px:?}"
     );
 }

@@ -1,7 +1,7 @@
 use excalidraw_core::{
     element_center_point, get_binding_gap, get_element_absolute_coords, get_transform_handles,
-    get_transform_handles_from_coords, Bounds, DEFAULT_TRANSFORM_HANDLE_SPACING, Scene,
-    SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
+    get_transform_handles_from_coords, Bounds, Scene, SnapDirection, SnapLine,
+    DEFAULT_TRANSFORM_HANDLE_SPACING, SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
 };
 use excalidraw_math::point_rotate_rads;
 use tiny_skia::{Color, PathBuilder, Rect, Stroke};
@@ -14,6 +14,7 @@ pub struct InteractiveOverlay {
     pub marquee: Option<Bounds>,
     pub editing_linear_element_id: Option<String>,
     pub highlighted_binding_target_ids: Vec<String>,
+    pub snap_lines: Vec<SnapLine>,
 }
 
 pub fn render_interactive_scene(
@@ -98,6 +99,18 @@ pub fn render_interactive_scene(
         let rh = (m[3] - m[1]).abs() as f32;
         painter.fill_rect(rx, ry, rw, rh, Color::from_rgba8(0, 0, 200, 12));
         painter.stroke_rect_dashed(rx, ry, rw, rh, sel_color, 1.0 / zoom, None);
+    }
+
+    // Object alignment & gap snap guide lines (drawn even when creating elements with no selection)
+    if !overlay.snap_lines.is_empty() {
+        render_snap_lines(
+            painter,
+            &overlay.snap_lines,
+            scene.dark_mode,
+            zoom,
+            scene.camera.scroll_x as f32,
+            scene.camera.scroll_y as f32,
+        );
     }
 
     let selected = scene.selected_elements();
@@ -225,6 +238,101 @@ fn draw_handles(
         } else {
             painter.fill_round_rect(hx, hy, hw, hh, 2.0 / zoom, white);
             painter.stroke_round_rect(hx, hy, hw, hh, 2.0 / zoom, sel_color, &stroke);
+        }
+    }
+}
+
+/// Port of `renderSnaps` from `packages/excalidraw/renderer/renderSnaps.ts`.
+fn render_snap_lines(
+    painter: &mut Painter,
+    snap_lines: &[SnapLine],
+    dark_mode: bool,
+    zoom: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+) {
+    let color = if dark_mode {
+        Color::from_rgba8(0xff, 0x90, 0x90, 255)
+    } else {
+        Color::from_rgba8(0xff, 0x6b, 0x6b, 255)
+    };
+    let stroke = Stroke {
+        width: 1.0 / zoom,
+        ..Default::default()
+    };
+    let align = |v: f32, scroll: f32| -> f32 {
+        (((v + scroll) * zoom - 0.5).round() + 0.5) / zoom - scroll
+    };
+    let cross_size = 2.0 / zoom;
+    let draw_cross = |painter: &mut Painter, x: f32, y: f32| {
+        painter.stroke_line(x - cross_size, y - cross_size, x + cross_size, y + cross_size, color, &stroke);
+        painter.stroke_line(x + cross_size, y - cross_size, x - cross_size, y + cross_size, color, &stroke);
+    };
+
+    for line in snap_lines {
+        match line {
+            SnapLine::Points { points } => {
+                if points.len() >= 2 {
+                    let first = points[0];
+                    let last = points[points.len() - 1];
+                    let (mut x1, mut y1) = (first[0] as f32, first[1] as f32);
+                    let (mut x2, mut y2) = (last[0] as f32, last[1] as f32);
+                    if (x1 - x2).abs() < 1e-3 {
+                        x1 = align(x1, scroll_x);
+                        x2 = x1;
+                    }
+                    if (y1 - y2).abs() < 1e-3 {
+                        y1 = align(y1, scroll_y);
+                        y2 = y1;
+                    }
+                    painter.stroke_line(x1, y1, x2, y2, color, &stroke);
+                }
+                for p in points {
+                    draw_cross(painter, p[0] as f32, p[1] as f32);
+                }
+            }
+            SnapLine::Pointer { points, direction } => {
+                draw_cross(painter, points[0][0] as f32, points[0][1] as f32);
+                let (mut x1, mut y1) = (points[0][0] as f32, points[0][1] as f32);
+                let (mut x2, mut y2) = (points[1][0] as f32, points[1][1] as f32);
+                if *direction == SnapDirection::Vertical {
+                    x1 = align(x1, scroll_x);
+                    x2 = x1;
+                } else {
+                    y1 = align(y1, scroll_y);
+                    y2 = y1;
+                }
+                painter.stroke_line(x1, y1, x2, y2, color, &stroke);
+            }
+            SnapLine::Gap { direction, points } => {
+                let fx = points[0][0] as f32;
+                let fy = points[0][1] as f32;
+                let tx = points[1][0] as f32;
+                let ty = points[1][1] as f32;
+                let full = 8.0 / zoom;
+                let half = full / 2.0;
+                let quarter = full / 4.0;
+                match direction {
+                    SnapDirection::Horizontal => {
+                        let y = align(fy, scroll_y);
+                        let mx = (fx + tx) / 2.0;
+                        painter.stroke_line(align(fx, scroll_x), y - full, align(fx, scroll_x), y + full, color, &stroke);
+                        painter.stroke_line(mx - quarter, y - half, mx - quarter, y + half, color, &stroke);
+                        painter.stroke_line(mx + quarter, y - half, mx + quarter, y + half, color, &stroke);
+                        painter.stroke_line(align(tx, scroll_x), y - full, align(tx, scroll_x), y + full, color, &stroke);
+                        painter.stroke_line(fx, y, tx, y, color, &stroke);
+                    }
+                    SnapDirection::Vertical => {
+                        let x = align(fx, scroll_x);
+                        let my = (fy + ty) / 2.0;
+                        painter.stroke_line(x - full, align(fy, scroll_y), x + full, align(fy, scroll_y), color, &stroke);
+                        painter.stroke_line(x - half, my - quarter, x + half, my - quarter, color, &stroke);
+                        painter.stroke_line(x - half, my + quarter, x + half, my + quarter, color, &stroke);
+                        painter.stroke_line(x - full, align(ty, scroll_y), x + full, align(ty, scroll_y), color, &stroke);
+                        painter.stroke_line(x, fy, x, ty, color, &stroke);
+                    }
+                }
+            }
         }
     }
 }

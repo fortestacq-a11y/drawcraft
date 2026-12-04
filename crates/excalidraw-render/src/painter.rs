@@ -31,6 +31,10 @@ impl<'a> Painter<'a> {
         }
     }
 
+    pub fn pixmap_width(&self) -> u32 {
+        self.pixmap.width()
+    }
+
     pub fn translate(&mut self, x: f32, y: f32) {
         self.current = self.current.pre_concat(Transform::from_translate(x, y));
     }

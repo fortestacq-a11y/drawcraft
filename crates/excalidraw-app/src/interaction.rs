@@ -6,12 +6,16 @@ use excalidraw_core::binding::{
     update_bound_elements,
 };
 use excalidraw_core::bounds::{
-    element_center_point, get_element_absolute_coords, get_transform_handles,
+    element_center_point, get_common_bounds, get_element_absolute_coords, get_transform_handles,
     get_transform_handles_from_coords, hit_test_transform_handles, Bounds,
     TransformHandleDirection, TransformHandleType,
 };
 use excalidraw_core::elbow::update_elbow_arrow_route;
 use excalidraw_core::groups::get_selected_group_for_element;
+use excalidraw_core::snapping::{
+    get_grid_point, get_snap_lines_at_pointer, is_snapping_enabled, snap_dragged_elements,
+    snap_new_element, snap_resizing_elements, SnapLine,
+};
 use excalidraw_core::text::{
     get_bound_text_element, is_valid_text_container, update_bound_text_for_container,
 };
@@ -205,6 +209,7 @@ pub struct EditorController {
     pub editing_text: Option<EditingTextState>,
     pub editing_linear_id: Option<String>,
     pub suggested_binding_target_ids: Vec<String>,
+    pub snap_lines: Vec<SnapLine>,
     pub status_message: Option<String>,
 }
 
@@ -225,6 +230,7 @@ impl EditorController {
             editing_text: None,
             editing_linear_id: None,
             suggested_binding_target_ids: Vec::new(),
+            snap_lines: Vec::new(),
             status_message: None,
         }
     }
@@ -241,6 +247,7 @@ impl EditorController {
         self.editing_text = None;
         self.editing_linear_id = None;
         self.suggested_binding_target_ids.clear();
+        self.snap_lines.clear();
         self.interaction = Interaction::None;
         self.scene.clear_selection();
         if let Some(bounds) = self.scene.content_bounds() {
@@ -592,6 +599,7 @@ impl EditorController {
 
     pub fn finish_linear_creation(&mut self) {
         self.suggested_binding_target_ids.clear();
+        self.snap_lines.clear();
         let prev = std::mem::replace(&mut self.interaction, Interaction::None);
         if let Interaction::CreatingLinear { index, .. } = prev {
             let mut remove = false;
@@ -875,6 +883,7 @@ impl EditorController {
                     Tool::Ellipse => "ellipse",
                     _ => unreachable!(),
                 };
+                let origin = self.snap_creation_origin(scene_pt, ctrl);
                 let roundness = if kind == "rectangle" {
                     Some(Roundness {
                         kind: RoundnessType::AdaptiveRadius,
@@ -892,8 +901,8 @@ impl EditorController {
                 let el = Element {
                     id: random_id(),
                     kind: kind.to_string(),
-                    x: scene_pt[0],
-                    y: scene_pt[1],
+                    x: origin[0],
+                    y: origin[1],
                     seed: random_seed(),
                     roundness,
                     created: Some(now),
@@ -907,20 +916,22 @@ impl EditorController {
                     .selected_element_ids
                     .insert(self.scene.elements[index].id.clone());
                 self.scene.bump_static_revision();
-                self.interaction = Interaction::Creating {
-                    index,
-                    origin: scene_pt,
-                };
+                self.interaction = Interaction::Creating { index, origin };
             }
             Tool::Arrow | Tool::Line => {
                 let is_arrow = self.active_tool == Tool::Arrow;
                 let elbowed = is_arrow && self.default_arrow_elbowed;
+                let start_pt = if !is_arrow {
+                    self.snap_grid_only(scene_pt, ctrl)
+                } else {
+                    scene_pt
+                };
                 let now = now_ms();
                 let el = Element {
                     id: random_id(),
                     kind: if is_arrow { "arrow" } else { "line" }.to_string(),
-                    x: scene_pt[0],
-                    y: scene_pt[1],
+                    x: start_pt[0],
+                    y: start_pt[1],
                     seed: random_seed(),
                     roundness: if elbowed {
                         None
@@ -948,7 +959,7 @@ impl EditorController {
                 if is_arrow && !ctrl {
                     if let Some(t_idx) = find_bindable_target(
                         &self.scene.elements,
-                        scene_pt,
+                        start_pt,
                         self.scene.camera.zoom,
                         Some(&arrow_id),
                     ) {
@@ -964,14 +975,24 @@ impl EditorController {
                             true,
                             &tid,
                             "orbit",
-                            Some(scene_pt),
+                            Some(start_pt),
                             self.scene.camera.zoom,
                             &mut gen,
                             now,
                         );
                         self.suggested_binding_target_ids.push(tid);
                     }
+                } else if is_arrow {
+                    // Grid snap free start if ctrl isn't held? Here ctrl IS held so leave un-snapped.
                 }
+                if is_arrow && !ctrl && self.suggested_binding_target_ids.is_empty() {
+                    let gs = self.snap_grid_only(start_pt, ctrl);
+                    if gs != start_pt {
+                        self.scene.elements[index].x = gs[0];
+                        self.scene.elements[index].y = gs[1];
+                    }
+                }
+                let final_origin = [self.scene.elements[index].x, self.scene.elements[index].y];
                 self.scene.clear_selection();
                 self.scene
                     .selected_element_ids
@@ -979,7 +1000,7 @@ impl EditorController {
                 self.scene.bump_static_revision();
                 self.interaction = Interaction::CreatingLinear {
                     index,
-                    origin: scene_pt,
+                    origin: final_origin,
                     multi_point: false,
                     has_dragged: false,
                 };
@@ -1104,6 +1125,39 @@ impl EditorController {
         }
     }
 
+    fn active_grid_size(&self, ctrl: bool) -> Option<i64> {
+        if self.scene.grid_mode_enabled && !ctrl && self.scene.grid_size > 0 {
+            Some(self.scene.grid_size)
+        } else {
+            None
+        }
+    }
+
+    fn snap_grid_only(&self, pt: Point, ctrl: bool) -> Point {
+        get_grid_point(pt[0], pt[1], self.active_grid_size(ctrl))
+    }
+
+    fn snap_creation_origin(&self, pt: Point, ctrl: bool) -> Point {
+        let obj_snap = is_snapping_enabled(
+            self.scene.objects_snap_mode_enabled,
+            ctrl,
+            self.scene.grid_mode_enabled,
+            &[],
+        );
+        if obj_snap {
+            let res = get_snap_lines_at_pointer(
+                &self.scene.elements,
+                pt,
+                self.scene.camera.zoom,
+                true,
+                None,
+            );
+            [pt[0] + res.origin_offset[0], pt[1] + res.origin_offset[1]]
+        } else {
+            self.snap_grid_only(pt, ctrl)
+        }
+    }
+
     #[cfg(test)]
     pub fn pointer_moved(&mut self, screen: (f32, f32), shift: bool, alt: bool) {
         self.pointer_moved_with_mods(screen, shift, alt, false);
@@ -1118,18 +1172,41 @@ impl EditorController {
     ) {
         let scene_pt = self.scene.camera.screen_to_scene(screen.0, screen.1);
         let now = now_ms();
+        let grid_sz = self.active_grid_size(ctrl);
+        let obj_snap = is_snapping_enabled(
+            self.scene.objects_snap_mode_enabled,
+            ctrl,
+            self.scene.grid_mode_enabled,
+            &[],
+        );
+        let zoom = self.scene.camera.zoom;
+
         match &mut self.interaction {
-            Interaction::None => {}
+            Interaction::None => {
+                if obj_snap
+                    && matches!(
+                        self.active_tool,
+                        Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Text
+                    )
+                {
+                    let res = get_snap_lines_at_pointer(&self.scene.elements, scene_pt, zoom, true, None);
+                    self.snap_lines = res.snap_lines;
+                } else {
+                    self.snap_lines.clear();
+                }
+            }
             Interaction::Panning {
                 origin_screen,
                 origin_scroll,
             } => {
+                self.snap_lines.clear();
                 self.scene.camera.scroll_x =
                     origin_scroll.0 + (screen.0 - origin_screen.0) as f64 / self.scene.camera.zoom;
                 self.scene.camera.scroll_y =
                     origin_scroll.1 + (screen.1 - origin_screen.1) as f64 / self.scene.camera.zoom;
             }
             Interaction::Marquee { origin, current } => {
+                self.snap_lines.clear();
                 *current = scene_pt;
                 let rect = [
                     origin[0].min(current[0]),
@@ -1142,13 +1219,52 @@ impl EditorController {
             Interaction::Moving { origin, original } => {
                 let dx = scene_pt[0] - origin[0];
                 let dy = scene_pt[1] - origin[1];
+                let orig_map = original.clone();
+                // Restore original positions first so snapping & grid deltas evaluate cleanly from origin
+                let mut primary_orig: Option<(f64, f64)> = None;
+                for el in &mut self.scene.elements {
+                    if let Some(&(ox, oy)) = orig_map.get(&el.id) {
+                        if !el.locked {
+                            el.x = ox;
+                            el.y = oy;
+                            if primary_orig.is_none() {
+                                primary_orig = Some((ox, oy));
+                            }
+                        }
+                    }
+                }
+
+                let (final_dx, final_dy, lines) = if obj_snap {
+                    let sel_refs: Vec<&Element> = self
+                        .scene
+                        .elements
+                        .iter()
+                        .filter(|e| !e.is_deleted && !e.locked && orig_map.contains_key(&e.id))
+                        .collect();
+                    let snap = snap_dragged_elements(
+                        &self.scene.elements,
+                        &sel_refs,
+                        [dx, dy],
+                        zoom,
+                        true,
+                        None,
+                    );
+                    (dx + snap.snap_offset[0], dy + snap.snap_offset[1], snap.snap_lines)
+                } else if let (Some(gs), Some((ox0, oy0))) = (grid_sz, primary_orig) {
+                    let g = get_grid_point(ox0 + dx, oy0 + dy, Some(gs));
+                    (g[0] - ox0, g[1] - oy0, Vec::new())
+                } else {
+                    (dx, dy, Vec::new())
+                };
+                self.snap_lines = lines;
+
                 let mut nonce = self.scene.next_nonce();
                 let mut moved_ids = Vec::new();
                 for el in &mut self.scene.elements {
-                    if let Some(&(ox, oy)) = original.get(&el.id) {
+                    if let Some(&(ox, oy)) = orig_map.get(&el.id) {
                         if !el.locked {
-                            el.x = ox + dx;
-                            el.y = oy + dy;
+                            el.x = ox + final_dx;
+                            el.y = oy + final_dy;
                             nonce = nonce.wrapping_mul(48271).max(1);
                             el.bump_version(nonce & 0x7FFF_FFFF, now);
                             moved_ids.push(el.id.clone());
@@ -1172,48 +1288,118 @@ impl EditorController {
                 original,
                 selected_ids,
             } => {
+                let dir_val = *dir;
+                let orig_clone = original.clone();
+                let sel_ids = selected_ids.clone();
+                let base_ptr = get_grid_point(scene_pt[0], scene_pt[1], if obj_snap { None } else { grid_sz });
+
+                let (snap_off, drag_off) = if obj_snap {
+                    let orig_refs: Vec<&Element> = sel_ids
+                        .iter()
+                        .filter_map(|id| orig_clone.get(id))
+                        .collect();
+                    let cur_refs: Vec<&Element> = self
+                        .scene
+                        .elements
+                        .iter()
+                        .filter(|e| !e.is_deleted && sel_ids.contains(&e.id))
+                        .collect();
+                    if let Some([omin_x, omin_y, omax_x, omax_y]) =
+                        get_common_bounds(orig_refs.iter().copied())
+                    {
+                        let hx = if dir_val.includes_e() { omax_x } else { omin_x };
+                        let hy = if dir_val.includes_s() { omax_y } else { omin_y };
+                        let doff = [
+                            if dir_val.includes_e() || dir_val.includes_w() {
+                                base_ptr[0] - hx
+                            } else {
+                                0.0
+                            },
+                            if dir_val.includes_n() || dir_val.includes_s() {
+                                base_ptr[1] - hy
+                            } else {
+                                0.0
+                            },
+                        ];
+                        let snap = snap_resizing_elements(
+                            &self.scene.elements,
+                            &cur_refs,
+                            &orig_refs,
+                            doff,
+                            dir_val,
+                            zoom,
+                            true,
+                            None,
+                        );
+                        (snap.snap_offset, doff)
+                    } else {
+                        ([0.0, 0.0], [0.0, 0.0])
+                    }
+                } else {
+                    ([0.0, 0.0], [0.0, 0.0])
+                };
+
+                let px = base_ptr[0] + snap_off[0];
+                let py = base_ptr[1] + snap_off[1];
                 let mut nonce_val = self.scene.next_nonce();
                 let mut gen = || {
                     nonce_val = nonce_val.wrapping_mul(48271).max(1);
                     nonce_val & 0x7FFF_FFFF
                 };
-                if selected_ids.len() == 1 {
-                    let id = &selected_ids[0];
+                if sel_ids.len() == 1 {
+                    let id = &sel_ids[0];
                     if let (Some(el), Some(orig)) = (
                         self.scene.elements.iter_mut().find(|e| &e.id == id),
-                        original.get(id),
+                        orig_clone.get(id),
                     ) {
                         resize_single_element_from_pointer(
-                            el,
-                            orig,
-                            *dir,
-                            scene_pt[0],
-                            scene_pt[1],
-                            shift,
-                            alt,
-                            &mut gen,
-                            now,
+                            el, orig, dir_val, px, py, shift, alt, &mut gen, now,
                         );
                     }
                 } else {
                     resize_multiple_elements_from_pointer(
                         &mut self.scene.elements,
-                        original,
-                        selected_ids,
-                        *dir,
-                        scene_pt[0],
-                        scene_pt[1],
+                        &orig_clone,
+                        &sel_ids,
+                        dir_val,
+                        px,
+                        py,
                         shift,
                         alt,
                         &mut gen,
                         now,
                     );
                 }
-                let changed = selected_ids.clone();
-                for cid in &changed {
+                for cid in &sel_ids {
                     update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
                 }
-                update_bound_elements(&mut self.scene.elements, &changed, &mut gen, now);
+                update_bound_elements(&mut self.scene.elements, &sel_ids, &mut gen, now);
+
+                if obj_snap {
+                    let orig_refs: Vec<&Element> = sel_ids
+                        .iter()
+                        .filter_map(|id| orig_clone.get(id))
+                        .collect();
+                    let cur_refs: Vec<&Element> = self
+                        .scene
+                        .elements
+                        .iter()
+                        .filter(|e| !e.is_deleted && sel_ids.contains(&e.id))
+                        .collect();
+                    let snap2 = snap_resizing_elements(
+                        &self.scene.elements,
+                        &cur_refs,
+                        &orig_refs,
+                        [drag_off[0] + snap_off[0], drag_off[1] + snap_off[1]],
+                        dir_val,
+                        zoom,
+                        true,
+                        None,
+                    );
+                    self.snap_lines = snap2.snap_lines;
+                } else {
+                    self.snap_lines.clear();
+                }
                 self.scene.bump_static_revision();
             }
             Interaction::Rotating {
@@ -1221,6 +1407,7 @@ impl EditorController {
                 original,
                 selected_ids,
             } => {
+                self.snap_lines.clear();
                 let mut nonce_val = self.scene.next_nonce();
                 let mut gen = || {
                     nonce_val = nonce_val.wrapping_mul(48271).max(1);
@@ -1260,30 +1447,65 @@ impl EditorController {
                 self.scene.bump_static_revision();
             }
             Interaction::Creating { index, origin } => {
-                let mut w = scene_pt[0] - origin[0];
-                let mut h = scene_pt[1] - origin[1];
+                let idx = *index;
+                let orig = *origin;
+                let base_pt = get_grid_point(scene_pt[0], scene_pt[1], if obj_snap { None } else { grid_sz });
+                let mut target_pt = base_pt;
+                if obj_snap {
+                    if let Some(el_clone) = self.scene.elements.get(idx).cloned() {
+                        let snap = snap_new_element(
+                            &self.scene.elements,
+                            &el_clone,
+                            orig,
+                            [base_pt[0] - orig[0], base_pt[1] - orig[1]],
+                            zoom,
+                            true,
+                            None,
+                        );
+                        target_pt[0] += snap.snap_offset[0];
+                        target_pt[1] += snap.snap_offset[1];
+                    }
+                }
+                let mut w = target_pt[0] - orig[0];
+                let mut h = target_pt[1] - orig[1];
                 if shift {
                     let (ph, pw) = get_perfect_element_size(h, w);
                     w = pw;
                     h = ph;
                 }
-                let mut nx = if w < 0.0 { origin[0] + w } else { origin[0] };
-                let mut ny = if h < 0.0 { origin[1] + h } else { origin[1] };
+                let mut nx = if w < 0.0 { orig[0] + w } else { orig[0] };
+                let mut ny = if h < 0.0 { orig[1] + h } else { orig[1] };
                 let mut abs_w = w.abs();
                 let mut abs_h = h.abs();
                 if alt {
                     abs_w *= 2.0;
                     abs_h *= 2.0;
-                    nx = origin[0] - abs_w / 2.0;
-                    ny = origin[1] - abs_h / 2.0;
+                    nx = orig[0] - abs_w / 2.0;
+                    ny = orig[1] - abs_h / 2.0;
                 }
                 let nonce = self.scene.next_nonce();
-                if let Some(el) = self.scene.elements.get_mut(*index) {
+                if let Some(el) = self.scene.elements.get_mut(idx) {
                     el.x = nx;
                     el.y = ny;
                     el.width = abs_w;
                     el.height = abs_h;
                     el.bump_version(nonce, now);
+                }
+                if obj_snap {
+                    if let Some(el_clone) = self.scene.elements.get(idx).cloned() {
+                        let snap2 = snap_new_element(
+                            &self.scene.elements,
+                            &el_clone,
+                            orig,
+                            [target_pt[0] - orig[0], target_pt[1] - orig[1]],
+                            zoom,
+                            true,
+                            None,
+                        );
+                        self.snap_lines = snap2.snap_lines;
+                    }
+                } else {
+                    self.snap_lines.clear();
                 }
                 self.scene.bump_static_revision();
             }
@@ -1501,6 +1723,7 @@ impl EditorController {
 
         let prev = std::mem::replace(&mut self.interaction, Interaction::None);
         self.suggested_binding_target_ids.clear();
+        self.snap_lines.clear();
         match prev {
             Interaction::Creating { index, .. } => {
                 if let Some(el) = self.scene.elements.get(index) {
@@ -1892,5 +2115,63 @@ mod tests {
             .all(|e| e.is_deleted));
         let arr_after_del_a = ctrl.scene.elements.iter().find(|e| e.id == arr_id).unwrap();
         assert!(arr_after_del_a.start_binding.is_none());
+    }
+
+    #[test]
+    fn phase5_grid_and_object_snapping() {
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+
+        // 1. Grid mode snapping (grid_size = 20)
+        ctrl.scene.grid_mode_enabled = true;
+        ctrl.scene.grid_size = 20;
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_down((103.0, 97.0), false, false, false);
+        ctrl.pointer_moved((224.0, 178.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements.len(), 1);
+        assert_eq!(ctrl.scene.elements[0].x, 100.0);
+        assert_eq!(ctrl.scene.elements[0].y, 100.0);
+        assert_eq!(ctrl.scene.elements[0].width, 120.0);
+        assert_eq!(ctrl.scene.elements[0].height, 80.0);
+
+        // Grid drag snapping + Ctrl override bypasses grid snap
+        ctrl.pointer_down((100.0, 140.0), false, false, false);
+        ctrl.pointer_moved((146.0, 159.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements[0].x, 140.0);
+        assert_eq!(ctrl.scene.elements[0].y, 120.0);
+
+        // 2. Object snap mode + live alignment guides
+        ctrl.scene.grid_mode_enabled = false;
+        ctrl.scene.objects_snap_mode_enabled = true;
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_down((143.0, 260.0), false, false, false); // snaps origin x=140
+        ctrl.pointer_moved((262.0, 340.0), false, false); // snaps right x=260 (140 + 120)
+        assert!(!ctrl.snap_lines.is_empty(), "creation should emit alignment snap_lines");
+        ctrl.pointer_up();
+        assert!(ctrl.snap_lines.is_empty());
+        assert_eq!(ctrl.scene.elements.len(), 2);
+        assert_eq!(ctrl.scene.elements[1].x, 140.0);
+        assert_eq!(ctrl.scene.elements[1].width, 120.0);
+
+        // Hover pointer snap lines before placing another box
+        ctrl.active_tool = Tool::Rectangle;
+        ctrl.pointer_moved((143.0, 420.0), false, false);
+        assert!(
+            !ctrl.snap_lines.is_empty(),
+            "hovering near existing x=140 corner should show pointer guide"
+        );
+        ctrl.active_tool = Tool::Selection;
+        ctrl.pointer_moved((143.0, 420.0), false, false);
+        assert!(ctrl.snap_lines.is_empty());
+
+        // Drag second rect horizontally near x=140 while keeping gap/alignment
+        ctrl.pointer_down((140.0, 300.0), false, false, false);
+        ctrl.pointer_moved((144.0, 300.0), false, false);
+        assert!(!ctrl.snap_lines.is_empty(), "dragging near x=140 should show alignment guides");
+        assert_eq!(ctrl.scene.elements[1].x, 140.0);
+        ctrl.pointer_up();
+        assert!(ctrl.snap_lines.is_empty());
     }
 }

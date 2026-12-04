@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use excalidraw_core::text::is_valid_text_container;
 use excalidraw_core::zindex::ZOrderAction;
-use excalidraw_core::{serialize_scene, DEFAULT_GRID_SIZE, MAX_ZOOM, MIN_ZOOM};
+use excalidraw_core::{serialize_scene, MAX_ZOOM, MIN_ZOOM};
 use excalidraw_render::{InteractiveOverlay, Renderer};
 use interaction::{now_ms, random_id, EditorController, Interaction, Tool};
 
@@ -211,7 +211,10 @@ impl ExcalidrawDesktopApp {
                 self.ctrl.scene.dark_mode = !self.ctrl.scene.dark_mode;
             }
             if cmd && i.key_pressed(egui::Key::Quote) {
-                self.ctrl.scene.grid_mode_enabled = !self.ctrl.scene.grid_mode_enabled;
+                self.ctrl.scene.toggle_grid_mode();
+            }
+            if !cmd && alt && i.key_pressed(egui::Key::S) {
+                self.ctrl.scene.toggle_objects_snap_mode();
             }
             if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
                 self.ctrl.scene.delete_selected(now_ms());
@@ -237,6 +240,7 @@ impl ExcalidrawDesktopApp {
             }
             if i.key_pressed(egui::Key::Escape) {
                 self.ctrl.finish_linear_creation();
+                self.ctrl.snap_lines.clear();
                 if self.ctrl.editing_linear_id.is_some() {
                     self.ctrl.editing_linear_id = None;
                 } else if self.ctrl.scene.editing_group_id.is_some() {
@@ -366,7 +370,9 @@ impl eframe::App for ExcalidrawDesktopApp {
                     }
                 }
 
-                if !matches!(self.ctrl.interaction, interaction::Interaction::None) {
+                if response.hovered()
+                    || !matches!(self.ctrl.interaction, interaction::Interaction::None)
+                {
                     if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                         let local = (pos.x - rect.min.x, pos.y - rect.min.y);
                         self.ctrl.pointer_moved_with_mods(local, shift, alt, ctrl);
@@ -383,6 +389,7 @@ impl eframe::App for ExcalidrawDesktopApp {
                     marquee: self.ctrl.marquee_bounds(),
                     editing_linear_element_id: self.ctrl.editing_linear_id.clone(),
                     highlighted_binding_target_ids: self.ctrl.suggested_binding_target_ids.clone(),
+                    snap_lines: self.ctrl.snap_lines.clone(),
                 };
                 if let Some(pm) = self
                     .renderer
@@ -470,11 +477,16 @@ impl eframe::App for ExcalidrawDesktopApp {
                                 .selectable_label(self.ctrl.scene.grid_mode_enabled, "Grid")
                                 .clicked()
                             {
-                                self.ctrl.scene.grid_mode_enabled =
-                                    !self.ctrl.scene.grid_mode_enabled;
-                                if self.ctrl.scene.grid_size <= 0 {
-                                    self.ctrl.scene.grid_size = DEFAULT_GRID_SIZE;
-                                }
+                                self.ctrl.scene.toggle_grid_mode();
+                            }
+                            if ui
+                                .selectable_label(
+                                    self.ctrl.scene.objects_snap_mode_enabled,
+                                    "Snap (Alt+S)",
+                                )
+                                .clicked()
+                            {
+                                self.ctrl.scene.toggle_objects_snap_mode();
                             }
                             if ui
                                 .selectable_label(self.ctrl.scene.dark_mode, "Dark")

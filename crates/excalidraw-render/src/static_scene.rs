@@ -239,45 +239,81 @@ fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f3
     let grid_size = scene.grid_size.max(4) as f64;
     let step = scene.grid_step.max(1);
     let vis = scene.camera.visible_bounds(logical_w, logical_h);
-    let zoom = scene.camera.zoom.max(0.01) as f32;
-    let (light, bold) = if scene.dark_mode {
-        (
-            Color::from_rgba8(0x2c, 0x2c, 0x2c, 255),
-            Color::from_rgba8(0x3a, 0x3a, 0x3a, 255),
-        )
-    } else {
-        (
-            Color::from_rgba8(0xe5, 0xe5, 0xe5, 255),
-            Color::from_rgba8(0xdd, 0xdd, 0xdd, 255),
-        )
+    let zoom = scene.camera.zoom.max(0.01);
+    let scale = (painter.pixmap_width() as f64 / logical_w.max(1.0) as f64).max(1.0);
+    let device_pixels = zoom * scale;
+    let actual_grid_size = grid_size * zoom;
+
+    let bold = apply_dark_mode_filter(Color::from_rgba8(0xdd, 0xdd, 0xdd, 255), scene.dark_mode);
+    let light = apply_dark_mode_filter(Color::from_rgba8(0xe5, 0xe5, 0xe5, 255), scene.dark_mode);
+
+    let snap = |pos_scene: f64, scroll: f64, max_css_px: f64| -> (f32, f32) {
+        let width_dev = scale.min(max_css_px * device_pixels);
+        if width_dev < 1.0 {
+            return (pos_scene as f32, (width_dev / device_pixels) as f32);
+        }
+        let whole_w = width_dev.round() as i64;
+        let center = if whole_w % 2 != 0 { 0.5 } else { 0.0 };
+        let dev_pos = (pos_scene + scroll) * device_pixels;
+        let snapped_dev = (dev_pos - center).round() + center;
+        let snapped_scene = snapped_dev / device_pixels - scroll;
+        (snapped_scene as f32, (whole_w as f64 / device_pixels) as f32)
     };
-    let stroke_light = Stroke {
-        width: 1.0 / zoom,
-        dash: StrokeDash::new(vec![1.0 / zoom, 3.0 / zoom], 0.0),
-        ..Default::default()
-    };
-    let stroke_bold = Stroke {
-        width: 1.0 / zoom,
-        ..Default::default()
-    };
+
+    let space = (1.0 / zoom) as f32;
     let xs = (vis[0] / grid_size).floor() as i64;
     let xe = (vis[2] / grid_size).ceil() as i64;
     let ys = (vis[1] / grid_size).floor() as i64;
     let ye = (vis[3] / grid_size).ceil() as i64;
+
     for i in xs..=xe {
-        let x = (i as f64 * grid_size) as f32;
-        if i % step == 0 {
-            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, bold, &stroke_bold);
+        let is_bold = step > 1 && i % step == 0;
+        if !is_bold && actual_grid_size < 10.0 {
+            continue;
+        }
+        let (x, lw) = snap(
+            i as f64 * grid_size,
+            scene.camera.scroll_x,
+            if is_bold { 4.0 } else { 1.0 },
+        );
+        if is_bold {
+            let stroke = Stroke {
+                width: lw,
+                ..Default::default()
+            };
+            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, bold, &stroke);
         } else {
-            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, light, &stroke_light);
+            let stroke = Stroke {
+                width: lw,
+                dash: StrokeDash::new(vec![lw * 3.0, space + lw + space], 0.0),
+                ..Default::default()
+            };
+            painter.stroke_line(x, vis[1] as f32, x, vis[3] as f32, light, &stroke);
         }
     }
     for i in ys..=ye {
-        let y = (i as f64 * grid_size) as f32;
-        if i % step == 0 {
-            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, bold, &stroke_bold);
+        let is_bold = step > 1 && i % step == 0;
+        if !is_bold && actual_grid_size < 10.0 {
+            continue;
+        }
+        let (y, lw) = snap(
+            i as f64 * grid_size,
+            scene.camera.scroll_y,
+            if is_bold { 4.0 } else { 1.0 },
+        );
+        if is_bold {
+            let stroke = Stroke {
+                width: lw,
+                ..Default::default()
+            };
+            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, bold, &stroke);
         } else {
-            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, light, &stroke_light);
+            let stroke = Stroke {
+                width: lw,
+                dash: StrokeDash::new(vec![lw * 3.0, space + lw + space], 0.0),
+                ..Default::default()
+            };
+            painter.stroke_line(vis[0] as f32, y, vis[2] as f32, y, light, &stroke);
         }
     }
 }
