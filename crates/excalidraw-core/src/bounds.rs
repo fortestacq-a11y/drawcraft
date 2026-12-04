@@ -1,15 +1,17 @@
 use excalidraw_math::{
-    curve, curve_catmull_rom_cubic_approx_points, curve_offset_points, line_segment,
-    point_from, point_rotate_rads, Curve, LineSegment, Point,
+    curve, curve_catmull_rom_cubic_approx_points, curve_offset_points, line_segment, point_from,
+    point_rotate_rads, Curve, LineSegment, Point,
 };
-use excalidraw_rough::Op;
+use excalidraw_rough::{points_on_bezier_curves, Op};
 
+use crate::collision::deconstruct_linear_or_freedraw_element;
 use crate::constants::{
     DEFAULT_TRANSFORM_HANDLE_SPACING, ROTATION_RESIZE_HANDLE_GAP, SIDE_RESIZING_THRESHOLD,
     TRANSFORM_HANDLE_SIZE_MOUSE,
 };
 use crate::element::Element;
-use crate::shape::{generate_element_shape, get_curve_path_ops};
+use crate::shape::{generate_element_shape, get_curve_path_ops, get_freedraw_outline_points};
+use crate::text::{get_bound_text_position_on_arrow, get_container_element};
 
 /// `[min_x, min_y, max_x, max_y]`
 pub type Bounds = [f64; 4];
@@ -793,4 +795,162 @@ pub fn hit_test_transform_handles(
         }
     }
     None
+}
+
+#[inline]
+pub fn do_bounds_intersect(a: Bounds, b: Bounds) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+#[inline]
+pub fn bounds_contain_bounds(outer: Bounds, inner: Bounds) -> bool {
+    inner[0] >= outer[0] && inner[2] <= outer[2] && inner[1] >= outer[1] && inner[3] <= outer[3]
+}
+
+fn rotate_segments(sides: &[LineSegment], center: Point, angle: f64) -> Vec<LineSegment> {
+    if angle == 0.0 {
+        sides.to_vec()
+    } else {
+        sides
+            .iter()
+            .map(|s| {
+                line_segment(
+                    point_rotate_rads(s[0], center, angle),
+                    point_rotate_rads(s[1], center, angle),
+                )
+            })
+            .collect()
+    }
+}
+
+fn curve_segments(c: Curve, center: Point, angle: f64) -> Vec<LineSegment> {
+    let pts = points_on_bezier_curves(&[c[0], c[1], c[2], c[3]], 10.0, None);
+    let mut segs = Vec::with_capacity(pts.len().saturating_sub(1));
+    for w in pts.windows(2) {
+        let p0 = if angle == 0.0 {
+            w[0]
+        } else {
+            point_rotate_rads(w[0], center, angle)
+        };
+        let p1 = if angle == 0.0 {
+            w[1]
+        } else {
+            point_rotate_rads(w[1], center, angle)
+        };
+        segs.push(line_segment(p0, p1));
+    }
+    segs
+}
+
+/// Port of `getElementLineSegments` from `packages/element/src/bounds.ts`.
+pub fn get_element_line_segments(element: &Element, all_elements: &[Element]) -> Vec<LineSegment> {
+    let [x1, y1, x2, y2, cx, cy] = if element.is_text() {
+        if let Some(container) = get_container_element(element, all_elements) {
+            if container.is_arrow() {
+                let [lx, ly] = get_bound_text_position_on_arrow(container, element);
+                [
+                    lx,
+                    ly,
+                    lx + element.width,
+                    ly + element.height,
+                    lx + element.width / 2.0,
+                    ly + element.height / 2.0,
+                ]
+            } else {
+                get_element_absolute_coords(element)
+            }
+        } else {
+            get_element_absolute_coords(element)
+        }
+    } else {
+        get_element_absolute_coords(element)
+    };
+    let center = [cx, cy];
+
+    match element.kind.as_str() {
+        "line" | "arrow" => {
+            let (lines, curves) = deconstruct_linear_or_freedraw_element(element);
+            let mut segs = lines;
+            for c in curves {
+                segs.extend(curve_segments(c, [0.0, 0.0], 0.0));
+            }
+            segs
+        }
+        "freedraw" => {
+            let outline = get_freedraw_outline_points(element);
+            if outline.len() < 2 {
+                return Vec::new();
+            }
+            let pts: Vec<Point> = outline
+                .iter()
+                .map(|p| {
+                    let gp = [element.x + p[0], element.y + p[1]];
+                    if element.angle == 0.0 {
+                        gp
+                    } else {
+                        point_rotate_rads(gp, center, element.angle)
+                    }
+                })
+                .collect();
+            pts.windows(2).map(|w| line_segment(w[0], w[1])).collect()
+        }
+        "diamond" => {
+            let (sides, corners) = deconstruct_diamond_element(element, 0.0);
+            let mut segs = rotate_segments(&sides, center, element.angle);
+            for c in corners {
+                segs.extend(curve_segments(c, center, element.angle));
+            }
+            segs
+        }
+        "ellipse" => {
+            let a = element.width / 2.0;
+            let b = element.height / 2.0;
+            let n = 90usize;
+            let dt = std::f64::consts::TAU / n as f64;
+            let pts: Vec<Point> = (0..n)
+                .map(|i| {
+                    let t = i as f64 * dt;
+                    let gp = [cx + a * t.cos(), cy + b * t.sin()];
+                    if element.angle == 0.0 {
+                        gp
+                    } else {
+                        point_rotate_rads(gp, center, element.angle)
+                    }
+                })
+                .collect();
+            let mut segs: Vec<LineSegment> = pts.windows(2).map(|w| line_segment(w[0], w[1])).collect();
+            if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
+                segs.push(line_segment(last, first));
+            }
+            segs
+        }
+        _ => {
+            if element.is_rectanguloid() && element.roundness.is_some() {
+                let (sides, corners) = deconstruct_rectanguloid_element(element, 0.0);
+                let mut segs = rotate_segments(&sides, center, element.angle);
+                for c in corners {
+                    segs.extend(curve_segments(c, center, element.angle));
+                }
+                segs
+            } else {
+                let rot = |p: Point| {
+                    if element.angle == 0.0 {
+                        p
+                    } else {
+                        point_rotate_rads(p, center, element.angle)
+                    }
+                };
+                let nw = rot([x1, y1]);
+                let ne = rot([x2, y1]);
+                let se = rot([x2, y2]);
+                let sw = rot([x1, y2]);
+                vec![
+                    line_segment(nw, ne),
+                    line_segment(ne, se),
+                    line_segment(se, sw),
+                    line_segment(sw, nw),
+                ]
+            }
+        }
+    }
 }

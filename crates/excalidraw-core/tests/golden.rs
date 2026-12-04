@@ -1043,3 +1043,134 @@ fn matches_ts_phase6_duplicate_clipboard_and_history_golden() {
     assert!(history.redo(&mut scene));
     assert_close(scene.elements[0].x, 100.0, "redo restores x");
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenFrameCheck {
+    in_new_frame: Vec<String>,
+    intersecting_cross: bool,
+    overlaps_out: bool,
+    clippable_rect: bool,
+    clippable_arrow: bool,
+    clippable_arrow_label: bool,
+    reordered_order: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPhase8 {
+    now_ms: f64,
+    laser_points: Vec<[f64; 3]>,
+    laser_outline: Vec<[f64; 2]>,
+    frame_check: GoldenFrameCheck,
+}
+
+#[test]
+fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
+    use excalidraw_core::{
+        add_elements_to_frame, element_overlaps_with_frame, eraser_test,
+        get_elements_in_new_frame_ids, instantiate_library_item, is_element_intersecting_frame,
+        is_frame_clippable, parse_library, serialize_library, EraserState, LaserPointerConfig,
+        LaserPointerTrail,
+    };
+
+    let g: GoldenPhase8 =
+        serde_json::from_str(include_str!("golden_phase8_core.json")).unwrap();
+
+    // 1. Exact @excalidraw/laser-pointer outline check against TS golden
+    let mut trail = LaserPointerTrail::new(LaserPointerConfig::laser(true));
+    for pt in &g.laser_points {
+        trail.add_point(*pt);
+    }
+    let outline = trail.stroke_outline(Some(2.0), g.now_ms);
+    assert_eq!(outline.len(), g.laser_outline.len(), "laser outline point count");
+    for (idx, (got, exp)) in outline.iter().zip(g.laser_outline.iter()).enumerate() {
+        assert_close(got[0], exp[0], &format!("laser_outline[{idx}].x"));
+        assert_close(got[1], exp[1], &format!("laser_outline[{idx}].y"));
+    }
+
+    // 2. Frame membership, intersection, clipping & ordering against TS @excalidraw/element/frame
+    let make_el = |id: &str, kind: &str, x: f64, y: f64, w: f64, h: f64| Element {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        x,
+        y,
+        width: w,
+        height: h,
+        ..Default::default()
+    };
+    let rect_in = make_el("r_in", "rectangle", 120.0, 120.0, 80.0, 60.0);
+    let rect_cross = make_el("r_cross", "rectangle", 350.0, 120.0, 100.0, 60.0);
+    let rect_out = make_el("r_out", "rectangle", 600.0, 120.0, 50.0, 50.0);
+    let mut arrow1 = make_el("arr1", "arrow", 130.0, 130.0, 60.0, 20.0);
+    arrow1.points = Some(vec![[0.0, 0.0], [60.0, 20.0]]);
+    arrow1.bound_elements = Some(vec![excalidraw_core::BoundElement {
+        id: "arrLbl".to_string(),
+        kind: "text".to_string(),
+    }]);
+    arrow1.end_arrowhead = Some("arrow".to_string());
+    let mut arr_lbl = make_el("arrLbl", "text", 140.0, 130.0, 40.0, 20.0);
+    arr_lbl.text = Some("hi".to_string());
+    arr_lbl.container_id = Some("arr1".to_string());
+    let mut frame1 = make_el("frame1", "frame", 100.0, 100.0, 300.0, 200.0);
+    frame1.name = Some("My Frame".to_string());
+    let mut elements = vec![rect_in, rect_cross, rect_out, arrow1, arr_lbl, frame1.clone()];
+
+    assert_eq!(get_elements_in_new_frame_ids(&elements, &frame1), g.frame_check.in_new_frame);
+    assert_eq!(
+        is_element_intersecting_frame(&elements[1], &frame1, &elements),
+        g.frame_check.intersecting_cross
+    );
+    assert_eq!(
+        element_overlaps_with_frame(&elements[2], &frame1, &elements),
+        g.frame_check.overlaps_out
+    );
+    assert_eq!(is_frame_clippable(&elements[0], &elements), g.frame_check.clippable_rect);
+    assert_eq!(is_frame_clippable(&elements[3], &elements), g.frame_check.clippable_arrow);
+    assert_eq!(is_frame_clippable(&elements[4], &elements), g.frame_check.clippable_arrow_label);
+
+    let mut nonce = 1i64;
+    let mut gen_nonce = || {
+        nonce += 1;
+        nonce
+    };
+    add_elements_to_frame(&mut elements, &["r_in".to_string()], "frame1", &mut gen_nonce, 42);
+    let got_order: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
+    assert_eq!(got_order, g.frame_check.reordered_order);
+    assert_eq!(
+        elements.iter().find(|e| e.id == "r_in").unwrap().frame_id.as_deref(),
+        Some("frame1")
+    );
+
+    // 3. Eraser hit-test & Alt-restore verification
+    let r_in_el = elements.iter().find(|e| e.id == "r_in").unwrap();
+    assert!(!eraser_test([[105.0, 125.0], [115.0, 125.0]], r_in_el, &elements, 1.0));
+    assert!(eraser_test([[110.0, 150.0], [135.0, 150.0]], r_in_el, &elements, 1.0)); // crosses r_in left edge
+    let mut eraser = EraserState::default();
+    eraser.start([110.0, 150.0]);
+    eraser.add_point([135.0, 150.0], &elements, 1.0, false);
+    assert!(eraser.elements_to_erase.contains("r_in"));
+    eraser.add_point([110.0, 150.0], &elements, 1.0, true); // Alt restore
+    assert!(!eraser.elements_to_erase.contains("r_in"));
+
+    // 4. Library v1 fixture parse -> v2 serialize round-trip & instantiate
+    let v1_json = include_str!("../../../../packages/excalidraw/tests/fixtures/fixture_library.excalidrawlib");
+    let items = parse_library(v1_json).expect("v1 fixture_library.excalidrawlib parses");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].elements.len(), 1);
+    let v2_json = serialize_library(&items);
+    let reparsed = parse_library(&v2_json).expect("v2 serialized library parses");
+    assert_eq!(reparsed.len(), 1);
+    assert_eq!(reparsed[0].elements[0].stroke_color, "#c92a2a");
+    let mut id_counter = 0;
+    let mut gen_id = || {
+        id_counter += 1;
+        format!("inst-{id_counter}")
+    };
+    let mut gen_seed = || 99u32;
+    let placed = instantiate_library_item(&reparsed[0], [500.0, 300.0], &mut gen_id, &mut gen_seed, &mut gen_nonce, 100);
+    assert_eq!(placed.len(), 1);
+    assert_ne!(placed[0].id, items[0].elements[0].id);
+    assert_close(placed[0].x + placed[0].width / 2.0, 500.0, "library item centered x");
+    assert_close(placed[0].y + placed[0].height / 2.0, 300.0, "library item centered y");
+}

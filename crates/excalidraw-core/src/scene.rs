@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use excalidraw_math::Point;
+use excalidraw_math::{is_point_within_bounds, Point};
 
 use crate::binding::fix_bindings_after_deletion;
 use crate::bounds::{get_common_bounds, get_element_bounds, Bounds};
@@ -10,6 +10,7 @@ use crate::constants::{
     MIN_ZOOM,
 };
 use crate::element::Element;
+use crate::frame::get_frame_name_bounds;
 use crate::groups::{
     add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements,
 };
@@ -195,6 +196,16 @@ impl Scene {
             }
             let threshold = (el.stroke_width / 2.0 + 0.1)
                 .max(0.85 * DEFAULT_COLLISION_THRESHOLD / self.camera.zoom);
+            if el.is_frame_like() {
+                let nb = get_frame_name_bounds(el, self.camera.zoom);
+                if is_point_within_bounds(
+                    [nb[0] - threshold, nb[1] - threshold],
+                    point,
+                    [nb[2] + threshold, nb[3] + threshold],
+                ) {
+                    return Some(idx);
+                }
+            }
             if hit_element_itself(point, el, threshold, false) {
                 return Some(idx);
             }
@@ -328,6 +339,12 @@ impl Scene {
             return false;
         }
         let mut to_delete = self.selected_element_ids.clone();
+        let deleted_frames: HashSet<String> = self
+            .elements
+            .iter()
+            .filter(|el| !el.is_deleted && el.is_frame_like() && to_delete.contains(&el.id))
+            .map(|el| el.id.clone())
+            .collect();
         // Also delete bound text owned by deleted containers/arrows.
         for el in &self.elements {
             if !el.is_deleted
@@ -341,13 +358,29 @@ impl Scene {
             }
         }
         let mut deleted_ids = Vec::new();
+        let mut released_children = HashSet::new();
         let mut nonce = self.nonce_counter;
         for el in &mut self.elements {
-            if !el.is_deleted && to_delete.contains(&el.id) {
+            if el.is_deleted {
+                continue;
+            }
+            if to_delete.contains(&el.id) {
                 el.is_deleted = true;
                 nonce = nonce.wrapping_mul(48271).max(1);
                 el.bump_version(nonce & 0x7FFF_FFFF, updated_ms);
                 deleted_ids.push(el.id.clone());
+            } else if el
+                .frame_id
+                .as_ref()
+                .is_some_and(|fid| deleted_frames.contains(fid))
+            {
+                // Deleting a frame via Delete releases its children onto canvas and selects them.
+                el.frame_id = None;
+                nonce = nonce.wrapping_mul(48271).max(1);
+                el.bump_version(nonce & 0x7FFF_FFFF, updated_ms);
+                if !(el.is_text() && el.container_id.is_some()) {
+                    released_children.insert(el.id.clone());
+                }
             }
         }
         if !deleted_ids.is_empty() {
@@ -358,11 +391,62 @@ impl Scene {
             fix_bindings_after_deletion(&mut self.elements, &deleted_ids, &mut gen, updated_ms);
             self.nonce_counter = nonce;
             self.clear_selection();
+            if !released_children.is_empty() {
+                self.selected_element_ids = released_children;
+                self.normalize_group_selection();
+            }
             self.bump_static_revision();
             true
         } else {
             self.nonce_counter = nonce;
             false
         }
+    }
+
+    /// Erases elements by ID along with their frame children and container-bound text,
+    /// matching `App.eraseElements` in `packages/excalidraw/components/App.tsx`.
+    pub fn erase_element_ids(&mut self, ids: &HashSet<String>, updated_ms: i64) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let mut to_delete = ids.clone();
+        for el in &self.elements {
+            if el.is_deleted {
+                continue;
+            }
+            if el.frame_id.as_ref().is_some_and(|fid| ids.contains(fid))
+                || (el.is_text()
+                    && el
+                        .container_id
+                        .as_ref()
+                        .is_some_and(|cid| ids.contains(cid)))
+            {
+                to_delete.insert(el.id.clone());
+            }
+        }
+        let mut deleted_ids = Vec::new();
+        let mut nonce = self.nonce_counter;
+        for el in &mut self.elements {
+            if !el.is_deleted && to_delete.contains(&el.id) {
+                el.is_deleted = true;
+                nonce = nonce.wrapping_mul(48271).max(1);
+                el.bump_version(nonce & 0x7FFF_FFFF, updated_ms);
+                deleted_ids.push(el.id.clone());
+                self.selected_element_ids.remove(&el.id);
+            }
+        }
+        if deleted_ids.is_empty() {
+            self.nonce_counter = nonce;
+            return false;
+        }
+        let mut gen = || {
+            nonce = nonce.wrapping_mul(48271).max(1);
+            nonce & 0x7FFF_FFFF
+        };
+        fix_bindings_after_deletion(&mut self.elements, &deleted_ids, &mut gen, updated_ms);
+        self.nonce_counter = nonce;
+        self.normalize_group_selection();
+        self.bump_static_revision();
+        true
     }
 }

@@ -222,6 +222,26 @@ pub fn duplicate_elements(
             continue;
         }
 
+        if el.is_frame_like() {
+            let mut batch: Vec<&Element> = elements
+                .iter()
+                .filter(|e| !e.is_deleted && e.frame_id.as_deref() == Some(el.id.as_str()))
+                .collect();
+            batch.push(el);
+            let last_idx = elements_with_duplicates
+                .iter()
+                .rposition(|e| e.id == el.id || e.frame_id.as_deref() == Some(el.id.as_str()));
+            let copied = copy_batch(
+                &batch,
+                &mut processed,
+                &mut group_id_map,
+                &mut duplicated_elements,
+                &mut orig_id_to_dup_id,
+            );
+            insert_after(&mut elements_with_duplicates, last_idx, copied);
+            continue;
+        }
+
         if let Some(bt) = get_bound_text_element(el, elements) {
             let last_idx = elements_with_duplicates.iter().rposition(|e| {
                 e.id == el.id || e.container_id.as_deref() == Some(el.id.as_str())
@@ -266,6 +286,11 @@ pub fn duplicate_elements(
     }
 
     fix_duplicated_bindings_after_duplication(&mut duplicated_elements, &orig_id_to_dup_id);
+    for el in &mut duplicated_elements {
+        if let Some(old_fid) = &el.frame_id {
+            el.frame_id = orig_id_to_dup_id.get(old_fid).cloned();
+        }
+    }
 
     // Sync fixed bindings back into elements_with_duplicates by ID
     let dup_by_id: HashMap<String, Element> = duplicated_elements

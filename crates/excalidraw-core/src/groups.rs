@@ -2,6 +2,13 @@ use std::collections::HashSet;
 
 use crate::element::Element;
 
+pub fn get_elements_in_group<'a>(elements: &'a [Element], group_id: &str) -> Vec<&'a Element> {
+    elements
+        .iter()
+        .filter(|e| !e.is_deleted && e.group_ids.iter().any(|g| g == group_id))
+        .collect()
+}
+
 /// Expand `selected_ids` to include all members of selected groups (respecting
 /// `editing_group_id` for deep editing), returning the set of selected group IDs.
 pub fn select_groups_from_elements(
