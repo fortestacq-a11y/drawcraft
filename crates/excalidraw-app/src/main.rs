@@ -6,7 +6,11 @@ use eframe::egui;
 use excalidraw_core::text::is_valid_text_container;
 use excalidraw_core::zindex::ZOrderAction;
 use excalidraw_core::{serialize_scene, MAX_ZOOM, MIN_ZOOM};
-use excalidraw_render::{InteractiveOverlay, Renderer};
+use excalidraw_render::{
+    export_to_png_bytes, export_to_svg_string, extract_png_excalidraw_metadata,
+    extract_svg_excalidraw_metadata, ExportConfig, InteractiveOverlay, Renderer,
+    DEFAULT_EXPORT_PADDING,
+};
 use interaction::{EditorController, Interaction, Tool};
 
 const SAMPLE_SCENE_JSON: &str =
@@ -20,6 +24,11 @@ struct ExcalidrawDesktopApp {
     initialized_viewport: bool,
     last_click_time: Option<f64>,
     last_click_pos: Option<egui::Pos2>,
+    show_export_dialog: bool,
+    export_background: bool,
+    export_dark_mode: bool,
+    export_embed_scene: bool,
+    export_scale: f64,
 }
 
 impl ExcalidrawDesktopApp {
@@ -32,6 +41,48 @@ impl ExcalidrawDesktopApp {
             initialized_viewport: false,
             last_click_time: None,
             last_click_pos: None,
+            show_export_dialog: false,
+            export_background: true,
+            export_dark_mode: false,
+            export_embed_scene: true,
+            export_scale: 1.0,
+        }
+    }
+
+    fn load_scene_from_path(&mut self, path: &std::path::Path, viewport_w: f32, viewport_h: f32) {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let json_res: Result<String, String> = match ext.as_str() {
+            "png" => std::fs::read(path)
+                .map_err(|e| format!("Read failed: {e}"))
+                .and_then(|bytes| {
+                    extract_png_excalidraw_metadata(&bytes)
+                        .ok_or_else(|| "PNG does not contain embedded Excalidraw scene".to_string())
+                }),
+            "svg" => std::fs::read_to_string(path)
+                .map_err(|e| format!("Read failed: {e}"))
+                .and_then(|svg| {
+                    extract_svg_excalidraw_metadata(&svg)
+                        .ok_or_else(|| "SVG does not contain embedded Excalidraw scene".to_string())
+                }),
+            _ => std::fs::read_to_string(path).map_err(|e| format!("Read failed: {e}")),
+        };
+        match json_res {
+            Ok(json) => match self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
+                Ok(()) => {
+                    self.export_dark_mode = self.ctrl.scene.dark_mode;
+                    self.ctrl.status_message = Some(format!("Opened {}", path.display()));
+                }
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Invalid Excalidraw data: {e}"));
+                }
+            },
+            Err(err) => {
+                self.ctrl.status_message = Some(err);
+            }
         }
     }
 
@@ -41,44 +92,22 @@ impl ExcalidrawDesktopApp {
         }
         self.initialized_viewport = true;
         if let Some(path) = self.initial_file.clone() {
-            match std::fs::read_to_string(&path) {
-                Ok(json) => {
-                    if let Err(err) = self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
-                        self.ctrl.status_message = Some(format!("Open failed: {err}"));
-                    } else {
-                        self.ctrl.status_message = Some(format!("Loaded {}", path.display()));
-                    }
-                }
-                Err(err) => {
-                    self.ctrl.status_message = Some(format!("Read failed: {err}"));
-                }
-            }
+            self.load_scene_from_path(&path, viewport_w, viewport_h);
         } else {
             let _ = self
                 .ctrl
                 .load_scene_str(SAMPLE_SCENE_JSON, viewport_w, viewport_h);
+            self.export_dark_mode = self.ctrl.scene.dark_mode;
             self.ctrl.status_message = Some("Loaded sample_scene.excalidraw".to_string());
         }
     }
 
     fn open_file_dialog(&mut self, viewport_w: f32, viewport_h: f32) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Excalidraw", &["excalidraw", "json"])
+            .add_filter("Excalidraw / Embedded Image", &["excalidraw", "json", "png", "svg"])
             .pick_file()
         {
-            match std::fs::read_to_string(&path) {
-                Ok(json) => match self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
-                    Ok(()) => {
-                        self.ctrl.status_message = Some(format!("Opened {}", path.display()));
-                    }
-                    Err(e) => {
-                        self.ctrl.status_message = Some(format!("Invalid .excalidraw: {e}"));
-                    }
-                },
-                Err(e) => {
-                    self.ctrl.status_message = Some(format!("Failed to read file: {e}"));
-                }
-            }
+            self.load_scene_from_path(&path, viewport_w, viewport_h);
         }
     }
 
@@ -130,6 +159,62 @@ impl ExcalidrawDesktopApp {
                 }
                 Err(e) => {
                     self.ctrl.status_message = Some(format!("Save failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn current_export_config(&self) -> ExportConfig {
+        ExportConfig {
+            export_background: self.export_background,
+            export_with_dark_mode: self.export_dark_mode,
+            export_embed_scene: self.export_embed_scene,
+            export_scale: self.export_scale,
+            padding: DEFAULT_EXPORT_PADDING,
+        }
+    }
+
+    fn export_png_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG Image", &["png"])
+            .set_file_name("drawing.excalidraw.png")
+            .save_file()
+        {
+            let cfg = self.current_export_config();
+            match export_to_png_bytes(&self.ctrl.scene, &cfg) {
+                Ok(bytes) => match std::fs::write(&path, bytes) {
+                    Ok(()) => {
+                        self.ctrl.status_message = Some(format!("Exported PNG {}", path.display()));
+                    }
+                    Err(e) => {
+                        self.ctrl.status_message = Some(format!("PNG write failed: {e}"));
+                    }
+                },
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("PNG export failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn export_svg_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("SVG Image", &["svg"])
+            .set_file_name("drawing.excalidraw.svg")
+            .save_file()
+        {
+            let cfg = self.current_export_config();
+            match export_to_svg_string(&self.ctrl.scene, &cfg) {
+                Ok(svg) => match std::fs::write(&path, svg) {
+                    Ok(()) => {
+                        self.ctrl.status_message = Some(format!("Exported SVG {}", path.display()));
+                    }
+                    Err(e) => {
+                        self.ctrl.status_message = Some(format!("SVG write failed: {e}"));
+                    }
+                },
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("SVG export failed: {e}"));
                 }
             }
         }
@@ -370,13 +455,23 @@ impl eframe::App for ExcalidrawDesktopApp {
         self.load_initial_if_needed(viewport_w, viewport_h);
 
         // File dialog shortcuts handled outside ctx.input closure
-        let open_pressed = ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::O));
-        let save_pressed = ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::S));
+        let (open_pressed, save_pressed, export_pressed) = ctx.input(|i| {
+            let cmd = i.modifiers.ctrl || i.modifiers.command;
+            (
+                cmd && i.key_pressed(egui::Key::O),
+                cmd && i.key_pressed(egui::Key::S),
+                cmd && i.modifiers.shift && i.key_pressed(egui::Key::E),
+            )
+        });
         if open_pressed {
             self.open_file_dialog(viewport_w, viewport_h);
         }
         if save_pressed {
             self.save_file_dialog();
+        }
+        if export_pressed {
+            self.export_dark_mode = self.ctrl.scene.dark_mode;
+            self.show_export_dialog = !self.show_export_dialog;
         }
         self.handle_shortcuts(ctx, viewport_w, viewport_h);
 
@@ -513,6 +608,10 @@ impl eframe::App for ExcalidrawDesktopApp {
                             }
                             if ui.button("Save").clicked() {
                                 self.save_file_dialog();
+                            }
+                            if ui.button("Export").clicked() {
+                                self.export_dark_mode = self.ctrl.scene.dark_mode;
+                                self.show_export_dialog = !self.show_export_dialog;
                             }
                             ui.separator();
                             for (tool, label) in [
@@ -779,6 +878,48 @@ impl eframe::App for ExcalidrawDesktopApp {
                 }
             }
         }
+
+        // Export Image modal window (PNG & SVG with Background, Dark mode, Embed scene, Scale)
+        if self.show_export_dialog {
+            let mut open = self.show_export_dialog;
+            let mut trig_png = false;
+            let mut trig_svg = false;
+            egui::Window::new("Export Image (Ctrl+Shift+E)")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.checkbox(&mut self.export_background, "With background");
+                    ui.checkbox(&mut self.export_dark_mode, "Dark mode");
+                    ui.checkbox(&mut self.export_embed_scene, "Embed scene (.excalidraw metadata)");
+                    ui.horizontal(|ui| {
+                        ui.label("Scale:");
+                        for s in [1.0, 2.0, 3.0] {
+                            let active = (self.export_scale - s).abs() < 1e-3;
+                            if ui.selectable_label(active, format!("{s:.0}x")).clicked() {
+                                self.export_scale = s;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Export PNG...").clicked() {
+                            trig_png = true;
+                        }
+                        if ui.button("Export SVG...").clicked() {
+                            trig_svg = true;
+                        }
+                    });
+                });
+            self.show_export_dialog = open;
+            if trig_png {
+                self.export_png_dialog();
+            }
+            if trig_svg {
+                self.export_svg_dialog();
+            }
+        }
     }
 }
 
@@ -803,17 +944,73 @@ fn run_headless_render(input_path: &str, output_path: &str) -> Result<(), String
     Ok(())
 }
 
+fn parse_export_flags(flags: &[String], dark_default: bool) -> ExportConfig {
+    let mut cfg = ExportConfig {
+        export_background: true,
+        export_with_dark_mode: dark_default,
+        export_embed_scene: false,
+        export_scale: 1.0,
+        padding: DEFAULT_EXPORT_PADDING,
+    };
+    for f in flags {
+        match f.as_str() {
+            "--dark" => cfg.export_with_dark_mode = true,
+            "--transparent" => cfg.export_background = false,
+            "--embed" => cfg.export_embed_scene = true,
+            s if s.starts_with("--scale=") => {
+                if let Ok(v) = s.trim_start_matches("--scale=").parse::<f64>() {
+                    cfg.export_scale = v.clamp(0.25, 8.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    cfg
+}
+
+fn run_headless_export(kind: &str, input_path: &str, output_path: &str, flags: &[String]) -> Result<(), String> {
+    let json = std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
+    let mut ctrl = EditorController::new();
+    ctrl.load_scene_str(&json, 1280.0, 800.0)?;
+    let cfg = parse_export_flags(flags, ctrl.scene.dark_mode);
+    match kind {
+        "png" => {
+            let bytes = export_to_png_bytes(&ctrl.scene, &cfg)?;
+            std::fs::write(output_path, &bytes).map_err(|e| format!("write {output_path}: {e}"))?;
+            println!("Exported PNG ({} bytes) -> {}", bytes.len(), output_path);
+        }
+        "svg" => {
+            let svg = export_to_svg_string(&ctrl.scene, &cfg)?;
+            std::fs::write(output_path, &svg).map_err(|e| format!("write {output_path}: {e}"))?;
+            println!("Exported SVG ({} bytes) -> {}", svg.len(), output_path);
+        }
+        _ => return Err(format!("Unknown export format: {kind}")),
+    }
+    Ok(())
+}
+
 fn main() -> eframe::Result<()> {
     env_logger::init();
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--render") {
-        let input = args.get(2).map(String::as_str).unwrap_or("");
-        let output = args.get(3).map(String::as_str).unwrap_or("out.png");
-        if let Err(e) = run_headless_render(input, output) {
-            eprintln!("{e}");
-            std::process::exit(1);
+    if let Some(cmd) = args.get(1).map(String::as_str) {
+        if cmd == "--render" {
+            let input = args.get(2).map(String::as_str).unwrap_or("");
+            let output = args.get(3).map(String::as_str).unwrap_or("out.png");
+            if let Err(e) = run_headless_render(input, output) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        } else if cmd == "--export-png" || cmd == "--export-svg" {
+            let input = args.get(2).map(String::as_str).unwrap_or("");
+            let output = args.get(3).map(String::as_str).unwrap_or("");
+            let kind = if cmd == "--export-png" { "png" } else { "svg" };
+            if let Err(e) = run_headless_export(kind, input, output, &args[4..]) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return Ok(());
         }
-        return Ok(());
     }
 
     let initial_file = args.get(1).map(PathBuf::from);

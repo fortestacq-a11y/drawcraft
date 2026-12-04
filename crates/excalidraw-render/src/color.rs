@@ -83,6 +83,21 @@ pub fn with_alpha(color: Color, alpha: f32) -> Color {
     Color::from_rgba8(cu.red(), cu.green(), cu.blue(), a)
 }
 
+pub fn color_to_hex(color: Color) -> String {
+    let cu = color.to_color_u8();
+    if cu.alpha() == 255 {
+        format!("#{:02x}{:02x}{:02x}", cu.red(), cu.green(), cu.blue())
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            cu.red(),
+            cu.green(),
+            cu.blue(),
+            cu.alpha()
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

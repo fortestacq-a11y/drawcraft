@@ -9,5 +9,9 @@ excalidraw-math = { workspace = true }
 excalidraw-rough = { workspace = true }
 excalidraw-core = { workspace = true }
 tiny-skia = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 base64 = { workspace = true }
+flate2 = { workspace = true }
+crc32fast = { workspace = true }
 image = { workspace = true }

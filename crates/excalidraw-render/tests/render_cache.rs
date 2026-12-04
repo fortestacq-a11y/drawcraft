@@ -2,7 +2,10 @@ use excalidraw_core::{
     measure_text, parse_scene, BinaryFileData, BoundElement, Element, ImageCrop, Roundness,
     RoundnessType, Scene, SnapDirection, SnapLine, DEFAULT_FONT_FAMILY,
 };
-use excalidraw_render::{encode_data_url, InteractiveOverlay, Renderer};
+use excalidraw_render::{
+    encode_data_url, export_to_png_bytes, export_to_svg_string, extract_png_excalidraw_metadata,
+    extract_svg_excalidraw_metadata, ExportConfig, InteractiveOverlay, Renderer,
+};
 use tiny_skia::{Color, Pixmap};
 
 #[test]
@@ -314,4 +317,53 @@ fn renders_grid_and_snap_alignment_guides() {
         (0xff, 0x6b, 0x6b),
         "expected gap guide pixel at (170,100), got {gap_px:?}"
     );
+}
+
+#[test]
+fn exports_png_and_svg_with_embedded_scene_and_roundtrips() {
+    let json = include_str!("../../excalidraw-core/tests/sample_phase3_4.excalidraw");
+    let loaded = parse_scene(json).unwrap();
+    let mut scene = Scene::new();
+    scene.elements = loaded.elements;
+    scene.view_background_color = loaded.view_background_color;
+    scene.files = loaded.files;
+
+    // 1. Transparent 2x PNG export with embedded scene
+    let png_cfg = ExportConfig {
+        export_background: false,
+        export_with_dark_mode: false,
+        export_embed_scene: true,
+        export_scale: 2.0,
+        padding: 10.0,
+    };
+    let png_bytes = export_to_png_bytes(&scene, &png_cfg).unwrap();
+    let decoded_img = image::load_from_memory(&png_bytes).unwrap().to_rgba8();
+    assert!(decoded_img.width() > 1600, "2x scale should double width: {}", decoded_img.width());
+    assert_eq!(decoded_img.get_pixel(0, 0).0[3], 0, "corner pixel must be transparent");
+
+    let meta_from_png = extract_png_excalidraw_metadata(&png_bytes).unwrap();
+    let reparsed_png = parse_scene(&meta_from_png).unwrap();
+    assert_eq!(reparsed_png.elements.len(), scene.elements.len());
+    assert_eq!(reparsed_png.elements[0].id, scene.elements[0].id);
+
+    // 2. Dark-mode SVG export with embedded scene, font faces & arrow label mask
+    let svg_cfg = ExportConfig {
+        export_background: true,
+        export_with_dark_mode: true,
+        export_embed_scene: true,
+        export_scale: 1.0,
+        padding: 10.0,
+    };
+    let svg = export_to_svg_string(&scene, &svg_cfg).unwrap();
+    assert!(svg.starts_with("<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\""));
+    assert!(svg.contains("<!-- svg-source:excalidraw -->"));
+    assert!(svg.contains("<style class=\"style-fonts\">"));
+    assert!(svg.contains("@font-face { font-family: \"Excalifont\";"));
+    assert!(svg.contains("mask=\"url(#mask-arr-elbow-flow)\""));
+    assert!(svg.contains("fill=\"#121212\""));
+
+    let meta_from_svg = extract_svg_excalidraw_metadata(&svg).unwrap();
+    let reparsed_svg = parse_scene(&meta_from_svg).unwrap();
+    assert_eq!(reparsed_svg.elements.len(), scene.elements.len());
+    assert_eq!(reparsed_svg.elements[10].id, scene.elements[10].id);
 }

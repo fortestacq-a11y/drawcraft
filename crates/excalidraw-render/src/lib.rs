@@ -2,6 +2,7 @@
 //! Free of OS-specific dependencies (WASM-compatible).
 
 pub mod color;
+pub mod export;
 pub mod image_cache;
 pub mod interactive_scene;
 pub mod painter;
@@ -9,6 +10,12 @@ pub mod static_scene;
 
 use excalidraw_core::Scene;
 use tiny_skia::Pixmap;
+
+pub use export::{
+    decode_excalidraw_metadata, encode_excalidraw_metadata, export_to_png_bytes,
+    export_to_svg_string, extract_png_excalidraw_metadata, extract_svg_excalidraw_metadata,
+    inject_png_text_chunk, ExportConfig, DEFAULT_EXPORT_PADDING, EXCALIDRAW_MIME_TYPE,
+};
 
 pub use image_cache::{
     decode_binary_file, decode_data_url_bytes, decode_raster_bytes, encode_data_url, ImageCache,

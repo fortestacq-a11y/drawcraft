@@ -206,16 +206,16 @@ pub fn render_static_scene(
     logical_width: f32,
     logical_height: f32,
 ) {
+    let transparent_bg = is_transparent(&scene.view_background_color);
+    let fallback_bg = if scene.dark_mode {
+        Color::from_rgba8(0x12, 0x12, 0x12, 255)
+    } else {
+        Color::from_rgba8(255, 255, 255, 255)
+    };
     let bg = parse_hex_color(&scene.view_background_color)
         .map(|c| apply_dark_mode_filter(c, scene.dark_mode))
-        .unwrap_or_else(|| {
-            if scene.dark_mode {
-                Color::from_rgba8(0x12, 0x12, 0x12, 255)
-            } else {
-                Color::from_rgba8(255, 255, 255, 255)
-            }
-        });
-    painter.clear_all(bg);
+        .unwrap_or(fallback_bg);
+    painter.clear_all(if transparent_bg { Color::TRANSPARENT } else { bg });
 
     painter.save();
     painter.scale_by(scene.camera.zoom as f32, scene.camera.zoom as f32);

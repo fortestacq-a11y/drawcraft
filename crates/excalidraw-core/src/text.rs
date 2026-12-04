@@ -147,6 +147,25 @@ static FONTS_ASSISTANT: OnceLock<Vec<FontVec>> = OnceLock::new();
 pub struct FontRegistry;
 
 impl FontRegistry {
+    pub fn css_font_family_name(family: i64) -> &'static str {
+        match family {
+            FONT_FAMILY_VIRGIL => "Virgil",
+            FONT_FAMILY_HELVETICA => "Helvetica",
+            FONT_FAMILY_CASCADIA => "Cascadia",
+            FONT_FAMILY_EXCALIFONT => "Excalifont",
+            FONT_FAMILY_NUNITO => "Nunito",
+            FONT_FAMILY_LILITA_ONE => "Lilita One",
+            FONT_FAMILY_COMIC_SHANNS => "Comic Shanns",
+            FONT_FAMILY_LIBERATION_SANS => "Liberation Sans",
+            FONT_FAMILY_ASSISTANT => "Assistant",
+            _ => "Excalifont",
+        }
+    }
+
+    pub fn woff2_slices(family: i64) -> &'static [&'static [u8]] {
+        Self::raw_woff2_slices(family)
+    }
+
     fn raw_woff2_slices(family: i64) -> &'static [&'static [u8]] {
         match family {
             FONT_FAMILY_EXCALIFONT => &[

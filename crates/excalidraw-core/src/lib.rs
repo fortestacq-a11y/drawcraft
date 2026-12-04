@@ -60,7 +60,7 @@ pub use text::{
     get_line_height_in_px, get_line_width, get_path_parameter_at_point,
     get_point_at_path_parameter, get_text_height, get_text_width, get_vertical_offset,
     is_valid_text_container, measure_text, normalize_text, update_bound_text_for_container,
-    wrap_text, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_BOUND_TEXT_LABEL_POSITION,
+    wrap_text, FontRegistry, TextOutlineOp, BOUND_TEXT_PADDING, DEFAULT_BOUND_TEXT_LABEL_POSITION,
     DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_ASSISTANT, FONT_FAMILY_CASCADIA,
     FONT_FAMILY_COMIC_SHANNS, FONT_FAMILY_EXCALIFONT, FONT_FAMILY_HELVETICA,
     FONT_FAMILY_LIBERATION_SANS, FONT_FAMILY_LILITA_ONE, FONT_FAMILY_NUNITO, FONT_FAMILY_VIRGIL,
