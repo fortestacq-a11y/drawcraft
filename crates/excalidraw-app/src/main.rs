@@ -1,5 +1,7 @@
 mod interaction;
+mod panels;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -11,7 +13,7 @@ use excalidraw_render::{
     extract_svg_excalidraw_metadata, ExportConfig, InteractiveOverlay, Renderer,
     DEFAULT_EXPORT_PADDING,
 };
-use interaction::{EditorController, Interaction, Tool};
+use interaction::{now_ms, EditorController, Interaction, Tool};
 
 const SAMPLE_SCENE_JSON: &str =
     include_str!("../../excalidraw-core/tests/sample_scene.excalidraw");
@@ -29,6 +31,12 @@ struct ExcalidrawDesktopApp {
     export_dark_mode: bool,
     export_embed_scene: bool,
     export_scale: f64,
+    show_properties: bool,
+    show_library: bool,
+    stroke_palette_open: bool,
+    bg_palette_open: bool,
+    library_thumbs: HashMap<(String, bool), egui::TextureHandle>,
+    last_dark_mode: Option<bool>,
 }
 
 impl ExcalidrawDesktopApp {
@@ -46,6 +54,12 @@ impl ExcalidrawDesktopApp {
             export_dark_mode: false,
             export_embed_scene: true,
             export_scale: 1.0,
+            show_properties: true,
+            show_library: false,
+            stroke_palette_open: false,
+            bg_palette_open: false,
+            library_thumbs: HashMap::new(),
+            last_dark_mode: None,
         }
     }
 
@@ -220,6 +234,45 @@ impl ExcalidrawDesktopApp {
         }
     }
 
+    fn open_library_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Excalidraw Library", &["excalidrawlib", "json"])
+            .pick_file()
+        {
+            match std::fs::read_to_string(&path) {
+                Ok(json) => match self.ctrl.load_library_str(&json) {
+                    Ok(added) => {
+                        self.ctrl.status_message = Some(format!("Added {added} library item(s)"));
+                    }
+                    Err(e) => {
+                        self.ctrl.status_message = Some(format!("Library error: {e}"));
+                    }
+                },
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Failed to read library: {e}"));
+                }
+            }
+        }
+    }
+
+    fn save_library_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Excalidraw Library", &["excalidrawlib"])
+            .set_file_name("library.excalidrawlib")
+            .save_file()
+        {
+            let json = self.ctrl.save_library_str();
+            match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.ctrl.status_message = Some(format!("Saved library {}", path.display()));
+                }
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Library save failed: {e}"));
+                }
+            }
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context, viewport_w: f32, viewport_h: f32) {
         if self.ctrl.editing_text.is_some() {
             let (esc, commit) = ctx.input(|i| {
@@ -230,6 +283,15 @@ impl ExcalidrawDesktopApp {
             });
             if esc || commit {
                 self.ctrl.commit_text_edit();
+            }
+            return;
+        }
+        if self.ctrl.editing_frame.is_some() {
+            let commit = ctx.input(|i| {
+                i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)
+            });
+            if commit {
+                self.ctrl.commit_frame_edit();
             }
             return;
         }
@@ -415,6 +477,12 @@ impl ExcalidrawDesktopApp {
                     self.ctrl.active_tool = Tool::Freedraw;
                 } else if i.key_pressed(egui::Key::T) || i.key_pressed(egui::Key::Num8) {
                     self.ctrl.active_tool = Tool::Text;
+                } else if i.key_pressed(egui::Key::F) {
+                    self.ctrl.active_tool = Tool::Frame;
+                } else if i.key_pressed(egui::Key::E) || i.key_pressed(egui::Key::Num0) {
+                    self.ctrl.active_tool = Tool::Eraser;
+                } else if i.key_pressed(egui::Key::K) {
+                    self.ctrl.active_tool = Tool::Laser;
                 } else if i.key_pressed(egui::Key::Q) {
                     self.ctrl.tool_locked = !self.ctrl.tool_locked;
                 }
@@ -474,6 +542,21 @@ impl eframe::App for ExcalidrawDesktopApp {
             self.show_export_dialog = !self.show_export_dialog;
         }
         self.handle_shortcuts(ctx, viewport_w, viewport_h);
+
+        if self.last_dark_mode != Some(self.ctrl.scene.dark_mode) {
+            ctx.set_visuals(if self.ctrl.scene.dark_mode {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            self.last_dark_mode = Some(self.ctrl.scene.dark_mode);
+        }
+
+        let (laser_trails, eraser_trail, trails_animating) =
+            self.ctrl.tick_trails(now_ms() as f64);
+        if trails_animating {
+            ctx.request_repaint();
+        }
 
         // Central canvas panel
         egui::CentralPanel::default()
@@ -568,6 +651,10 @@ impl eframe::App for ExcalidrawDesktopApp {
                     editing_linear_element_id: self.ctrl.editing_linear_id.clone(),
                     highlighted_binding_target_ids: self.ctrl.suggested_binding_target_ids.clone(),
                     snap_lines: self.ctrl.snap_lines.clone(),
+                    frame_to_highlight_id: self.ctrl.frame_to_highlight_id.clone(),
+                    elements_pending_erasure: self.ctrl.eraser_state.elements_to_erase.clone(),
+                    laser_trails,
+                    eraser_trail,
                 };
                 if let Some(pm) = self
                     .renderer
@@ -624,6 +711,9 @@ impl eframe::App for ExcalidrawDesktopApp {
                                 (Tool::Line, "Line (L)"),
                                 (Tool::Freedraw, "Draw (P)"),
                                 (Tool::Text, "Text (T)"),
+                                (Tool::Frame, "Frame (F)"),
+                                (Tool::Eraser, "Eraser (E)"),
+                                (Tool::Laser, "Laser (K)"),
                             ] {
                                 if ui
                                     .selectable_label(self.ctrl.active_tool == tool, label)
@@ -636,6 +726,18 @@ impl eframe::App for ExcalidrawDesktopApp {
                                 self.open_image_dialog(viewport_w, viewport_h);
                             }
                             ui.separator();
+                            if ui
+                                .selectable_label(self.show_properties, "Props")
+                                .clicked()
+                            {
+                                self.show_properties = !self.show_properties;
+                            }
+                            if ui
+                                .selectable_label(self.show_library, "Library")
+                                .clicked()
+                            {
+                                self.show_library = !self.show_library;
+                            }
                             if ui
                                 .selectable_label(self.ctrl.tool_locked, "Lock (Q)")
                                 .clicked()
@@ -837,6 +939,73 @@ impl eframe::App for ExcalidrawDesktopApp {
                         });
                     });
             });
+
+        // Left Properties Inspector & Right Library Drawer
+        if self.show_properties {
+            panels::render_properties_panel(
+                ctx,
+                &mut self.ctrl,
+                &mut self.stroke_palette_open,
+                &mut self.bg_palette_open,
+            );
+        }
+        if self.show_library {
+            let act = panels::render_library_panel(ctx, &self.ctrl, &mut self.library_thumbs);
+            if act.open_library {
+                self.open_library_dialog();
+            }
+            if act.save_library {
+                self.save_library_dialog();
+            }
+            if act.add_selection {
+                if let Err(err) = self.ctrl.add_selection_to_library() {
+                    self.ctrl.status_message = Some(err);
+                }
+            }
+            if let Some(id) = act.insert_id {
+                self.ctrl.insert_library_item(&id, viewport_w, viewport_h);
+            }
+            if let Some(id) = act.delete_id {
+                self.ctrl.delete_library_item(&id);
+            }
+        }
+
+        // Inline Frame Name editor when double-clicking a frame title
+        if let Some(fstate) = self.ctrl.editing_frame.clone() {
+            if let Some(frame) = self
+                .ctrl
+                .scene
+                .elements
+                .iter()
+                .find(|e| e.id == fstate.frame_id)
+                .cloned()
+            {
+                let (sx, sy) = self.ctrl.scene.camera.scene_to_screen(frame.x, frame.y);
+                let mut buf = fstate.buffer;
+                let mut changed = false;
+                egui::Area::new(egui::Id::new("inline_frame_editor"))
+                    .fixed_pos([sx, (sy - 26.0).max(4.0)])
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::window(ui.style())
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::same(2))
+                            .show(ui, |ui| {
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut buf)
+                                        .desired_width((frame.width as f32 * self.ctrl.scene.camera.zoom as f32).clamp(120.0, 260.0)),
+                                );
+                                resp.request_focus();
+                                if resp.changed() {
+                                    changed = true;
+                                }
+                            });
+                    });
+                if changed {
+                    self.ctrl.update_frame_edit(buf);
+                }
+            }
+        }
 
         // Floating inline text editor when editing/creating a text element
         if let Some(state) = self.ctrl.editing_text.clone() {
