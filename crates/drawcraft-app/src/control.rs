@@ -428,10 +428,83 @@ fn dispatch_ui(
             }
         }
         "agent.folders" => Ok(file_access::folders_answer(roots)),
+        "ui.injectPanic" => {
+            if boolean(p, "confirm") != Some(true) {
+                return Err("`confirm: true` required for ui.injectPanic".into());
+            }
+            if !cfg!(test) && std::env::var("DRAWCRAFT_ALLOW_FAULT_INJECTION").as_deref() != Ok("1")
+            {
+                return Err(
+                    "fault injection disabled (set DRAWCRAFT_ALLOW_FAULT_INJECTION=1 to enable)"
+                        .into(),
+                );
+            }
+            let reason = str_opt(p, "reason")
+                .unwrap_or("control protocol fault injection test")
+                .to_string();
+            app.pending_fault_injection = Some(reason);
+            Ok(json!({ "scheduled": true }))
+        }
         "app.quit" => {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             Ok(json!({ "ok": true }))
         }
         other => Err(format!("unknown method `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crash;
+
+    #[test]
+    fn inject_panic_recovers_via_frame_guard_and_writes_logs() {
+        let _guard = crash::TEST_LOG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir =
+            std::env::temp_dir().join(format!("drawcraft-inject-panic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crash::install(Some(dir.clone()));
+        let _ = crash::take_last();
+
+        let ctx = egui::Context::default();
+        let mut app = DrawCraftDesktopApp::new(None, None, None);
+        app.show_export_dialog = true;
+
+        // Without confirm: true it must refuse safely.
+        assert!(dispatch_ui(&mut app, &ctx, "ui.injectPanic", &json!({}), None).is_err());
+        assert!(app.pending_fault_injection.is_none());
+
+        // Schedule injected panic cleanly, then run inside frame_guard.
+        let ack = dispatch_ui(
+            &mut app,
+            &ctx,
+            "ui.injectPanic",
+            &json!({ "confirm": true, "reason": "phase3 end-to-end check" }),
+            None,
+        )
+        .expect("schedule injected panic");
+        assert_eq!(ack["scheduled"], true);
+
+        app.run_guarded_frame(&ctx, |a| {
+            a.maybe_trigger_fault_injection();
+        });
+
+        assert!(!app.show_export_dialog);
+        assert_eq!(app.consecutive_frame_panics, 1);
+        assert!(app
+            .crash_banner
+            .as_deref()
+            .is_some_and(|b| b.contains("phase3 end-to-end check")));
+        assert!(crash::recovery_path().is_some_and(|p| p.is_file()));
+        let crash_log =
+            std::fs::read_to_string(crash::log_path().expect("crash log")).expect("read log");
+        assert!(crash_log.contains("phase3 end-to-end check"), "{crash_log}");
+        let desktop_log = std::fs::read_to_string(crash::desktop_log_path().expect("desktop log"))
+            .expect("read desktop log");
+        assert!(desktop_log.contains("FRAME_PANIC"), "{desktop_log}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

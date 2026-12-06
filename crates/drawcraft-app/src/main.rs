@@ -90,6 +90,7 @@ pub(crate) struct DrawCraftDesktopApp {
     pub(crate) crash_banner: Option<String>,
     pub(crate) state_dir: PathBuf,
     pub(crate) start_marked_open: bool,
+    pub(crate) pending_fault_injection: Option<String>,
 }
 
 impl DrawCraftDesktopApp {
@@ -138,6 +139,7 @@ impl DrawCraftDesktopApp {
             crash_banner: None,
             state_dir: crash::default_state_dir(),
             start_marked_open: false,
+            pending_fault_injection: None,
         }
     }
 
@@ -1691,6 +1693,7 @@ impl DrawCraftDesktopApp {
             );
         }
         control::drain_requests(self, ctx);
+        self.maybe_trigger_fault_injection();
 
         let window_title = if self.has_unsaved_changes() {
             format!("{} • — DrawCraft", self.display_file_name())

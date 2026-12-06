@@ -18,6 +18,15 @@ use crate::DrawCraftDesktopApp;
 const MAX_PANICKING_FRAMES: u32 = 3;
 
 impl DrawCraftDesktopApp {
+    /// Deliberate test/verification fault injection scheduled via `ui.injectPanic`.
+    #[allow(clippy::panic)]
+    pub(crate) fn maybe_trigger_fault_injection(&mut self) {
+        if let Some(reason) = self.pending_fault_injection.take() {
+            crash::log_desktop("WARN", &format!("triggering injected UI fault: {reason}"));
+            panic!("injected UI fault: {reason}");
+        }
+    }
+
     /// Run `f` inside `catch_unwind`; on panic, recover state and snapshot unsaved work.
     pub(crate) fn run_guarded_frame(
         &mut self,

@@ -13,7 +13,9 @@ When started, DrawCraft binds `127.0.0.1:9487` (or an OS-assigned port if `0` is
 - **All `drawcraft-engine` commands**: `element.create`, `element.set`, `element.delete`, `scene.inspect`, `camera.zoom`, `file.save`, etc.
 - **UI inspection & input injection**:
   - `ui.inspect` — current layout bounds, active tool, theme, modal states
-  - `ui.click`, `ui.drag`, `ui.key` — synthetic pointer and keyboard events
-  - `ui.screenshot` — capture the rendered window viewport to PNG
+  - `ui.set` — toggle panels (`properties`, `library`, `palette`, `darkMode`)
+  - `ui.pointer`, `ui.key`, `ui.type` — synthetic pointer, keyboard, and text input events
+  - `ui.render`, `ui.screenshot` — headless export render or live captured viewport PNG
+  - `ui.injectPanic` — end-to-end fault injection (`{"confirm": true}` with `DRAWCRAFT_ALLOW_FAULT_INJECTION=1`) to verify `frame_guard` recovery, atomic `recovery.drawcraft` backup, and crash logging
 
 Add `--automation-read-root <DIR>` and `--automation-write-root <DIR>` to confine file operations when exposing `--control` to external agents.
