@@ -14,3 +14,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 ab_glyph = { workspace = true }
 woff2-patched = { workspace = true }
+
+[lints]
+workspace = true

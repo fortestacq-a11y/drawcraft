@@ -9,6 +9,7 @@ members = [
     "crates/drawcraft-mcp",
     "crates/drawcraft-cli",
     "crates/drawcraft-app",
+    "xtask",
 ]
 
 [workspace.package]
@@ -38,11 +39,24 @@ base64 = "0.22"
 flate2 = "1"
 crc32fast = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
-eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"] }
+eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "glow", "wayland", "x11"] }
 rfd = "0.15"
 getrandom = "0.2"
 log = "0.4"
 env_logger = "0.11"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
 
 [profile.dev]
 opt-level = 1

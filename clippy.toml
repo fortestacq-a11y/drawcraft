@@ -1,0 +1,7 @@
+# Shipped production code may never unwrap, expect, or panic.
+# Unit and integration tests may fail loudly via panics and unwraps.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+too-many-arguments-threshold = 10

@@ -1,0 +1,9 @@
+[alias]
+xtask = "run --package xtask --"
+
+[env]
+# The system temp dir (/tmp) has a small quota on this machine and can be
+# full while the home drive has plenty of space. Point TMPDIR at a scratch
+# folder inside the project so cargo/rustdoc (e.g. doctest temp files) and
+# anything else that needs a temp dir works regardless of /tmp's quota.
+TMPDIR = { value = "target/test-scratch", relative = true }
