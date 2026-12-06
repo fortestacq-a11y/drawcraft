@@ -3,6 +3,8 @@ name = "drawcraft-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 drawcraft-math = { workspace = true }

@@ -1,0 +1,76 @@
+DrawCraft Third-Party Notices
+=============================
+
+DrawCraft incorporates algorithms, type definitions, fonts, icons, and open-source
+libraries from the following third-party projects. All bundled assets carry
+licenses that permit redistribution with DrawCraft.
+
+1. Upstream Code & Ported Algorithms
+------------------------------------
+- Excalidraw (packages/excalidraw, @excalidraw/math, @excalidraw/laser-pointer)
+  Repository: https://github.com/excalidraw/excalidraw
+  License: MIT License — Copyright (c) 2020 Excalidraw
+
+- Rough.js (procedural sketchy shape & hachure generator ported in drawcraft-rough)
+  Repository: https://github.com/rough-stuff/rough
+  License: MIT License — Copyright (c) Preet Shihn
+
+- perfect-freehand (freehand stroke outline algorithm ported in drawcraft-rough)
+  Repository: https://github.com/steveruizok/perfect-freehand
+  License: MIT License — Copyright (c) Steve Ruiz
+
+2. Bundled Fonts (crates/drawcraft-core/assets/fonts/)
+------------------------------------------------------
+All fonts bundled with DrawCraft are verified to permit software embedding and
+redistribution (none reserve exclusive distribution restrictions that block
+bundling):
+
+- Excalifont (Excalifont-Regular-*.woff2)
+  Copyright (c) 2024 Excalifont / Excalidraw; Your Own Font Foundry & DizajnDesign
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Virgil (Virgil-Regular.woff2)
+  Copyright (c) Ellinor Rapp / Excalidraw
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Comic Shanns (ComicShanns-Regular-*.woff2)
+  Copyright (c) 2018 Shannon Miwa; 2023-2024 contributors
+  License: MIT License — permits bundling and redistribution
+
+- Assistant (Assistant-Regular.woff2)
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Cascadia Code (CascadiaCode-Regular.woff2)
+  Copyright (c) Microsoft Corporation
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Liberation Sans (LiberationSans-Regular.woff2)
+  Copyright (c) Red Hat, Inc. / Liberation Fonts
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Lilita One (Lilita-Regular-*.woff2)
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+- Nunito (Nunito-Regular-*.woff2)
+  License: SIL Open Font License, Version 1.1 (OFL-1.1) — permits bundling and redistribution
+
+3. UI Icons (crates/drawcraft-app/src/icons.rs)
+-----------------------------------------------
+- Tabler Icons (UI toolbar and control SVG paths)
+  Repository: https://github.com/tabler/tabler-icons
+  License: MIT License
+
+- Font Awesome Free (selected SVG paths adapted from Excalidraw components/icons.tsx)
+  Repository: https://github.com/FortAwesome/Font-Awesome
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+4. Rust Crate Dependencies
+--------------------------
+Direct workspace dependencies in Cargo.toml:
+- eframe / egui (MIT OR Apache-2.0)
+- tiny-skia (BSD-3-Clause)
+- ab_glyph (Apache-2.0)
+- woff2-patched (Apache-2.0)
+- serde, serde_json, thiserror (MIT OR Apache-2.0)
+- image (MIT OR Apache-2.0)
+- base64, flate2, crc32fast, getrandom, rfd, log, env_logger (MIT OR Apache-2.0)

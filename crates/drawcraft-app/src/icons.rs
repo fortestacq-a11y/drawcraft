@@ -7,7 +7,7 @@ use tiny_skia::{
     Stroke as SkStroke, Transform,
 };
 
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, CHIP_CORNER_RADIUS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconId {
@@ -961,6 +961,46 @@ impl IconCache {
     }
 }
 
+/// Shared chip surface and inside-border painter used by `icon_tile_button`,
+/// Unified surface & border painter shared across `icon_tile_button`,
+/// `tool_dock_button`, and `seg_button`. Always draws its 1px border inside the
+/// allocated rect (`StrokeKind::Inside`, transparent at rest) so selecting,
+/// hovering, or focusing a chip never shifts its size or neighbors.
+#[allow(clippy::too_many_arguments)]
+fn paint_chip_chrome(
+    ui: &egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    t: &ThemePalette,
+    radius: u8,
+    selected: bool,
+    primary_filled: bool,
+    transparent_idle: bool,
+) -> Color32 {
+    let enabled = ui.is_enabled();
+    let colors = t.chip_colors(crate::theme::ChipState {
+        selected,
+        primary_filled,
+        transparent_idle,
+        hovered: enabled && resp.hovered(),
+        pressed: enabled && resp.is_pointer_button_down_on(),
+        focused: enabled && resp.has_focus(),
+        enabled,
+    });
+    let painter = ui.painter();
+    if colors.bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(radius), colors.bg);
+    }
+    // Always reserve the 1px inside border slot (transparent at rest).
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(radius),
+        Stroke::new(1.0_f32, colors.border),
+        egui::StrokeKind::Inside,
+    );
+    colors.fg
+}
+
 pub fn icon_tile_button(
     ui: &mut egui::Ui,
     icons: &mut IconCache,
@@ -972,28 +1012,16 @@ pub fn icon_tile_button(
     transparent_idle: bool,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if active {
-        t.primary_soft
-    } else if resp.hovered() {
-        t.btn_hover
-    } else if transparent_idle {
-        Color32::TRANSPARENT
-    } else {
-        t.btn_bg
-    };
-    let fg = if active { t.primary } else { t.btn_text };
-    let painter = ui.painter();
-    if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(6), bg);
-    }
-    if active {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(6),
-            Stroke::new(1.0_f32, t.primary),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let fg = paint_chip_chrome(
+        ui,
+        rect,
+        &resp,
+        t,
+        CHIP_CORNER_RADIUS,
+        active,
+        false,
+        transparent_idle,
+    );
     icons.draw(ui, id, rect.center(), icon_size, fg);
     resp
 }
@@ -1011,28 +1039,30 @@ pub fn tool_dock_button(
     hint_size: f32,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(btn_size, btn_size), Sense::click());
-    let bg = if active {
-        t.primary_soft
-    } else if resp.hovered() {
-        t.btn_hover
+    let fg = paint_chip_chrome(
+        ui,
+        rect,
+        &resp,
+        t,
+        CHIP_CORNER_RADIUS,
+        active,
+        false,
+        false,
+    );
+    let hint_col = if ui.is_enabled() {
+        t.hint_text
     } else {
-        Color32::TRANSPARENT
+        t.btn_disabled_fg
     };
-    let fg = if active { t.primary } else { t.text };
-    let hint_col = if active { t.primary } else { t.muted };
-    let painter = ui.painter();
-    if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(9), bg);
-    }
-    let icon_offset = if key_hint.is_empty() {
+    let icon_center = if key_hint.is_empty() {
         rect.center()
     } else {
-        egui::pos2(rect.left() + btn_size * 0.46, rect.top() + btn_size * 0.45)
+        egui::pos2(rect.center().x - 1.0, rect.center().y - 1.0)
     };
-    icons.draw(ui, id, icon_offset, icon_size, fg);
+    icons.draw(ui, id, icon_center, icon_size, fg);
     if !key_hint.is_empty() {
-        painter.text(
-            egui::pos2(rect.right() - 5.0, rect.bottom() - 4.0),
+        ui.painter().text(
+            egui::pos2(rect.right() - 4.0, rect.bottom() - 3.0),
             egui::Align2::RIGHT_BOTTOM,
             key_hint,
             FontId::proportional(hint_size),
@@ -1053,32 +1083,17 @@ pub fn seg_button(
     size: Vec2,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if primary_filled {
-        t.primary
-    } else if active {
-        t.primary_soft
-    } else if resp.hovered() {
-        t.btn_hover
-    } else {
-        t.btn_bg
-    };
-    let fg = if primary_filled {
-        t.on_primary
-    } else if active {
-        t.primary
-    } else {
-        t.btn_text
-    };
+    let fg = paint_chip_chrome(
+        ui,
+        rect,
+        &resp,
+        t,
+        CHIP_CORNER_RADIUS,
+        active,
+        primary_filled,
+        false,
+    );
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(7), bg);
-    if active && !primary_filled {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(7),
-            Stroke::new(1.0_f32, t.primary),
-            egui::StrokeKind::Inside,
-        );
-    }
     let font_size = (size.y * 0.36).clamp(11.0, 15.5);
     let font = FontId::proportional(font_size);
     let galley = painter.layout_no_wrap(label.to_string(), font, fg);

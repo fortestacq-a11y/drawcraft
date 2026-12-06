@@ -1,0 +1,21 @@
+[package]
+name = "drawcraft-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "DrawCraft engine: command registry, batch execution, scene inspection, and automation confinement"
+
+[dependencies]
+drawcraft-math = { workspace = true }
+drawcraft-rough = { workspace = true }
+drawcraft-core = { workspace = true }
+drawcraft-render = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+log = { workspace = true }
+image = { workspace = true }

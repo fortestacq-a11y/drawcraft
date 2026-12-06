@@ -38,7 +38,7 @@ pub fn render_interactive_scene(
     } else {
         SELECTION_COLOR_LIGHT
     };
-    let sel_color = parse_hex_color(sel_hex).unwrap_or(Color::from_rgba8(0x69, 0x65, 0xdb, 255));
+    let sel_color = parse_hex_color(sel_hex).unwrap_or(Color::from_rgba8(0x1e, 0x1e, 0x1e, 255));
     let zoom = scene.camera.zoom.max(0.01) as f32;
 
     painter.save();
@@ -48,9 +48,9 @@ pub fn render_interactive_scene(
     // Suggested binding target highlights (exact shape contour + padding gap)
     if !overlay.highlighted_binding_target_ids.is_empty() {
         let bind_color = if scene.dark_mode {
-            Color::from_rgba8(0xa5, 0xa2, 0xf5, 220)
+            Color::from_rgba8(0xe9, 0xec, 0xef, 220)
         } else {
-            Color::from_rgba8(0x69, 0x65, 0xdb, 220)
+            Color::from_rgba8(0x1e, 0x1e, 0x1e, 220)
         };
         for target_id in &overlay.highlighted_binding_target_ids {
             if let Some(el) = scene

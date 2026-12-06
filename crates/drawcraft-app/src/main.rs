@@ -1,4 +1,6 @@
 mod command_palette;
+mod control;
+mod control_server;
 mod icons;
 mod interaction;
 mod panels;
@@ -23,7 +25,7 @@ use drawcraft_render::{
 };
 use icons::{icon_tile_button, seg_button, tool_dock_button, IconCache, IconId};
 use interaction::{now_ms, EditorController, Interaction, Tool};
-use panels::{ColorPickerState, ColorTarget};
+use panels::{ColorPickerState, ColorTarget, LibraryPanelState};
 use theme::{ThemePalette, UiMetrics, TITLE_BAR_HEIGHT};
 
 const SAMPLE_SCENE_JSON: &str =
@@ -42,40 +44,54 @@ fn load_app_icon_data() -> egui::IconData {
     }
 }
 
-struct DrawCraftDesktopApp {
-    ctrl: EditorController,
+pub(crate) struct DrawCraftDesktopApp {
+    pub(crate) ctrl: EditorController,
     renderer: Renderer,
     canvas_texture: Option<egui::TextureHandle>,
     last_canvas_rgba: Option<(u32, u32, Vec<u8>)>,
     initial_file: Option<PathBuf>,
-    current_file_path: Option<PathBuf>,
-    saved_static_revision: u64,
+    pub(crate) current_file_path: Option<PathBuf>,
+    pub(crate) saved_static_revision: u64,
     last_synced_title: Option<String>,
     text_cursor_id: Option<String>,
     text_cursor_pos: usize,
     initialized_viewport: bool,
+    /// Frames to wait before loading the initial scene/file. The window
+    /// paints its chrome instantly; the (heavier) scene parse + first full
+    /// render happen a couple of frames later, so startup never blocks
+    /// the first paint and no busy/loading indication lingers afterwards.
+    startup_frames_left: u32,
     last_click_time: Option<f64>,
     last_click_pos: Option<egui::Pos2>,
     show_export_dialog: bool,
     export_background: bool,
-    export_dark_mode: bool,
+    pub(crate) export_dark_mode: bool,
     export_embed_scene: bool,
     export_scale: f64,
-    show_properties: bool,
-    show_library: bool,
+    pub(crate) show_properties: bool,
+    pub(crate) show_library: bool,
     show_menu_popover: bool,
     show_shortcuts_dialog: bool,
+    show_about_dialog: bool,
     color_picker: ColorPickerState,
+    library_state: LibraryPanelState,
     library_thumbs: HashMap<(String, bool), egui::TextureHandle>,
     export_preview_tex: Option<((bool, bool, u64), egui::TextureHandle)>,
     app_logo_tex: Option<egui::TextureHandle>,
     icons: IconCache,
-    command_palette: CommandPaletteState,
+    pub(crate) command_palette: CommandPaletteState,
     last_dark_mode: Option<bool>,
+    pub(crate) control_queue: Option<control_server::Queue>,
+    pub(crate) pending_screenshot: Option<control::PendingScreenshot>,
+    _control_running: Option<control_server::Running>,
 }
 
 impl DrawCraftDesktopApp {
-    fn new(initial_file: Option<PathBuf>) -> Self {
+    fn new(
+        initial_file: Option<PathBuf>,
+        control_queue: Option<control_server::Queue>,
+        control_running: Option<control_server::Running>,
+    ) -> Self {
         Self {
             ctrl: EditorController::new(),
             renderer: Renderer::new(),
@@ -88,6 +104,7 @@ impl DrawCraftDesktopApp {
             text_cursor_id: None,
             text_cursor_pos: 0,
             initialized_viewport: false,
+            startup_frames_left: 2,
             last_click_time: None,
             last_click_pos: None,
             show_export_dialog: false,
@@ -99,13 +116,18 @@ impl DrawCraftDesktopApp {
             show_library: false,
             show_menu_popover: false,
             show_shortcuts_dialog: false,
+            show_about_dialog: false,
             color_picker: ColorPickerState::default(),
+            library_state: LibraryPanelState::default(),
             library_thumbs: HashMap::new(),
             export_preview_tex: None,
             app_logo_tex: None,
             icons: IconCache::default(),
             command_palette: CommandPaletteState::default(),
             last_dark_mode: None,
+            control_queue,
+            pending_screenshot: None,
+            _control_running: control_running,
         }
     }
 
@@ -174,6 +196,16 @@ impl DrawCraftDesktopApp {
     }
 
     fn load_initial_if_needed(&mut self, viewport_w: f32, viewport_h: f32) {
+        // Let the window paint once or twice first (see startup_frames_left),
+        // then load exactly once. After this returns the app is ready and
+        // the normal cursor is in effect; nothing here leaves a loading
+        // state behind.
+        if self.startup_frames_left > 0 {
+            self.startup_frames_left -= 1;
+            if self.startup_frames_left > 0 {
+                return;
+            }
+        }
         if self.initialized_viewport {
             return;
         }
@@ -496,10 +528,11 @@ impl DrawCraftDesktopApp {
         if self.command_palette.open {
             return;
         }
-        if self.show_export_dialog || self.show_shortcuts_dialog {
+        if self.show_export_dialog || self.show_shortcuts_dialog || self.show_about_dialog {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.show_export_dialog = false;
                 self.show_shortcuts_dialog = false;
+                self.show_about_dialog = false;
             }
             return;
         }
@@ -1006,8 +1039,45 @@ fn draw_in_place_text_caret(
     }
 }
 
+fn detect_window_resize_direction(
+    screen_rect: egui::Rect,
+    pos: egui::Pos2,
+) -> Option<(egui::ResizeDirection, egui::CursorIcon)> {
+    const EDGE: f32 = 7.0;
+    const CORNER: f32 = 13.0;
+    let left_edge = pos.x - screen_rect.left() <= EDGE;
+    let right_edge = screen_rect.right() - pos.x <= EDGE;
+    let top_edge = pos.y - screen_rect.top() <= EDGE;
+    let bottom_edge = screen_rect.bottom() - pos.y <= EDGE;
+
+    let left_c = pos.x - screen_rect.left() <= CORNER;
+    let right_c = screen_rect.right() - pos.x <= CORNER;
+    let top_c = pos.y - screen_rect.top() <= CORNER;
+    let bottom_c = screen_rect.bottom() - pos.y <= CORNER;
+
+    if (left_c && top_edge) || (left_edge && top_c) {
+        Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe))
+    } else if (right_c && top_edge) || (right_edge && top_c) {
+        Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw))
+    } else if (left_c && bottom_edge) || (left_edge && bottom_c) {
+        Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw))
+    } else if (right_c && bottom_edge) || (right_edge && bottom_c) {
+        Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe))
+    } else if left_edge {
+        Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeHorizontal))
+    } else if right_edge {
+        Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeHorizontal))
+    } else if top_edge {
+        Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeVertical))
+    } else if bottom_edge {
+        Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeVertical))
+    } else {
+        None
+    }
+}
+
 impl DrawCraftDesktopApp {
-    fn render_custom_title_bar(&self, ctx: &egui::Context) -> f32 {
+    fn render_custom_title_bar(&self, ctx: &egui::Context, allow_drag: bool) -> f32 {
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let file_name = self.display_file_name();
         let dirty = self.has_unsaved_changes();
@@ -1016,7 +1086,7 @@ impl DrawCraftDesktopApp {
         let bar_bg = Color32::from_rgb(34, 34, 38);
         let bar_border = Color32::from_rgb(48, 48, 56);
         let title_color = Color32::from_rgb(236, 236, 242);
-        let dirty_color = Color32::from_rgb(168, 165, 255);
+        let dirty_color = Color32::from_rgb(233, 236, 239);
         let pill_idle = Color32::from_rgb(52, 52, 58);
         let pill_hover = Color32::from_rgb(68, 68, 76);
         let close_hover = Color32::from_rgb(208, 66, 70);
@@ -1036,9 +1106,9 @@ impl DrawCraftDesktopApp {
                 let right_pad = 10.0;
                 let controls_left = (rect.right() - right_pad - btn_slot_w * 3.0).max(rect.left());
 
-                // Allocate empty title strip first so it acts as a full-width window drag handle
+                // Allocate empty title strip below the top resize border so it acts as a window drag handle
                 let drag_rect = egui::Rect::from_min_max(
-                    rect.min,
+                    egui::pos2(rect.left() + 8.0, rect.top() + 6.0),
                     egui::pos2(controls_left - 4.0, rect.max.y),
                 );
                 let drag_resp = ui.interact(
@@ -1046,10 +1116,12 @@ impl DrawCraftDesktopApp {
                     egui::Id::new("title_bar_drag_strip"),
                     Sense::click_and_drag(),
                 );
-                if drag_resp.double_clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
-                } else if drag_resp.drag_started_by(egui::PointerButton::Primary) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                if allow_drag {
+                    if drag_resp.double_clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                    } else if drag_resp.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
                 }
 
                 // Adwaita-style circular window controls on the right (minimize, maximize, close)
@@ -1190,6 +1262,324 @@ impl DrawCraftDesktopApp {
 
         ctx.available_rect().top()
     }
+
+    fn render_top_bars(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &ThemePalette,
+        metrics: &UiMetrics,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> TopBarBounds {
+        let cluster = metrics.cluster;
+        let top_btn_h = cluster.chip_height;
+        let top_icon_sz = metrics.top_icon_size;
+        let chrome_s = metrics.chrome_scale;
+        let mut bounds = TopBarBounds::default();
+
+        // 1. Top-Left Cluster: Menu, Props toggle, Grid toggle, Snap toggle
+        let left_resp = egui::Area::new(egui::Id::new("top_left_island"))
+            .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.island_top])
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                palette.cluster_frame(&cluster).show(ui, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_height(top_btn_h);
+                        ui.spacing_mut().item_spacing.x = cluster.chip_gap;
+                        let r_menu = icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            IconId::Menu,
+                            self.show_menu_popover,
+                            egui::vec2(top_btn_h, top_btn_h),
+                            top_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Main menu");
+                        bounds.menu = r_menu.rect;
+                        if r_menu.clicked() {
+                            self.show_menu_popover = !self.show_menu_popover;
+                        }
+                        let r_props = seg_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            None,
+                            "Props",
+                            self.show_properties,
+                            false,
+                            egui::vec2((56.0 * chrome_s).round(), top_btn_h),
+                        )
+                        .on_hover_text("Toggle Properties panel");
+                        bounds.props = r_props.rect;
+                        if r_props.clicked() {
+                            self.show_properties = !self.show_properties;
+                        }
+                        let r_grid = icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            IconId::Grid,
+                            self.ctrl.scene.grid_mode_enabled,
+                            egui::vec2(top_btn_h, top_btn_h),
+                            top_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Toggle grid (Ctrl+')");
+                        bounds.grid = r_grid.rect;
+                        if r_grid.clicked() {
+                            self.ctrl.scene.toggle_grid_mode();
+                        }
+                        let r_snap = seg_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            Some(IconId::Magnet),
+                            "Snap",
+                            self.ctrl.scene.objects_snap_mode_enabled,
+                            false,
+                            egui::vec2((68.0 * chrome_s).round(), top_btn_h),
+                        )
+                        .on_hover_text("Snap to objects (Alt+S)");
+                        bounds.snap = r_snap.rect;
+                        if r_snap.clicked() {
+                            self.ctrl.scene.toggle_objects_snap_mode();
+                        }
+                    });
+                });
+            });
+        bounds.left_cluster = left_resp.response.rect;
+
+        // 2. Top-Center Floating DrawCraft Tool Dock: single container with thin vertical dividers
+        let center_resp = egui::Area::new(egui::Id::new("top_toolbar"))
+            .anchor(egui::Align2::CENTER_TOP, [0.0, metrics.island_top])
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                palette.cluster_frame(&cluster).show(ui, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_height(top_btn_h);
+                        ui.spacing_mut().item_spacing.x = cluster.chip_gap;
+
+                        let r_lock = tool_dock_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            if self.ctrl.tool_locked { IconId::Lock } else { IconId::Unlock },
+                            "Q",
+                            self.ctrl.tool_locked,
+                            top_btn_h,
+                            metrics.tool_icon_size,
+                            metrics.tool_hint_size,
+                        )
+                        .on_hover_text("Keep selected tool active (Q)");
+                        bounds.lock = r_lock.rect;
+                        if r_lock.clicked() {
+                            self.ctrl.tool_locked = !self.ctrl.tool_locked;
+                        }
+
+                        let div_h = (top_btn_h * 0.56).round();
+                        let (div1, _) =
+                            ui.allocate_exact_size(egui::vec2(1.0, div_h), Sense::hover());
+                        ui.painter()
+                            .rect_filled(div1, CornerRadius::ZERO, palette.border);
+
+                        for (tool, icon, hint, tip) in [
+                            (Tool::Hand, IconId::Hand, "H", "Hand (panning tool) — H"),
+                            (Tool::Selection, IconId::Select, "1", "Selection — V or 1"),
+                            (Tool::Rectangle, IconId::Rect, "2", "Rectangle — R or 2"),
+                            (Tool::Diamond, IconId::Diamond, "3", "Diamond — D or 3"),
+                            (Tool::Ellipse, IconId::Ellipse, "4", "Ellipse — O or 4"),
+                            (Tool::Arrow, IconId::Arrow, "5", "Arrow — A or 5"),
+                            (Tool::Line, IconId::Line, "6", "Line — L or 6"),
+                            (Tool::Freedraw, IconId::Draw, "7", "Draw — P or 7"),
+                            (Tool::Text, IconId::Text, "8", "Text — T or 8"),
+                        ] {
+                            let r = tool_dock_button(
+                                ui,
+                                &mut self.icons,
+                                palette,
+                                icon,
+                                hint,
+                                self.ctrl.active_tool == tool,
+                                top_btn_h,
+                                metrics.tool_icon_size,
+                                metrics.tool_hint_size,
+                            )
+                            .on_hover_text(tip);
+                            if tool == Tool::Hand {
+                                bounds.hand = r.rect;
+                            } else if tool == Tool::Selection {
+                                bounds.selection = r.rect;
+                            }
+                            if r.clicked() {
+                                self.ctrl.active_tool = tool;
+                            }
+                        }
+
+                        let r_image = tool_dock_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            IconId::Image,
+                            "9",
+                            false,
+                            top_btn_h,
+                            metrics.tool_icon_size,
+                            metrics.tool_hint_size,
+                        )
+                        .on_hover_text("Insert image — 9");
+                        bounds.image = r_image.rect;
+                        if r_image.clicked() {
+                            self.open_image_dialog(viewport_w, viewport_h);
+                        }
+
+                        let (div2, _) =
+                            ui.allocate_exact_size(egui::vec2(1.0, div_h), Sense::hover());
+                        ui.painter()
+                            .rect_filled(div2, CornerRadius::ZERO, palette.border);
+
+                        for (tool, icon, hint, tip) in [
+                            (Tool::Frame, IconId::Frame, "F", "Frame tool — F"),
+                            (Tool::Eraser, IconId::Eraser, "0", "Eraser — E or 0"),
+                            (Tool::Laser, IconId::Laser, "K", "Laser pointer — K"),
+                        ] {
+                            let r = tool_dock_button(
+                                ui,
+                                &mut self.icons,
+                                palette,
+                                icon,
+                                hint,
+                                self.ctrl.active_tool == tool,
+                                top_btn_h,
+                                metrics.tool_icon_size,
+                                metrics.tool_hint_size,
+                            )
+                            .on_hover_text(tip);
+                            if tool == Tool::Frame {
+                                bounds.frame = r.rect;
+                            } else if tool == Tool::Eraser {
+                                bounds.eraser = r.rect;
+                            } else if tool == Tool::Laser {
+                                bounds.laser = r.rect;
+                            }
+                            if r.clicked() {
+                                self.ctrl.active_tool = tool;
+                            }
+                        }
+                    });
+                });
+            });
+        bounds.center_cluster = center_resp.response.rect;
+
+        // 3. Top-Right Cluster: Export (primary), Theme toggle (Moon/Sun), Library
+        let right_resp = egui::Area::new(egui::Id::new("top_right_island"))
+            .anchor(egui::Align2::RIGHT_TOP, [-16.0, metrics.island_top])
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                palette.cluster_frame(&cluster).show(ui, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_height(top_btn_h);
+                        ui.spacing_mut().item_spacing.x = cluster.chip_gap;
+                        let r_export = seg_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            Some(IconId::ExportImage),
+                            "Export",
+                            false,
+                            true,
+                            egui::vec2((82.0 * chrome_s).round(), top_btn_h),
+                        )
+                        .on_hover_text("Export PNG / SVG (Ctrl+Shift+E)");
+                        bounds.export = r_export.rect;
+                        if r_export.clicked() {
+                            self.export_dark_mode = self.ctrl.scene.dark_mode;
+                            self.show_export_dialog = !self.show_export_dialog;
+                        }
+                        let r_theme = icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            if self.ctrl.scene.dark_mode { IconId::Sun } else { IconId::Moon },
+                            false,
+                            egui::vec2(top_btn_h, top_btn_h),
+                            top_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Toggle light/dark theme (Shift+Alt+D)");
+                        bounds.theme = r_theme.rect;
+                        if r_theme.clicked() {
+                            self.ctrl.scene.dark_mode = !self.ctrl.scene.dark_mode;
+                        }
+                        let r_lib = seg_button(
+                            ui,
+                            &mut self.icons,
+                            palette,
+                            Some(IconId::Library),
+                            "Library",
+                            self.show_library,
+                            false,
+                            egui::vec2((82.0 * chrome_s).round(), top_btn_h),
+                        )
+                        .on_hover_text("Toggle Library drawer");
+                        bounds.library = r_lib.rect;
+                        if r_lib.clicked() {
+                            self.show_library = !self.show_library;
+                        }
+                    });
+                });
+            });
+        bounds.right_cluster = right_resp.response.rect;
+
+        bounds
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TopBarBounds {
+    left_cluster: egui::Rect,
+    center_cluster: egui::Rect,
+    right_cluster: egui::Rect,
+    menu: egui::Rect,
+    props: egui::Rect,
+    grid: egui::Rect,
+    snap: egui::Rect,
+    lock: egui::Rect,
+    hand: egui::Rect,
+    selection: egui::Rect,
+    image: egui::Rect,
+    frame: egui::Rect,
+    eraser: egui::Rect,
+    laser: egui::Rect,
+    export: egui::Rect,
+    theme: egui::Rect,
+    library: egui::Rect,
+}
+
+impl Default for TopBarBounds {
+    fn default() -> Self {
+        let n = egui::Rect::NOTHING;
+        Self {
+            left_cluster: n,
+            center_cluster: n,
+            right_cluster: n,
+            menu: n,
+            props: n,
+            grid: n,
+            snap: n,
+            lock: n,
+            hand: n,
+            selection: n,
+            image: n,
+            frame: n,
+            eraser: n,
+            laser: n,
+            export: n,
+            theme: n,
+            library: n,
+        }
+    }
 }
 
 impl eframe::App for DrawCraftDesktopApp {
@@ -1207,6 +1597,12 @@ impl eframe::App for DrawCraftDesktopApp {
         let dpr = ctx.pixels_per_point().max(1.0);
 
         self.load_initial_if_needed(viewport_w, viewport_h);
+        if self.startup_frames_left > 0 || !self.initialized_viewport {
+            // Initial load still pending: repaint promptly so it completes
+            // within a frame or two and no loading indication can linger.
+            ctx.request_repaint();
+        }
+        control::drain_requests(self, ctx);
 
         let window_title = if self.has_unsaved_changes() {
             format!("{} • — DrawCraft", self.display_file_name())
@@ -1262,18 +1658,42 @@ impl eframe::App for DrawCraftDesktopApp {
             self.last_dark_mode = Some(self.ctrl.scene.dark_mode);
         }
 
-        let top_offset = self.render_custom_title_bar(ctx);
-        let metrics = UiMetrics::compute(viewport_w, top_offset);
+        // Handle edge/corner window resizing on frameless window when not maximized
+        let (is_maximized, hover_edge_pos, primary_edge_press) = ctx.input(|i| {
+            (
+                i.viewport().maximized.unwrap_or(false),
+                i.pointer.hover_pos(),
+                i.pointer.primary_pressed(),
+            )
+        });
+        let resize_hit = if !is_maximized {
+            hover_edge_pos.and_then(|pos| detect_window_resize_direction(screen_rect, pos))
+        } else {
+            None
+        };
+        if let Some((dir, cursor)) = resize_hit {
+            ctx.set_cursor_icon(cursor);
+            if primary_edge_press {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+            }
+        }
+        let resize_blocking = resize_hit.is_some();
+
+        let top_offset = self.render_custom_title_bar(ctx, !resize_blocking);
+        let metrics = UiMetrics::compute(viewport_w, viewport_h, top_offset);
         let mut canvas_rect = egui::Rect::from_min_max(
             egui::pos2(0.0, top_offset),
             screen_rect.max,
         );
-        if self.color_picker.eyedropper_target.is_some() {
+        if !resize_blocking && self.color_picker.eyedropper_target.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }
 
-        let modal_blocking =
-            self.command_palette.open || self.show_export_dialog || self.show_shortcuts_dialog;
+        let modal_blocking = self.command_palette.open
+            || self.show_export_dialog
+            || self.show_shortcuts_dialog
+            || self.show_about_dialog
+            || resize_blocking;
 
         let (laser_trails, eraser_trail, trails_animating) =
             self.ctrl.tick_trails(now_ms() as f64);
@@ -1443,82 +1863,9 @@ impl eframe::App for DrawCraftDesktopApp {
                 draw_in_place_text_caret(ui, ctx, &self.ctrl, rect, self.text_cursor_pos);
             });
 
-        // 1. Top-Left Island: Menu, Props toggle, Grid toggle, Snap toggle
-        let top_btn_h = metrics.top_btn_h;
-        let top_icon_sz = metrics.top_icon_size;
+        // Top floating chrome: Left cluster, Middle toolbar (single container with dividers), Right cluster
+        let _top_bounds = self.render_top_bars(ctx, &palette, &metrics, viewport_w, viewport_h);
         let chrome_s = metrics.chrome_scale;
-        egui::Area::new(egui::Id::new("top_left_island"))
-            .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.island_top])
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                palette
-                    .island_frame(10, Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Menu,
-                                self.show_menu_popover,
-                                egui::vec2(top_btn_h, top_btn_h),
-                                top_icon_sz,
-                                true,
-                            )
-                            .on_hover_text("Main menu")
-                            .clicked()
-                            {
-                                self.show_menu_popover = !self.show_menu_popover;
-                            }
-                            if seg_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                None,
-                                "Props",
-                                self.show_properties,
-                                false,
-                                egui::vec2((56.0 * chrome_s).round(), top_btn_h),
-                            )
-                            .on_hover_text("Toggle Properties panel")
-                            .clicked()
-                            {
-                                self.show_properties = !self.show_properties;
-                            }
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Grid,
-                                self.ctrl.scene.grid_mode_enabled,
-                                egui::vec2(top_btn_h, top_btn_h),
-                                top_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Toggle grid (Ctrl+')")
-                            .clicked()
-                            {
-                                self.ctrl.scene.toggle_grid_mode();
-                            }
-                            if seg_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                Some(IconId::Magnet),
-                                "Snap",
-                                self.ctrl.scene.objects_snap_mode_enabled,
-                                false,
-                                egui::vec2((68.0 * chrome_s).round(), top_btn_h),
-                            )
-                            .on_hover_text("Snap to objects (Alt+S)")
-                            .clicked()
-                            {
-                                self.ctrl.scene.toggle_objects_snap_mode();
-                            }
-                        });
-                    });
-            });
 
         // Menu Popover dropdown anchored below Top-Left Menu button
         if self.show_menu_popover {
@@ -1565,6 +1912,7 @@ impl eframe::App for DrawCraftDesktopApp {
                                 PaletteAction::ToggleDarkMode,
                             ),
                             (IconId::Trash, "Clear canvas", "", PaletteAction::ClearCanvas),
+                            (IconId::Help, "About DrawCraft", "", PaletteAction::OpenShortcutsHelp),
                         ] {
                             let (rect, resp) =
                                 ui.allocate_exact_size(egui::vec2(216.0, 32.0), Sense::click());
@@ -1602,6 +1950,8 @@ impl eframe::App for DrawCraftDesktopApp {
                                 close_menu = true;
                                 if label == "Command palette" {
                                     self.command_palette.open_palette();
+                                } else if label == "About DrawCraft" {
+                                    self.show_about_dialog = true;
                                 } else {
                                     self.execute_palette_action(ctx, act, viewport_w, viewport_h);
                                 }
@@ -1613,177 +1963,6 @@ impl eframe::App for DrawCraftDesktopApp {
                 self.show_menu_popover = false;
             }
         }
-
-        // 2. Top-Center Floating DrawCraft Tool Dock
-        egui::Area::new(egui::Id::new("top_toolbar"))
-            .anchor(egui::Align2::CENTER_TOP, [0.0, metrics.island_top])
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                palette
-                    .island_frame(12, Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = metrics.tool_gap;
-                            if tool_dock_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                if self.ctrl.tool_locked { IconId::Lock } else { IconId::Unlock },
-                                "Q",
-                                self.ctrl.tool_locked,
-                                metrics.tool_btn_size,
-                                metrics.tool_icon_size,
-                                metrics.tool_hint_size,
-                            )
-                            .on_hover_text("Keep selected tool active (Q)")
-                            .clicked()
-                            {
-                                self.ctrl.tool_locked = !self.ctrl.tool_locked;
-                            }
-
-                            let (div1, _) = ui.allocate_exact_size(
-                                egui::vec2(1.0, (metrics.tool_btn_size * 0.62).round()),
-                                Sense::hover(),
-                            );
-                            ui.painter().rect_filled(div1, CornerRadius::ZERO, palette.border);
-
-                            for (tool, icon, hint, tip) in [
-                                (Tool::Hand, IconId::Hand, "H", "Hand (panning tool) — H"),
-                                (Tool::Selection, IconId::Select, "1", "Selection — V or 1"),
-                                (Tool::Rectangle, IconId::Rect, "2", "Rectangle — R or 2"),
-                                (Tool::Diamond, IconId::Diamond, "3", "Diamond — D or 3"),
-                                (Tool::Ellipse, IconId::Ellipse, "4", "Ellipse — O or 4"),
-                                (Tool::Arrow, IconId::Arrow, "5", "Arrow — A or 5"),
-                                (Tool::Line, IconId::Line, "6", "Line — L or 6"),
-                                (Tool::Freedraw, IconId::Draw, "7", "Draw — P or 7"),
-                                (Tool::Text, IconId::Text, "8", "Text — T or 8"),
-                            ] {
-                                if tool_dock_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    icon,
-                                    hint,
-                                    self.ctrl.active_tool == tool,
-                                    metrics.tool_btn_size,
-                                    metrics.tool_icon_size,
-                                    metrics.tool_hint_size,
-                                )
-                                .on_hover_text(tip)
-                                .clicked()
-                                {
-                                    self.ctrl.active_tool = tool;
-                                }
-                            }
-
-                            if tool_dock_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Image,
-                                "9",
-                                false,
-                                metrics.tool_btn_size,
-                                metrics.tool_icon_size,
-                                metrics.tool_hint_size,
-                            )
-                            .on_hover_text("Insert image — 9")
-                            .clicked()
-                            {
-                                self.open_image_dialog(viewport_w, viewport_h);
-                            }
-
-                            let (div2, _) = ui.allocate_exact_size(
-                                egui::vec2(1.0, (metrics.tool_btn_size * 0.62).round()),
-                                Sense::hover(),
-                            );
-                            ui.painter().rect_filled(div2, CornerRadius::ZERO, palette.border);
-
-                            for (tool, icon, hint, tip) in [
-                                (Tool::Frame, IconId::Frame, "F", "Frame tool — F"),
-                                (Tool::Eraser, IconId::Eraser, "0", "Eraser — E or 0"),
-                                (Tool::Laser, IconId::Laser, "K", "Laser pointer — K"),
-                            ] {
-                                if tool_dock_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    icon,
-                                    hint,
-                                    self.ctrl.active_tool == tool,
-                                    metrics.tool_btn_size,
-                                    metrics.tool_icon_size,
-                                    metrics.tool_hint_size,
-                                )
-                                .on_hover_text(tip)
-                                .clicked()
-                                {
-                                    self.ctrl.active_tool = tool;
-                                }
-                            }
-                        });
-                    });
-            });
-
-        // 3. Top-Right Island: Export (primary), Theme toggle (Moon/Sun), Library
-        egui::Area::new(egui::Id::new("top_right_island"))
-            .anchor(egui::Align2::RIGHT_TOP, [-16.0, metrics.island_top])
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                palette
-                    .island_frame(10, Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if seg_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                Some(IconId::ExportImage),
-                                "Export",
-                                false,
-                                true,
-                                egui::vec2((82.0 * chrome_s).round(), top_btn_h),
-                            )
-                            .on_hover_text("Export PNG / SVG (Ctrl+Shift+E)")
-                            .clicked()
-                            {
-                                self.export_dark_mode = self.ctrl.scene.dark_mode;
-                                self.show_export_dialog = !self.show_export_dialog;
-                            }
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                if self.ctrl.scene.dark_mode { IconId::Sun } else { IconId::Moon },
-                                false,
-                                egui::vec2(top_btn_h, top_btn_h),
-                                top_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Toggle light/dark theme (Shift+Alt+D)")
-                            .clicked()
-                            {
-                                self.ctrl.scene.dark_mode = !self.ctrl.scene.dark_mode;
-                            }
-                            if seg_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                Some(IconId::Library),
-                                "Library",
-                                self.show_library,
-                                false,
-                                egui::vec2((82.0 * chrome_s).round(), top_btn_h),
-                            )
-                            .on_hover_text("Toggle Library drawer")
-                            .clicked()
-                            {
-                                self.show_library = !self.show_library;
-                            }
-                        });
-                    });
-            });
 
         // 4. Contextual Arrow / Label sub-bar below top toolbar when relevant
         let contextual_sel = {
@@ -2172,14 +2351,34 @@ impl eframe::App for DrawCraftDesktopApp {
         }
 
         if self.show_library {
-            let act = panels::render_library_panel(
-                ctx,
-                &self.ctrl,
-                &mut self.icons,
-                &palette,
-                &metrics,
-                &mut self.library_thumbs,
-            );
+            // Error boundary: any unexpected panic while rendering the
+            // library degrades to a status message, with the panel left
+            // usable next frame, instead of crashing the whole app.
+            let act = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                panels::render_library_panel(
+                    ctx,
+                    &self.ctrl,
+                    &mut self.icons,
+                    &palette,
+                    &metrics,
+                    &mut self.library_state,
+                    &mut self.library_thumbs,
+                )
+            })) {
+                Ok(act) => act,
+                Err(_) => {
+                    self.ctrl.status_message =
+                        Some("Library hit a problem and was skipped. The rest of the app is unaffected.".to_string());
+                    panels::LibraryUiAction {
+                        open_library: false,
+                        save_library: false,
+                        add_selection: false,
+                        insert_id: None,
+                        delete_id: None,
+                        rename_item: None,
+                    }
+                }
+            };
             if act.open_library {
                 self.open_library_dialog();
             }
@@ -2196,6 +2395,9 @@ impl eframe::App for DrawCraftDesktopApp {
             }
             if let Some(id) = act.delete_id {
                 self.ctrl.delete_library_item(&id);
+            }
+            if let Some((id, name)) = act.rename_item {
+                self.ctrl.rename_library_item(&id, &name);
             }
         }
 
@@ -2576,6 +2778,95 @@ impl eframe::App for DrawCraftDesktopApp {
             }
         }
 
+        // About / Credits Modal
+        if self.show_about_dialog {
+            let mut close_about = false;
+            let logo_tex_id = self.app_logo_texture(ctx).id();
+            egui::Area::new(egui::Id::new("about_backdrop"))
+                .fixed_pos(screen_rect.min)
+                .order(egui::Order::Middle)
+                .show(ctx, |ui| {
+                    let (rect, resp) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
+                    ui.painter().rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
+                    if resp.clicked() {
+                        close_about = true;
+                    }
+                });
+            if close_about {
+                self.show_about_dialog = false;
+            } else {
+                egui::Area::new(egui::Id::new("about_modal"))
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        palette.modal_frame(Margin::same(22)).show(ui, |ui| {
+                            ui.set_width(380.0);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                ui.add(egui::Image::new((logo_tex_id, egui::vec2(44.0, 44.0))));
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "DrawCraft v{}",
+                                            env!("CARGO_PKG_VERSION")
+                                        ))
+                                        .size(17.5)
+                                        .strong()
+                                        .color(palette.text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "DrawCraft, based on Excalidraw (MIT License)",
+                                        )
+                                        .size(12.5)
+                                        .color(palette.muted),
+                                    );
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::TOP),
+                                    |ui| {
+                                        if seg_button(
+                                            ui,
+                                            &mut self.icons,
+                                            &palette,
+                                            None,
+                                            "Esc",
+                                            false,
+                                            false,
+                                            egui::vec2(38.0, 26.0),
+                                        )
+                                        .clicked()
+                                        {
+                                            close_about = true;
+                                        }
+                                    },
+                                );
+                            });
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(
+                                    "DrawCraft is a Rust rewrite based on Excalidraw, created by the Excalidraw contributors, and is used under the MIT license.",
+                                )
+                                .size(12.5)
+                                .color(palette.text),
+                            );
+                            ui.label(
+                                egui::RichText::new(
+                                    "Copyright (c) 2020 Excalidraw\nCopyright (c) 2026 N. Achyuth\nBundled fonts, icons & notices: THIRD_PARTY_NOTICES",
+                                )
+                                .size(11.5)
+                                .color(palette.muted),
+                            );
+                        });
+                    });
+                if close_about {
+                    self.show_about_dialog = false;
+                }
+            }
+        }
+
         // Ctrl+/ Command Palette (rendered topmost)
         if let Some(action) = render_command_palette(
             ctx,
@@ -2713,10 +3004,86 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    let initial_file = args.get(1).map(PathBuf::from);
+    let mut control_port: Option<u16> = None;
+    let mut read_roots: Vec<String> = Vec::new();
+    let mut write_roots: Vec<String> = Vec::new();
+    let mut initial_file: Option<PathBuf> = None;
+    let mut i = 1usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(val) = a.strip_prefix("--control=") {
+            control_port = Some(val.parse::<u16>().unwrap_or_else(|_| {
+                eprintln!("error: invalid --control port `{val}`");
+                std::process::exit(2);
+            }));
+        } else if a == "--control" {
+            i += 1;
+            let val = args.get(i).unwrap_or_else(|| {
+                eprintln!("error: --control requires a PORT");
+                std::process::exit(2);
+            });
+            control_port = Some(val.parse::<u16>().unwrap_or_else(|_| {
+                eprintln!("error: invalid --control port `{val}`");
+                std::process::exit(2);
+            }));
+        } else if let Some(dir) = a.strip_prefix("--automation-read-root=") {
+            read_roots.push(dir.to_string());
+        } else if a == "--automation-read-root" {
+            i += 1;
+            let dir = args.get(i).unwrap_or_else(|| {
+                eprintln!("error: --automation-read-root requires DIR");
+                std::process::exit(2);
+            });
+            read_roots.push(dir.clone());
+        } else if let Some(dir) = a.strip_prefix("--automation-write-root=") {
+            write_roots.push(dir.to_string());
+        } else if a == "--automation-write-root" {
+            i += 1;
+            let dir = args.get(i).unwrap_or_else(|| {
+                eprintln!("error: --automation-write-root requires DIR");
+                std::process::exit(2);
+            });
+            write_roots.push(dir.clone());
+        } else if a.starts_with("--") {
+            eprintln!("error: unknown option `{a}`");
+            std::process::exit(2);
+        } else if initial_file.is_none() {
+            initial_file = Some(PathBuf::from(a));
+        }
+        i += 1;
+    }
+
+    let roots = if read_roots.is_empty() && write_roots.is_empty() {
+        None
+    } else {
+        Some(Arc::new(
+            drawcraft_engine::file_access::Roots::new(&read_roots, &write_roots).unwrap_or_else(
+                |e| {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                },
+            ),
+        ))
+    };
+
+    let ctx_slot: control_server::CtxSlot = Arc::new(std::sync::Mutex::new(None));
+    let (control_queue, control_running) = if let Some(port) = control_port {
+        let q: control_server::Queue = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let running = control_server::start(port, roots, q.clone(), ctx_slot.clone())
+            .unwrap_or_else(|e| {
+                eprintln!("error: failed to start control server: {e}");
+                std::process::exit(1);
+            });
+        eprintln!("drawcraft control listening on 127.0.0.1:{}", running.port());
+        (Some(q), Some(running))
+    } else {
+        (None, None)
+    };
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([760.0, 520.0])
             .with_decorations(false)
             .with_resizable(true)
             .with_app_id("drawcraft")
@@ -2725,10 +3092,21 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    let mut control_queue = control_queue;
+    let mut control_running = control_running;
     eframe::run_native(
         "DrawCraft",
         native_options,
-        Box::new(|_cc| Ok(Box::new(DrawCraftDesktopApp::new(initial_file)))),
+        Box::new(move |cc| {
+            *ctx_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cc.egui_ctx.clone());
+            Ok(Box::new(DrawCraftDesktopApp::new(
+                initial_file.take(),
+                control_queue.take(),
+                control_running.take(),
+            )))
+        }),
     )
 }
 
@@ -2750,5 +3128,99 @@ mod tests {
         // Dark center spider silhouette
         let mid_idx = (128 * 256 + 128) * 4;
         assert!(icon.rgba[mid_idx] < 40 && icon.rgba[mid_idx + 3] == 255);
+    }
+
+    #[test]
+    fn top_bars_and_tool_buttons_align_vertically_across_themes_and_sizes() {
+        for dark in [false, true] {
+            for (vw, vh) in [(760.0_f32, 520.0_f32), (1280.0, 800.0), (1920.0, 1080.0)] {
+                let ctx = egui::Context::default();
+                let mut app = DrawCraftDesktopApp::new(None, None, None);
+                app.ctrl.scene.dark_mode = dark;
+                let palette = ThemePalette::for_dark_mode(dark);
+                let metrics = UiMetrics::compute(vw, vh, TITLE_BAR_HEIGHT);
+                let raw_input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(vw, vh),
+                    )),
+                    ..Default::default()
+                };
+                let mut bounds = TopBarBounds::default();
+                for _ in 0..2 {
+                    let _ = ctx.run(raw_input.clone(), |ctx| {
+                        bounds = app.render_top_bars(ctx, &palette, &metrics, vw, vh);
+                    });
+                }
+
+                let expected_top = bounds.props.top();
+                let expected_bottom = bounds.props.bottom();
+                for (name, rect) in [
+                    ("menu", bounds.menu),
+                    ("props", bounds.props),
+                    ("grid", bounds.grid),
+                    ("snap", bounds.snap),
+                    ("lock", bounds.lock),
+                    ("hand", bounds.hand),
+                    ("selection", bounds.selection),
+                    ("image", bounds.image),
+                    ("frame", bounds.frame),
+                    ("eraser", bounds.eraser),
+                    ("laser", bounds.laser),
+                    ("export", bounds.export),
+                    ("theme", bounds.theme),
+                    ("library", bounds.library),
+                ] {
+                    assert!(
+                        (rect.top() - expected_top).abs() < 0.01,
+                        "{name} top={} != props top={} (dark={dark}, {vw}x{vh})",
+                        rect.top(),
+                        expected_top
+                    );
+                    assert!(
+                        (rect.bottom() - expected_bottom).abs() < 0.01,
+                        "{name} bottom={} != props bottom={} (dark={dark}, {vw}x{vh})",
+                        rect.bottom(),
+                        expected_bottom
+                    );
+                }
+
+                // Tool buttons share identical square dimensions
+                for (name, rect) in [
+                    ("lock", bounds.lock),
+                    ("hand", bounds.hand),
+                    ("selection", bounds.selection),
+                    ("image", bounds.image),
+                    ("frame", bounds.frame),
+                    ("eraser", bounds.eraser),
+                    ("laser", bounds.laser),
+                ] {
+                    assert!(
+                        (rect.width() - rect.height()).abs() < 0.01,
+                        "{name} not square: {}x{}",
+                        rect.width(),
+                        rect.height()
+                    );
+                }
+
+                // All three cluster containers align on top, bottom, and do not overlap horizontally
+                assert!((bounds.left_cluster.top() - bounds.center_cluster.top()).abs() < 0.01);
+                assert!((bounds.right_cluster.top() - bounds.center_cluster.top()).abs() < 0.01);
+                assert!((bounds.left_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01);
+                assert!((bounds.right_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01);
+                assert!(
+                    bounds.left_cluster.right() <= bounds.center_cluster.left(),
+                    "left {} overlaps center {} at {vw}x{vh}",
+                    bounds.left_cluster.right(),
+                    bounds.center_cluster.left()
+                );
+                assert!(
+                    bounds.center_cluster.right() <= bounds.right_cluster.left(),
+                    "center {} overlaps right {} at {vw}x{vh}",
+                    bounds.center_cluster.right(),
+                    bounds.right_cluster.left()
+                );
+            }
+        }
     }
 }

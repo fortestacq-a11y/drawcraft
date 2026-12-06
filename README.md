@@ -8,8 +8,11 @@
   Pure-Rust hand-drawn whiteboard and diagramming desktop application rendered with <code>tiny-skia</code> and procedural sketchy geometry.
 </p>
 
-DrawCraft is based on Excalidraw and keeps compatibility with `.excalidraw` and
-`.excalidrawlib` files alongside DrawCraft's `.drawcraft` and `.drawcraftlib` formats.
+## Features
+
+- Native `.drawcraft` and `.drawcraftlib` formats with full backwards compatibility for `.excalidraw`, `.excalidrawlib`, and embedded PNG/SVG metadata
+- Hand-drawn sketchy geometry, arrows with elbow routing and labels, frames, eraser, laser pointer, and library drawer
+- Color picker popover with custom colors, palette grid, shades, hex entry, and canvas eyedropper
 
 ## Workspace Crates
 
@@ -27,6 +30,9 @@ cargo test --workspace
 cargo run -p drawcraft-app --bin drawcraft
 ```
 
-## License
+## Acknowledgements
 
-MIT — see [LICENSE](LICENSE).
+DrawCraft is a Rust rewrite based on [Excalidraw](https://github.com/excalidraw/excalidraw), created by the Excalidraw contributors, and is used under the MIT license.
+
+- License: [LICENSE](LICENSE)
+- Third-party libraries, fonts, and icon notices: [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)
