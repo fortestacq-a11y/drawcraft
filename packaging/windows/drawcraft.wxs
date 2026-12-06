@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+    Name="DrawCraft"
+    Manufacturer="DrawCraft Contributors"
+    Version="$(var.Version)"
+    UpgradeCode="7E59D13F-772A-4D63-88EE-8F6D5A0D32C1"
+    Scope="perUserOrMachine"
+    Compressed="yes"
+    Language="1033">
+    <SummaryInformation Description="DrawCraft whiteboard and diagramming studio" Manufacturer="DrawCraft Contributors" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of DrawCraft is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="DrawCraftIcon.exe" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="DrawCraftIcon.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/fortestacq-a11y/drawcraft" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="DrawCraft" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="DrawCraft" Level="1">
+      <ComponentGroupRef Id="DrawCraftFiles" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+    </UI>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="DrawCraftFiles" Directory="INSTALLFOLDER">
+      <Component Id="DrawCraftApp" Guid="B8B77C1B-DFCE-4CB0-9DE8-4A567C3F6D72">
+        <File Id="DrawCraftExe" Source="$(var.StageDir)\drawcraft.exe" KeyPath="yes">
+          <Shortcut
+            Id="StartMenuShortcut"
+            Directory="ProgramMenuFolder"
+            Name="DrawCraft"
+            Description="Hand-drawn whiteboard and diagramming studio"
+            WorkingDirectory="INSTALLFOLDER"
+            Advertise="yes"
+            Icon="DrawCraftIcon.exe"
+            IconIndex="0" />
+        </File>
+        <ProgId Id="DrawCraft.Document" Description="DrawCraft Drawing" Icon="DrawCraftExe" IconIndex="0">
+          <Extension Id="drawcraft" ContentType="application/x-drawcraft">
+            <Verb Id="open" Command="Open" TargetFile="DrawCraftExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+        <ProgId Id="DrawCraft.Library" Description="DrawCraft Shape Library" Icon="DrawCraftExe" IconIndex="0">
+          <Extension Id="drawcraftlib" ContentType="application/x-drawcraftlib">
+            <Verb Id="open" Command="Open" TargetFile="DrawCraftExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+        <ProgId Id="DrawCraft.Excalidraw" Description="Excalidraw Scene" Icon="DrawCraftExe" IconIndex="0" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\DrawCraft.Excalidraw\shell\open\command" Value="&quot;[#DrawCraftExe]&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\.excalidraw\OpenWithProgids" Name="DrawCraft.Excalidraw" Value="" Type="string" />
+      </Component>
+
+      <Component Id="DrawCraftCli" Guid="91A2B26D-E33C-4895-8B17-019B07F452E2">
+        <File Id="DrawCraftCliExe" Source="$(var.StageDir)\drawcraft-cli.exe" KeyPath="yes" />
+      </Component>
+
+      <Component Id="DrawCraftDocs" Guid="C47664CA-D68E-4E04-8364-15678F64B383">
+        <File Id="LicenseFile" Source="$(var.StageDir)\LICENSE" KeyPath="yes" />
+        <File Id="ReadmeFile" Source="$(var.StageDir)\README.md" />
+        <File Id="NoticesFile" Source="$(var.StageDir)\THIRD_PARTY_NOTICES" />
+        <File Id="AttributionFile" Source="$(var.StageDir)\ATTRIBUTION.md" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

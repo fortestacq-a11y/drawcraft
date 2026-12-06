@@ -5,3 +5,5 @@ Cargo.lock
 *.svg
 !crates/drawcraft-app/assets/*.png
 !crates/drawcraft-app/assets/*.svg
+!docs/images/*.png
+!docs/images/*.svg

@@ -1,0 +1,18 @@
+#!/bin/sh
+# DrawCraft AppImage entrypoint.
+set -eu
+
+APPDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+if [ "${1:-}" = "--cli" ]; then
+  shift
+  exec "$APPDIR/usr/bin/drawcraft-cli" "$@"
+fi
+
+case "${ARGV0:-}" in
+  drawcraft-cli | */drawcraft-cli)
+    exec "$APPDIR/usr/bin/drawcraft-cli" "$@"
+    ;;
+esac
+
+exec "$APPDIR/usr/bin/drawcraft" "$@"

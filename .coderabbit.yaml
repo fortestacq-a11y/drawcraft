@@ -1,0 +1,21 @@
+language: "en-US"
+early_access: false
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "crates/**/*.rs"
+      instructions: |
+        Verify zero `.unwrap()`, `.expect()`, `panic!()`, or `unreachable!()` in non-test production code, strict adherence to downward crate layering (`cargo xtask layers`), and `Result`/`Option` error propagation.
+    - path: "crates/drawcraft-app/src/**/*.rs"
+      instructions: |
+        Check that UI changes preserve per-frame panic guarding (`frame_guard`), crash logging (`crash.rs`), and GPU fallback (`start_guard`).
+chat:
+  auto_reply: true
