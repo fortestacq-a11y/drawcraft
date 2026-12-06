@@ -8,7 +8,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use drawcraft_core::serialize_scene;
-use eframe::egui::{self, Color32, CornerRadius, Margin, Sense, Stroke};
+use eframe::egui::{self, CornerRadius, Margin, Sense, Stroke};
 
 use crate::crash;
 use crate::interaction::Interaction;
@@ -105,9 +105,10 @@ impl DrawCraftDesktopApp {
             .show(ctx, |ui| {
                 egui::Frame {
                     inner_margin: Margin::symmetric(12, 8),
-                    corner_radius: CornerRadius::same(8),
-                    fill: Color32::from_rgb(72, 24, 24),
-                    stroke: Stroke::new(1.0_f32, Color32::from_rgb(220, 88, 88)),
+                    corner_radius: CornerRadius::same(crate::theme::RADIUS_PANEL),
+                    fill: palette.island,
+                    stroke: Stroke::new(crate::theme::BORDER_WIDTH, palette.danger),
+                    shadow: palette.island_shadow(),
                     ..Default::default()
                 }
                 .show(ui, |ui| {
@@ -115,15 +116,15 @@ impl DrawCraftDesktopApp {
                     ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new(&msg)
-                                .size(12.0)
-                                .color(Color32::from_rgb(255, 232, 232)),
+                                .size(crate::theme::FONT_BODY)
+                                .color(palette.text),
                         );
                         if ui
                             .add(
                                 egui::Button::new(
                                     egui::RichText::new("Dismiss")
-                                        .size(11.5)
-                                        .color(palette.text),
+                                        .size(crate::theme::FONT_CAPTION)
+                                        .color(palette.btn_text),
                                 )
                                 .sense(Sense::click()),
                             )

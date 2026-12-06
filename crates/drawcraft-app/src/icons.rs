@@ -68,6 +68,8 @@ pub enum IconId {
     PngFile,
     SvgFile,
     Eyedropper,
+    ArrowUp,
+    ArrowDown,
 }
 
 #[allow(dead_code)]
@@ -129,6 +131,8 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::PngFile,
     IconId::SvgFile,
     IconId::Eyedropper,
+    IconId::ArrowUp,
+    IconId::ArrowDown,
 ];
 
 struct PathLayer {
@@ -1014,6 +1018,32 @@ const fn icon_def(id: IconId) -> IconDef {
         }
             }
         }
+        ArrowUp => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[PathLayer::stroke_only("M12 5V19 M6 11L12 5L18 11")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ArrowDown => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[PathLayer::stroke_only("M12 5V19 M6 13L12 19L18 13")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
         PngFile => {
             const {
                 IconDef {
@@ -1229,7 +1259,7 @@ impl IconCache {
 /// allocated rect (`StrokeKind::Inside`, transparent at rest) so selecting,
 /// hovering, or focusing a chip never shifts its size or neighbors.
 #[allow(clippy::too_many_arguments)]
-fn paint_chip_chrome(
+pub fn paint_chip_chrome(
     ui: &egui::Ui,
     rect: Rect,
     resp: &egui::Response,

@@ -25,11 +25,12 @@ use drawcraft_render::{
     extract_svg_scene_metadata, ExportConfig, InteractiveOverlay, Renderer, DEFAULT_EXPORT_PADDING,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
-use icons::{icon_tile_button, seg_button, tool_dock_button, IconCache, IconId};
+use icons::{icon_tile_button, paint_chip_chrome, seg_button, tool_dock_button, IconCache, IconId};
 use interaction::{now_ms, EditorController, Interaction, Tool};
-use panels::{ColorPickerState, ColorTarget, LibraryPanelState};
+use panels::{ColorPickerState, ColorTarget, LibraryPanelState, LibraryThumbCache};
 use theme::{
-    ThemePalette, UiMetrics, RADIUS_KEYCAP, RADIUS_PANEL, TITLE_BAR_HEIGHT,
+    ThemePalette, UiMetrics, BORDER_WIDTH, FONT_BODY, FONT_CAPTION, FONT_KEYCAP, FONT_SUBTITLE,
+    FONT_TITLE, RADIUS_KEYCAP, RADIUS_PANEL, RADIUS_WIDGET, TITLE_BAR_HEIGHT,
 };
 
 const SAMPLE_SCENE_JSON: &str = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
@@ -79,7 +80,7 @@ pub(crate) struct DrawCraftDesktopApp {
     show_about_dialog: bool,
     color_picker: ColorPickerState,
     library_state: LibraryPanelState,
-    library_thumbs: HashMap<(String, bool), egui::TextureHandle>,
+    library_thumbs: LibraryThumbCache,
     export_preview_tex: Option<((bool, bool, u64), egui::TextureHandle)>,
     app_logo_tex: Option<egui::TextureHandle>,
     icons: IconCache,
@@ -1976,138 +1977,181 @@ impl DrawCraftDesktopApp {
 
         // Menu Popover dropdown anchored below Top-Left Menu button
         if self.show_menu_popover {
+            enum MenuEntry {
+                PaletteAction(PaletteAction),
+                OpenCommandPalette,
+                OpenAbout,
+            }
             let mut close_menu = false;
             let logo_tex_id = self.app_logo_texture(ctx).id();
+            let menu_pad = (10.0 * chrome_s / 1.40).round().clamp(8.0, 12.0) as i8;
+            let menu_w = (236.0 * chrome_s / 1.40).round().clamp(210.0, 260.0);
+            let row_h = (32.0 * chrome_s / 1.40).round().clamp(26.0, 36.0);
             egui::Area::new(egui::Id::new("main_menu_popover"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.panel_top])
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    palette.modal_frame(Margin::same(10)).show(ui, |ui| {
-                        ui.set_width(236.0);
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            ui.add(egui::Image::new((logo_tex_id, egui::vec2(30.0, 30.0))));
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(
-                                    egui::RichText::new("DrawCraft")
-                                        .size(15.0)
-                                        .strong()
-                                        .color(palette.text),
-                                );
-                                ui.label(
-                                    egui::RichText::new("Pure-Rust Whiteboard")
-                                        .size(11.0)
-                                        .color(palette.muted),
-                                );
+                    palette
+                        .island_frame(RADIUS_PANEL, Margin::same(menu_pad))
+                        .show(ui, |ui| {
+                            ui.set_width(menu_w);
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.add(egui::Image::new((logo_tex_id, egui::vec2(30.0, 30.0))));
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(
+                                        egui::RichText::new("DrawCraft")
+                                            .size(FONT_SUBTITLE)
+                                            .strong()
+                                            .color(palette.text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("Pure-Rust Whiteboard")
+                                            .size(FONT_CAPTION)
+                                            .color(palette.muted),
+                                    );
+                                });
                             });
-                        });
-                        ui.add_space(2.0);
-                        ui.separator();
-                        ui.add_space(2.0);
-                        for (icon, label, sc, act) in [
-                            (
-                                IconId::LoadFolder,
-                                "Open scene...",
-                                "Ctrl+O",
-                                PaletteAction::OpenScene,
-                            ),
-                            (
-                                IconId::SaveFloppy,
-                                "Save scene...",
-                                "Ctrl+S",
-                                PaletteAction::SaveScene,
-                            ),
-                            (
-                                IconId::ExportImage,
-                                "Export image...",
-                                "Ctrl+Shift+E",
-                                PaletteAction::OpenExportDialog,
-                            ),
-                            (
-                                IconId::Search,
-                                "Command palette",
-                                "Ctrl+/",
-                                PaletteAction::OpenShortcutsHelp,
-                            ),
-                            (
-                                IconId::Bolt,
-                                "Keyboard shortcuts",
-                                "?",
-                                PaletteAction::OpenShortcutsHelp,
-                            ),
-                            (
-                                if self.ctrl.scene.dark_mode {
-                                    IconId::Sun
-                                } else {
-                                    IconId::Moon
-                                },
-                                if self.ctrl.scene.dark_mode {
-                                    "Light mode"
-                                } else {
-                                    "Dark mode"
-                                },
-                                "Shift+Alt+D",
-                                PaletteAction::ToggleDarkMode,
-                            ),
-                            (
-                                IconId::Trash,
-                                "Clear canvas",
-                                "",
-                                PaletteAction::ClearCanvas,
-                            ),
-                            (
-                                IconId::Help,
-                                "About DrawCraft",
-                                "",
-                                PaletteAction::OpenShortcutsHelp,
-                            ),
-                        ] {
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(216.0, 32.0), Sense::click());
-                            if resp.hovered() {
-                                ui.painter().rect_filled(
+                            ui.add_space(2.0);
+                            let (div_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(menu_w, 1.0), Sense::hover());
+                            ui.painter()
+                                .rect_filled(div_rect, CornerRadius::ZERO, palette.border);
+                            ui.add_space(2.0);
+                            for (icon, label, sc, entry) in [
+                                (
+                                    IconId::LoadFolder,
+                                    "Open scene...",
+                                    "Ctrl+O",
+                                    MenuEntry::PaletteAction(PaletteAction::OpenScene),
+                                ),
+                                (
+                                    IconId::SaveFloppy,
+                                    "Save scene...",
+                                    "Ctrl+S",
+                                    MenuEntry::PaletteAction(PaletteAction::SaveScene),
+                                ),
+                                (
+                                    IconId::ExportImage,
+                                    "Export image...",
+                                    "Ctrl+Shift+E",
+                                    MenuEntry::PaletteAction(PaletteAction::OpenExportDialog),
+                                ),
+                                (
+                                    IconId::Search,
+                                    "Command palette",
+                                    "Ctrl+/",
+                                    MenuEntry::OpenCommandPalette,
+                                ),
+                                (
+                                    IconId::Bolt,
+                                    "Keyboard shortcuts",
+                                    "?",
+                                    MenuEntry::PaletteAction(PaletteAction::OpenShortcutsHelp),
+                                ),
+                                (
+                                    if self.ctrl.scene.dark_mode {
+                                        IconId::Sun
+                                    } else {
+                                        IconId::Moon
+                                    },
+                                    if self.ctrl.scene.dark_mode {
+                                        "Light mode"
+                                    } else {
+                                        "Dark mode"
+                                    },
+                                    "Shift+Alt+D",
+                                    MenuEntry::PaletteAction(PaletteAction::ToggleDarkMode),
+                                ),
+                                (
+                                    IconId::Trash,
+                                    "Clear canvas",
+                                    "",
+                                    MenuEntry::PaletteAction(PaletteAction::ClearCanvas),
+                                ),
+                                (IconId::Help, "About DrawCraft", "", MenuEntry::OpenAbout),
+                            ] {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(egui::vec2(menu_w, row_h), Sense::click());
+                                let fg = paint_chip_chrome(
+                                    ui,
                                     rect,
-                                    CornerRadius::same(6),
-                                    palette.btn_bg,
+                                    &resp,
+                                    &palette,
+                                    RADIUS_WIDGET,
+                                    false,
+                                    false,
+                                    true,
                                 );
-                            }
-                            self.icons.draw(
-                                ui,
-                                icon,
-                                egui::pos2(rect.left() + 16.0, rect.center().y),
-                                15.0,
-                                palette.text,
-                            );
-                            ui.painter().text(
-                                egui::pos2(rect.left() + 34.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                label,
-                                FontId::proportional(12.5),
-                                palette.text,
-                            );
-                            if !sc.is_empty() {
+                                self.icons.draw(
+                                    ui,
+                                    icon,
+                                    egui::pos2(rect.left() + 14.0, rect.center().y),
+                                    metrics.top_icon_size,
+                                    fg,
+                                );
                                 ui.painter().text(
-                                    egui::pos2(rect.right() - 8.0, rect.center().y),
-                                    egui::Align2::RIGHT_CENTER,
-                                    sc,
-                                    FontId::proportional(10.5),
-                                    palette.muted,
+                                    egui::pos2(rect.left() + 32.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    label,
+                                    FontId::proportional(FONT_BODY),
+                                    fg,
                                 );
-                            }
-                            if resp.clicked() {
-                                close_menu = true;
-                                if label == "Command palette" {
-                                    self.command_palette.open_palette();
-                                } else if label == "About DrawCraft" {
-                                    self.show_about_dialog = true;
-                                } else {
-                                    self.execute_palette_action(ctx, act, viewport_w, viewport_h);
+                                if !sc.is_empty() {
+                                    let galley = ui.painter().layout_no_wrap(
+                                        sc.to_string(),
+                                        FontId::proportional(FONT_KEYCAP),
+                                        palette.muted,
+                                    );
+                                    let pill_w = galley.size().x + 10.0;
+                                    let pill_h = 18.0;
+                                    let pill_rect = egui::Rect::from_min_size(
+                                        egui::pos2(
+                                            rect.right() - 8.0 - pill_w,
+                                            rect.center().y - pill_h * 0.5,
+                                        ),
+                                        egui::vec2(pill_w, pill_h),
+                                    );
+                                    ui.painter().rect_filled(
+                                        pill_rect,
+                                        CornerRadius::same(RADIUS_KEYCAP),
+                                        palette.btn_bg,
+                                    );
+                                    ui.painter().rect_stroke(
+                                        pill_rect,
+                                        CornerRadius::same(RADIUS_KEYCAP),
+                                        Stroke::new(BORDER_WIDTH, palette.border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.painter().galley(
+                                        egui::pos2(
+                                            pill_rect.center().x - galley.size().x * 0.5,
+                                            pill_rect.center().y - galley.size().y * 0.5,
+                                        ),
+                                        galley,
+                                        palette.muted,
+                                    );
+                                }
+                                if resp.clicked() {
+                                    close_menu = true;
+                                    match entry {
+                                        MenuEntry::OpenCommandPalette => {
+                                            self.command_palette.open_palette();
+                                        }
+                                        MenuEntry::OpenAbout => {
+                                            self.show_about_dialog = true;
+                                        }
+                                        MenuEntry::PaletteAction(act) => {
+                                            self.execute_palette_action(
+                                                ctx, act, viewport_w, viewport_h,
+                                            );
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
                 });
             if close_menu {
                 self.show_menu_popover = false;
@@ -2668,7 +2712,7 @@ impl DrawCraftDesktopApp {
                                 );
                                 ui.label(
                                     egui::RichText::new("Export Image (Ctrl+Shift+E)")
-                                        .size(16.0)
+                                        .size(FONT_TITLE)
                                         .strong()
                                         .color(palette.text),
                                 );
@@ -2739,7 +2783,7 @@ impl DrawCraftDesktopApp {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 ui.label(
                                     egui::RichText::new("Scale:")
-                                        .size(12.0)
+                                        .size(FONT_BODY)
                                         .strong()
                                         .color(palette.muted),
                                 );
@@ -2846,7 +2890,7 @@ impl DrawCraftDesktopApp {
                                 );
                                 ui.label(
                                     egui::RichText::new("Keyboard Shortcuts")
-                                        .size(16.0)
+                                        .size(FONT_TITLE)
                                         .strong()
                                         .color(palette.text),
                                 );
@@ -2884,27 +2928,20 @@ impl DrawCraftDesktopApp {
                             ] {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new(action).size(12.5).color(palette.text),
+                                        egui::RichText::new(action)
+                                            .size(FONT_BODY)
+                                            .color(palette.text),
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            egui::Frame {
-                                                inner_margin: Margin::symmetric(6, 2),
-                                                corner_radius: CornerRadius::same(RADIUS_KEYCAP),
-                                                fill: palette.primary_soft,
-                                                ..Default::default()
-                                            }
-                                            .show(
-                                                ui,
-                                                |ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(keys)
-                                                            .size(11.0)
-                                                            .color(palette.text),
-                                                    );
-                                                },
-                                            );
+                                            palette.keycap_frame().show(ui, |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(keys)
+                                                        .size(FONT_KEYCAP)
+                                                        .color(palette.text),
+                                                );
+                                            });
                                         },
                                     );
                                 });
@@ -2952,7 +2989,7 @@ impl DrawCraftDesktopApp {
                                             "DrawCraft v{}",
                                             env!("CARGO_PKG_VERSION")
                                         ))
-                                        .size(17.5)
+                                        .size(FONT_TITLE)
                                         .strong()
                                         .color(palette.text),
                                     );
@@ -2960,7 +2997,7 @@ impl DrawCraftDesktopApp {
                                         egui::RichText::new(
                                             "DrawCraft, based on Excalidraw (MIT License)",
                                         )
-                                        .size(12.5)
+                                        .size(FONT_BODY)
                                         .color(palette.muted),
                                     );
                                 });
@@ -2989,14 +3026,14 @@ impl DrawCraftDesktopApp {
                                 egui::RichText::new(
                                     "DrawCraft is a Rust rewrite based on Excalidraw, created by the Excalidraw contributors, and is used under the MIT license.",
                                 )
-                                .size(12.5)
+                                .size(FONT_BODY)
                                 .color(palette.text),
                             );
                             ui.label(
                                 egui::RichText::new(
                                     "Copyright (c) 2020 Excalidraw\nCopyright (c) 2026 N. Achyuth\nBundled fonts, icons & notices: THIRD_PARTY_NOTICES",
                                 )
-                                .size(11.5)
+                                .size(FONT_CAPTION)
                                 .color(palette.muted),
                             );
                         });
@@ -3031,20 +3068,20 @@ fn render_styled_checkbox(
         let painter = ui.painter();
         painter.rect_filled(
             rect,
-            CornerRadius::same(4),
+            CornerRadius::same(RADIUS_KEYCAP),
             if *value { t.primary } else { t.island_alt },
         );
         painter.rect_stroke(
             rect,
-            CornerRadius::same(4),
-            Stroke::new(1.2_f32, if *value { t.primary } else { t.border }),
+            CornerRadius::same(RADIUS_KEYCAP),
+            Stroke::new(BORDER_WIDTH, if *value { t.primary } else { t.border }),
             egui::StrokeKind::Inside,
         );
         if *value {
             icons.draw(ui, IconId::Check, rect.center(), 11.0, t.on_primary);
         }
         let lbl_resp = ui.add(
-            egui::Label::new(egui::RichText::new(label).size(12.0).color(t.text))
+            egui::Label::new(egui::RichText::new(label).size(FONT_BODY).color(t.text))
                 .sense(Sense::click()),
         );
         if resp.clicked() || lbl_resp.clicked() {
