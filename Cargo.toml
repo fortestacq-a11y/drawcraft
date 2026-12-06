@@ -5,6 +5,9 @@ members = [
     "crates/drawcraft-rough",
     "crates/drawcraft-core",
     "crates/drawcraft-render",
+    "crates/drawcraft-engine",
+    "crates/drawcraft-mcp",
+    "crates/drawcraft-cli",
     "crates/drawcraft-app",
 ]
 
@@ -12,12 +15,18 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+authors = ["N. Achyuth"]
+repository = "https://github.com/fortestacq-a11y/drawcraft"
 
 [workspace.dependencies]
 drawcraft-math = { path = "crates/drawcraft-math" }
 drawcraft-rough = { path = "crates/drawcraft-rough" }
 drawcraft-core = { path = "crates/drawcraft-core" }
 drawcraft-render = { path = "crates/drawcraft-render" }
+drawcraft-engine = { path = "crates/drawcraft-engine" }
+drawcraft-mcp = { path = "crates/drawcraft-mcp" }
+
+clap = { version = "4", features = ["derive"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

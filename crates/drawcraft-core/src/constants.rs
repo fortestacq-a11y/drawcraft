@@ -24,8 +24,8 @@ pub const DEFAULT_GRID_STEP: i64 = 5;
 
 pub const COLOR_WHITE: &str = "#ffffff";
 pub const COLOR_CHARCOAL_BLACK: &str = "#1e1e1e";
-pub const SELECTION_COLOR_LIGHT: &str = "#6965db";
-pub const SELECTION_COLOR_DARK: &str = "#b4b0ff";
+pub const SELECTION_COLOR_LIGHT: &str = "#1e1e1e";
+pub const SELECTION_COLOR_DARK: &str = "#e9ecef";
 
 pub const ROUGHNESS_ARCHITECT: i64 = 0;
 pub const ROUGHNESS_ARTIST: i64 = 1;

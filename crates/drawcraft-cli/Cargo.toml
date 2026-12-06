@@ -1,0 +1,21 @@
+[package]
+name = "drawcraft-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "DrawCraft CLI: inspect, export, convert, render, run command scripts, and serve MCP"
+
+[[bin]]
+name = "drawcraft-cli"
+path = "src/main.rs"
+
+[dependencies]
+drawcraft-core = { workspace = true }
+drawcraft-render = { workspace = true }
+drawcraft-engine = { workspace = true }
+drawcraft-mcp = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
