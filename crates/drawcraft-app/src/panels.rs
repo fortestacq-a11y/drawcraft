@@ -697,7 +697,7 @@ pub fn render_properties_panel(
         }
     } else if ctrl.active_tool == Tool::Arrow && ctrl.default_arrow_elbowed {
         "elbow"
-    } else if !ctrl.current_roundness_sharp {
+    } else if ctrl.default_linear_curved {
         "curved"
     } else {
         "sharp"

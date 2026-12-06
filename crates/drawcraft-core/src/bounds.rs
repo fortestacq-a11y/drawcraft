@@ -811,6 +811,11 @@ pub fn is_inside_transform_handle(h: TransformHandle, x: f64, y: f64) -> bool {
     x >= h[0] && x <= h[0] + h[2] && y >= h[1] && y <= h[1] + h[3]
 }
 
+#[inline]
+fn is_near_transform_handle(h: TransformHandle, x: f64, y: f64, pad: f64) -> bool {
+    x >= h[0] - pad && x <= h[0] + h[2] + pad && y >= h[1] - pad && y <= h[1] + h[3] + pad
+}
+
 /// Port of `resizeTest` from `packages/element/src/resizeTest.ts` for arbitrary
 /// `[x1, y1, x2, y2, cx, cy]` + `angle` (single element or common selection box).
 pub fn hit_test_transform_handles(
@@ -823,13 +828,15 @@ pub fn hit_test_transform_handles(
     spacing: f64,
     allow_sides: bool,
 ) -> Option<TransformHandleType> {
+    let hit_pad = 5.0 / zoom.max(0.1);
     if let Some(rot) = handles.rotation {
-        if is_inside_transform_handle(rot, scene_x, scene_y) {
+        if is_near_transform_handle(rot, scene_x, scene_y, hit_pad) {
             return Some(TransformHandleType::Rotation);
         }
     }
     for (kind, h) in handles.iter() {
-        if kind != TransformHandleType::Rotation && is_inside_transform_handle(h, scene_x, scene_y)
+        if kind != TransformHandleType::Rotation
+            && is_near_transform_handle(h, scene_x, scene_y, hit_pad)
         {
             return Some(kind);
         }

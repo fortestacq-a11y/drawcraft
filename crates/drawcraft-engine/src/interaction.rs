@@ -119,6 +119,7 @@ pub enum Interaction {
     CreatingFreedraw {
         index: usize,
         origin: Point,
+        raw_points: Vec<Point>,
     },
     DraggingLinearPoint {
         index: usize,
@@ -130,6 +131,12 @@ pub enum Interaction {
         last_scene: Point,
     },
     Laser,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LinearHandleHit {
+    Point(usize),
+    InsertMidpoint(Point),
 }
 
 pub fn random_id() -> String {
@@ -207,6 +214,117 @@ fn normalize_linear_anchor(el: &mut Element) {
     update_linear_dimensions(el);
 }
 
+fn bow_linear_points_if_collinear(el: &mut Element, factor: f64) {
+    let Some(pts) = el.points.as_mut() else {
+        return;
+    };
+    if pts.len() < 2 {
+        return;
+    }
+    let p0 = pts[0];
+    let Some(&p1) = pts.last() else {
+        return;
+    };
+    let dx = p1[0] - p0[0];
+    let dy = p1[1] - p0[1];
+    let len = dx.hypot(dy);
+    if len <= 4.0 {
+        return;
+    }
+    let is_collinear = if pts.len() == 2 {
+        true
+    } else {
+        pts.iter().all(|p| {
+            let perp = ((p[0] - p0[0]) * dy - (p[1] - p0[1]) * dx).abs() / len;
+            perp < 1.0
+        })
+    };
+    if is_collinear {
+        let nx = -dy / len;
+        let ny = dx / len;
+        let bow = (len * factor).clamp(12.0, 40.0);
+        let mid = [
+            (p0[0] + p1[0]) * 0.5 + nx * bow,
+            (p0[1] + p1[1]) * 0.5 + ny * bow,
+        ];
+        if pts.len() == 2 {
+            *pts = vec![p0, mid, p1];
+        } else {
+            let mid_idx = pts.len() / 2;
+            pts[mid_idx] = mid;
+        }
+        normalize_linear_anchor(el);
+    }
+}
+
+/// Simplifies and smooths raw pointer samples for the pencil tool while
+/// respecting the element's Sloppiness (`roughness`) setting.
+fn smooth_freedraw_points(raw: &[Point], roughness: i64) -> Vec<Point> {
+    if raw.len() <= 2 {
+        return raw.to_vec();
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for p in raw {
+        min_x = min_x.min(p[0]);
+        min_y = min_y.min(p[1]);
+        max_x = max_x.max(p[0]);
+        max_y = max_y.max(p[1]);
+    }
+    let diag = (max_x - min_x).hypot(max_y - min_y);
+    let mut pre = raw.to_vec();
+    let ma_passes = match roughness {
+        0 => 2,
+        1 => 1,
+        _ => 0,
+    };
+    for _ in 0..ma_passes {
+        let mut next = pre.clone();
+        for i in 1..pre.len() - 1 {
+            next[i][0] = 0.25 * pre[i - 1][0] + 0.5 * pre[i][0] + 0.25 * pre[i + 1][0];
+            next[i][1] = 0.25 * pre[i - 1][1] + 0.5 * pre[i][1] + 0.25 * pre[i + 1][1];
+        }
+        pre = next;
+    }
+
+    let base_eps: f64 = match roughness {
+        0 => 2.6,
+        1 => 1.6,
+        _ => 0.8,
+    };
+    let eps = base_eps.min((diag * 0.04).max(0.25));
+    let mut pts = drawcraft_rough::simplify(&pre, eps);
+    let passes = match roughness {
+        0 => 3,
+        1 => 2,
+        _ => 1,
+    };
+    for _ in 0..passes {
+        if pts.len() < 3 || pts.len() > 2_000 {
+            break;
+        }
+        let mut out = Vec::with_capacity(pts.len() * 2);
+        out.push(pts[0]);
+        for i in 0..pts.len() - 1 {
+            let a = pts[i];
+            let b = pts[i + 1];
+            if i > 0 {
+                out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
+            }
+            if i + 1 < pts.len() - 1 {
+                out.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+            }
+        }
+        if let Some(&last) = pts.last() {
+            out.push(last);
+        }
+        pts = out;
+    }
+    pts
+}
+
 fn normalize_freedraw_element(el: &mut Element) {
     let Some(pts) = el.points.as_mut() else {
         return;
@@ -240,6 +358,7 @@ pub struct EditorController {
     pub active_tool: Tool,
     pub tool_locked: bool,
     pub default_arrow_elbowed: bool,
+    pub default_linear_curved: bool,
     pub default_start_arrowhead: Option<String>,
     pub default_end_arrowhead: Option<String>,
     pub current_stroke_color: String,
@@ -285,6 +404,7 @@ impl EditorController {
             active_tool: Tool::Selection,
             tool_locked: false,
             default_arrow_elbowed: false,
+            default_linear_curved: false,
             default_start_arrowhead: None,
             default_end_arrowhead: Some("arrow".to_string()),
             current_stroke_color: COLOR_CHARCOAL_BLACK.to_string(),
@@ -376,6 +496,9 @@ impl EditorController {
         }
         if selected.len() == 1 {
             let el = selected[0];
+            if el.is_linear() {
+                return None;
+            }
             let handles = get_transform_handles(el, self.scene.camera.zoom);
             let coords = get_element_absolute_coords(el);
             hit_test_transform_handles(
@@ -430,7 +553,7 @@ impl EditorController {
             .find(|(_, e)| e.id == id && !e.is_deleted)?;
         let pts = el.points.as_deref()?;
         let center = element_center_point(el);
-        let thresh = 8.0 / self.scene.camera.zoom.max(0.1);
+        let thresh = 14.0 / self.scene.camera.zoom.max(0.1);
         for (pi, p) in pts.iter().enumerate() {
             let gp = point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
             if (scene_pt[0] - gp[0]).hypot(scene_pt[1] - gp[1]) <= thresh {
@@ -438,6 +561,58 @@ impl EditorController {
             }
         }
         None
+    }
+
+    /// Hits endpoint handles (for any single selected line/arrow) or the midpoint
+    /// bend handle (when Curved is active) with a generous touchpad hit radius.
+    fn hit_selected_linear_handle(&self, scene_pt: Point) -> Option<(usize, LinearHandleHit)> {
+        if self.scene.selected_element_ids.len() != 1 {
+            return None;
+        }
+        let sel_id = self.scene.selected_element_ids.iter().next()?;
+        let (idx, el) = self
+            .scene
+            .elements
+            .iter()
+            .enumerate()
+            .find(|(_, e)| !e.is_deleted && &e.id == sel_id && e.is_linear() && !e.locked)?;
+        let pts = el.points.as_deref()?;
+        if pts.is_empty() {
+            return None;
+        }
+        let center = element_center_point(el);
+        let thresh = 14.0 / self.scene.camera.zoom.max(0.1);
+        let mut best: Option<(f64, LinearHandleHit)> = None;
+        let mut consider = |local_pt: Point, hit: LinearHandleHit| {
+            let gp = point_rotate_rads([el.x + local_pt[0], el.y + local_pt[1]], center, el.angle);
+            let d = (scene_pt[0] - gp[0]).hypot(scene_pt[1] - gp[1]);
+            if d <= thresh && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+                best = Some((d, hit));
+            }
+        };
+
+        // Check endpoints first (and prefer closest among endpoints + midpoint).
+        consider(pts[0], LinearHandleHit::Point(0));
+        if pts.len() >= 2 {
+            let last = pts.len() - 1;
+            consider(pts[last], LinearHandleHit::Point(last));
+        }
+
+        let is_curved = el.roundness.is_some() && !el.is_elbow_arrow();
+        if is_curved && pts.len() >= 2 {
+            if pts.len() == 2 {
+                let mid = [
+                    (pts[0][0] + pts[1][0]) * 0.5,
+                    (pts[0][1] + pts[1][1]) * 0.5,
+                ];
+                consider(mid, LinearHandleHit::InsertMidpoint(mid));
+            } else {
+                let mid_idx = pts.len() / 2;
+                consider(pts[mid_idx], LinearHandleHit::Point(mid_idx));
+            }
+        }
+
+        best.map(|(_, hit)| (idx, hit))
     }
 
     fn flush_pending_history(&mut self) {
@@ -875,15 +1050,15 @@ impl EditorController {
         match style {
             "sharp" => {
                 self.default_arrow_elbowed = false;
-                self.current_roundness_sharp = true;
+                self.default_linear_curved = false;
             }
             "curved" => {
                 self.default_arrow_elbowed = false;
-                self.current_roundness_sharp = false;
+                self.default_linear_curved = true;
             }
             "elbow" => {
                 self.default_arrow_elbowed = true;
-                self.current_roundness_sharp = true;
+                self.default_linear_curved = false;
             }
             _ => {}
         }
@@ -954,6 +1129,7 @@ impl EditorController {
                             kind: RoundnessType::ProportionalRadius,
                             value: None,
                         });
+                        bow_linear_points_if_collinear(el, 0.16);
                     }
                     "elbow" if el.is_arrow() => {
                         el.elbowed = Some(true);
@@ -1250,6 +1426,15 @@ impl EditorController {
             el.font_size = Some(self.current_font_size);
             el.line_height = Some(get_line_height(self.current_font_family));
             el.text_align = Some(self.current_text_align.clone());
+        } else if el.is_linear() {
+            el.roundness = if self.default_linear_curved && !el.is_elbow_arrow() {
+                Some(Roundness {
+                    kind: RoundnessType::ProportionalRadius,
+                    value: None,
+                })
+            } else {
+                None
+            };
         } else if el.can_change_roundness() {
             el.roundness = if self.current_roundness_sharp {
                 None
@@ -1753,6 +1938,28 @@ impl EditorController {
         match self.active_tool {
             Tool::Hand => {}
             Tool::Selection => {
+                if let Some((idx, hit)) = self.hit_selected_linear_handle(scene_pt) {
+                    self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
+                    let point_idx = match hit {
+                        LinearHandleHit::Point(pi) => pi,
+                        LinearHandleHit::InsertMidpoint(mid) => {
+                            if let Some(el) = self.scene.elements.get_mut(idx) {
+                                if let Some(pts) = el.points.as_mut() {
+                                    pts.insert(1, mid);
+                                }
+                                normalize_linear_anchor(el);
+                                self.scene.bump_static_revision();
+                            }
+                            1
+                        }
+                    };
+                    self.interaction = Interaction::DraggingLinearPoint {
+                        index: idx,
+                        point_idx,
+                    };
+                    return;
+                }
+
                 if let Some((idx, pi)) = self.hit_editing_linear_point(scene_pt) {
                     self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                     self.interaction = Interaction::DraggingLinearPoint {
@@ -2068,6 +2275,7 @@ impl EditorController {
                 self.interaction = Interaction::CreatingFreedraw {
                     index,
                     origin: scene_pt,
+                    raw_points: vec![[0.0, 0.0]],
                 };
             }
             Tool::Eraser => {
@@ -2671,34 +2879,38 @@ impl EditorController {
                 }
                 self.scene.bump_static_revision();
             }
-            Interaction::CreatingFreedraw { index, origin } => {
+            Interaction::CreatingFreedraw {
+                index,
+                origin,
+                raw_points,
+            } => {
                 let nonce = self.scene.next_nonce();
-                if let Some(el) = self.scene.elements.get_mut(*index) {
-                    let rel = [scene_pt[0] - origin[0], scene_pt[1] - origin[1]];
-                    if let Some(pts) = el.points.as_mut() {
-                        let too_close = pts
-                            .last()
-                            .is_some_and(|p| (p[0] - rel[0]).hypot(p[1] - rel[1]) < 0.5);
-                        if !too_close {
-                            pts.push(rel);
-                            if let Some(pressures) = el.pressures.as_mut() {
-                                pressures.push(0.5);
-                            }
-                            let mut min_x = 0.0f64;
-                            let mut min_y = 0.0f64;
-                            let mut max_x = 0.0f64;
-                            let mut max_y = 0.0f64;
-                            for p in pts.iter() {
-                                min_x = min_x.min(p[0]);
-                                min_y = min_y.min(p[1]);
-                                max_x = max_x.max(p[0]);
-                                max_y = max_y.max(p[1]);
-                            }
-                            el.width = (max_x - min_x).max(1.0);
-                            el.height = (max_y - min_y).max(1.0);
-                            el.bump_version(nonce, now);
-                            self.scene.bump_static_revision();
+                let min_step = 1.5 / zoom.max(0.25);
+                let rel = [scene_pt[0] - origin[0], scene_pt[1] - origin[1]];
+                let too_close = raw_points
+                    .last()
+                    .is_some_and(|p| (p[0] - rel[0]).hypot(p[1] - rel[1]) < min_step);
+                if !too_close {
+                    raw_points.push(rel);
+                    if let Some(el) = self.scene.elements.get_mut(*index) {
+                        let smoothed = smooth_freedraw_points(raw_points, el.roughness);
+                        let p_len = smoothed.len();
+                        let mut min_x = 0.0f64;
+                        let mut min_y = 0.0f64;
+                        let mut max_x = 0.0f64;
+                        let mut max_y = 0.0f64;
+                        for p in &smoothed {
+                            min_x = min_x.min(p[0]);
+                            min_y = min_y.min(p[1]);
+                            max_x = max_x.max(p[0]);
+                            max_y = max_y.max(p[1]);
                         }
+                        el.points = Some(smoothed);
+                        el.pressures = Some(vec![0.5; p_len]);
+                        el.width = (max_x - min_x).max(1.0);
+                        el.height = (max_y - min_y).max(1.0);
+                        el.bump_version(nonce, now);
+                        self.scene.bump_static_revision();
                     }
                 }
             }
@@ -3034,7 +3246,9 @@ impl EditorController {
                     self.scene.bump_static_revision();
                 }
             }
-            Interaction::CreatingLinear { index, .. } => {
+            Interaction::CreatingLinear {
+                index, multi_point, ..
+            } => {
                 let mut remove = false;
                 let now = now_ms();
                 let mut nonce = self.scene.next_nonce();
@@ -3055,6 +3269,9 @@ impl EditorController {
                         .unwrap_or(0.0);
                     if len < 2.0 {
                         remove = true;
+                    } else if !multi_point && !el.is_elbow_arrow() && el.roundness.is_some() {
+                        bow_linear_points_if_collinear(el, 0.14);
+                        el.bump_version(gen(), now);
                     }
                 }
                 if remove {
@@ -3101,10 +3318,16 @@ impl EditorController {
                     self.scene.bump_static_revision();
                 }
             }
-            Interaction::CreatingFreedraw { index, .. } => {
+            Interaction::CreatingFreedraw {
+                index, raw_points, ..
+            } => {
                 let nonce = self.scene.next_nonce();
                 let now = now_ms();
                 if let Some(el) = self.scene.elements.get_mut(index) {
+                    let smoothed = smooth_freedraw_points(&raw_points, el.roughness);
+                    let p_len = smoothed.len();
+                    el.points = Some(smoothed);
+                    el.pressures = Some(vec![0.5; p_len]);
                     normalize_freedraw_element(el);
                     el.bump_version(nonce, now);
                 }
@@ -3732,5 +3955,87 @@ mod tests {
                 .unwrap()
                 .is_deleted
         );
+    }
+
+    #[test]
+    fn freedraw_smoothing_reduces_wobble_and_respects_sloppiness() {
+        let mut raw = Vec::new();
+        for i in 0..=40 {
+            let x = i as f64 * 4.0;
+            let wobble = if i == 0 || i == 40 {
+                0.0
+            } else if i % 2 == 0 {
+                1.8
+            } else {
+                -1.8
+            };
+            raw.push([x, wobble]);
+        }
+        let clean = smooth_freedraw_points(&raw, 0);
+        let rough = smooth_freedraw_points(&raw, 2);
+        let max_dev = |pts: &[[f64; 2]]| -> f64 {
+            pts.iter()
+                .map(|p| p[1].abs())
+                .fold(0.0_f64, f64::max)
+        };
+        // Architect (roughness=0) simplifies out the +-1.8px wobble completely.
+        assert!(max_dev(&clean) < 0.2, "clean stroke dev={}", max_dev(&clean));
+        // Cartoonist (roughness=2) preserves more hand-drawn wobble than Architect.
+        assert!(max_dev(&rough) > max_dev(&clean));
+        assert_eq!(clean.first(), raw.first());
+        assert_eq!(clean.last(), raw.last());
+    }
+
+    #[test]
+    fn curved_arrow_bends_visibly_and_supports_midpoint_and_endpoint_handles() {
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+
+        // 1. Draw a straight arrow from (100, 100) to (300, 100)
+        ctrl.active_tool = Tool::Arrow;
+        ctrl.pointer_down((100.0, 100.0), false, false, false);
+        ctrl.pointer_moved((300.0, 100.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.active_tool, Tool::Selection);
+        assert_eq!(ctrl.scene.elements[0].points.as_ref().unwrap().len(), 2);
+
+        // 2. Switch to Curved: must visibly bend right away (insert non-collinear midpoint)
+        ctrl.set_linear_style("curved");
+        let pts = ctrl.scene.elements[0].points.as_ref().unwrap().clone();
+        assert_eq!(pts.len(), 3);
+        assert!(
+            pts[1][1].abs() >= 10.0,
+            "switching to curved must visibly bend arrow: {pts:?}"
+        );
+
+        // 3. Grab the midpoint handle using a generous touchpad offset (+10px off center)
+        let el = &ctrl.scene.elements[0];
+        let mid_screen = ctrl
+            .scene
+            .camera
+            .scene_to_screen(el.x + pts[1][0], el.y + pts[1][1]);
+        ctrl.pointer_down((mid_screen.0 + 10.0, mid_screen.1), false, false, false);
+        ctrl.pointer_moved((200.0, 40.0), false, false);
+        ctrl.pointer_up();
+        let el_after_bend = &ctrl.scene.elements[0];
+        let mid_y = el_after_bend.y + el_after_bend.points.as_ref().unwrap()[1][1];
+        assert!(
+            (mid_y - 40.0).abs() < 1e-6,
+            "dragging midpoint handle should bend curve to y=40, got {mid_y}"
+        );
+
+        // 4. Drag an endpoint handle directly without entering Edit Pts mode (+10px generous hit)
+        let end_pt = el_after_bend.points.as_ref().unwrap().last().copied().unwrap();
+        let end_screen = ctrl
+            .scene
+            .camera
+            .scene_to_screen(el_after_bend.x + end_pt[0], el_after_bend.y + end_pt[1]);
+        ctrl.pointer_down((end_screen.0 + 10.0, end_screen.1), false, false, false);
+        ctrl.pointer_moved((340.0, 140.0), false, false);
+        ctrl.pointer_up();
+        let el_after_end = &ctrl.scene.elements[0];
+        let new_end = el_after_end.points.as_ref().unwrap().last().copied().unwrap();
+        assert!((el_after_end.x + new_end[0] - 340.0).abs() < 1e-6);
+        assert!((el_after_end.y + new_end[1] - 140.0).abs() < 1e-6);
     }
 }

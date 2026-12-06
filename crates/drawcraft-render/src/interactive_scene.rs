@@ -177,45 +177,99 @@ pub fn render_interactive_scene(
 
     if selected.len() == 1 {
         let el = selected[0];
-        let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(el);
-        let pad = (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.0) as f32 / zoom;
-        painter.save();
-        painter.translate(cx as f32, cy as f32);
-        painter.rotate(el.angle as f32);
-        painter.translate(-cx as f32, -cy as f32);
-        painter.stroke_rect_dashed(
-            x1 as f32 - pad,
-            y1 as f32 - pad,
-            (x2 - x1) as f32 + pad * 2.0,
-            (y2 - y1) as f32 + pad * 2.0,
-            sel_color,
-            1.0 / zoom,
-            None,
-        );
-        painter.restore();
-
-        let handles = get_transform_handles(el, scene.camera.zoom);
-        draw_handles(painter, &handles, sel_color, zoom);
-
-        if overlay
-            .editing_linear_element_id
-            .as_deref()
-            .is_some_and(|id| id == el.id)
-        {
+        if el.is_linear() {
             if let Some(pts) = &el.points {
-                let center = element_center_point(el);
-                let white = Color::from_rgba8(255, 255, 255, 255);
-                let stroke = Stroke {
-                    width: 1.5 / zoom,
-                    ..Default::default()
-                };
-                let r = 5.0 / zoom;
-                for p in pts {
-                    let gp = point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
-                    painter.fill_circle(gp[0] as f32, gp[1] as f32, r, white);
-                    painter.stroke_circle(gp[0] as f32, gp[1] as f32, r, sel_color, &stroke);
+                if !pts.is_empty() {
+                    let center = element_center_point(el);
+                    let white = Color::from_rgba8(255, 255, 255, 255);
+                    let stroke = Stroke {
+                        width: 1.5 / zoom,
+                        ..Default::default()
+                    };
+                    let end_r = 5.0 / zoom;
+                    let draw_endpoint = |painter: &mut Painter, pt: [f64; 2]| {
+                        let gp = point_rotate_rads([el.x + pt[0], el.y + pt[1]], center, el.angle);
+                        painter.fill_circle(gp[0] as f32, gp[1] as f32, end_r, white);
+                        painter.stroke_circle(
+                            gp[0] as f32,
+                            gp[1] as f32,
+                            end_r,
+                            sel_color,
+                            &stroke,
+                        );
+                    };
+                    draw_endpoint(painter, pts[0]);
+                    if pts.len() >= 2 {
+                        draw_endpoint(painter, pts[pts.len() - 1]);
+                    }
+
+                    let is_curved = el.roundness.is_some() && !el.is_elbow_arrow();
+                    if is_curved && pts.len() >= 2 {
+                        let mid_local = if pts.len() == 2 {
+                            [
+                                (pts[0][0] + pts[1][0]) * 0.5,
+                                (pts[0][1] + pts[1][1]) * 0.5,
+                            ]
+                        } else {
+                            pts[pts.len() / 2]
+                        };
+                        let gp = point_rotate_rads(
+                            [el.x + mid_local[0], el.y + mid_local[1]],
+                            center,
+                            el.angle,
+                        );
+                        let mid_r = 5.5 / zoom;
+                        painter.fill_circle(gp[0] as f32, gp[1] as f32, mid_r, white);
+                        painter.stroke_circle(
+                            gp[0] as f32,
+                            gp[1] as f32,
+                            mid_r,
+                            sel_color,
+                            &stroke,
+                        );
+                        painter.fill_circle(gp[0] as f32, gp[1] as f32, 2.2 / zoom, sel_color);
+                    }
+
+                    if overlay
+                        .editing_linear_element_id
+                        .as_deref()
+                        .is_some_and(|id| id == el.id)
+                    {
+                        for p in pts.iter().skip(1).take(pts.len().saturating_sub(2)) {
+                            let gp =
+                                point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
+                            painter.fill_circle(gp[0] as f32, gp[1] as f32, end_r, white);
+                            painter.stroke_circle(
+                                gp[0] as f32,
+                                gp[1] as f32,
+                                end_r,
+                                sel_color,
+                                &stroke,
+                            );
+                        }
+                    }
                 }
             }
+        } else {
+            let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(el);
+            let pad = (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.0) as f32 / zoom;
+            painter.save();
+            painter.translate(cx as f32, cy as f32);
+            painter.rotate(el.angle as f32);
+            painter.translate(-cx as f32, -cy as f32);
+            painter.stroke_rect_dashed(
+                x1 as f32 - pad,
+                y1 as f32 - pad,
+                (x2 - x1) as f32 + pad * 2.0,
+                (y2 - y1) as f32 + pad * 2.0,
+                sel_color,
+                1.0 / zoom,
+                None,
+            );
+            painter.restore();
+
+            let handles = get_transform_handles(el, scene.camera.zoom);
+            draw_handles(painter, &handles, sel_color, zoom);
         }
     } else {
         // Individual dashed outlines for selected elements (matching DrawCraft multi-select)
