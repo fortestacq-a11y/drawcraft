@@ -54,12 +54,16 @@ impl Camera {
         ]
     }
 
-    pub fn zoom_at(&mut self, factor: f64, screen: (f32, f32)) {
-        let next = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+    pub fn set_zoom_at(&mut self, next_zoom: f64, screen: (f32, f32)) {
+        let next = next_zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let scene = self.screen_to_scene(screen.0, screen.1);
         self.zoom = next;
-        self.scroll_x = scene[0] - screen.0 as f64 / next;
-        self.scroll_y = scene[1] - screen.1 as f64 / next;
+        self.scroll_x = screen.0 as f64 / next - scene[0];
+        self.scroll_y = screen.1 as f64 / next - scene[1];
+    }
+
+    pub fn zoom_at(&mut self, factor: f64, screen: (f32, f32)) {
+        self.set_zoom_at(self.zoom * factor, screen);
     }
 
     pub fn zoom_to_rect(&mut self, rect: Bounds, viewport_w: f32, viewport_h: f32) {
@@ -70,8 +74,8 @@ impl Camera {
             .min(viewport_h as f64 / h)
             .clamp(MIN_ZOOM, MAX_ZOOM);
         self.zoom = zoom;
-        self.scroll_x = (rect[0] + rect[2]) / 2.0 - viewport_w as f64 / (2.0 * zoom);
-        self.scroll_y = (rect[1] + rect[3]) / 2.0 - viewport_h as f64 / (2.0 * zoom);
+        self.scroll_x = viewport_w as f64 / (2.0 * zoom) - (rect[0] + rect[2]) / 2.0;
+        self.scroll_y = viewport_h as f64 / (2.0 * zoom) - (rect[1] + rect[3]) / 2.0;
     }
 
     pub fn visible_bounds(&self, viewport_w: f32, viewport_h: f32) -> Bounds {
@@ -448,5 +452,64 @@ impl Scene {
         self.normalize_group_selection();
         self.bump_static_revision();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_at_and_set_zoom_at_keep_pivot_stationary() {
+        let mut cam = Camera {
+            scroll_x: -120.0,
+            scroll_y: -80.0,
+            zoom: 1.92,
+        };
+        let pivot = (640.0_f32, 382.0_f32);
+        let before_scene = cam.screen_to_scene(pivot.0, pivot.1);
+
+        // Zoom from 192% to ~211%
+        cam.zoom_at(1.1, pivot);
+        let after_screen = cam.scene_to_screen(before_scene[0], before_scene[1]);
+        assert!(
+            (after_screen.0 - pivot.0).abs() < 1e-3 && (after_screen.1 - pivot.1).abs() < 1e-3,
+            "pivot drifted from {pivot:?} to {after_screen:?}"
+        );
+
+        // Cursor zoom at an off-center point
+        let cursor = (910.0_f32, 220.0_f32);
+        let cursor_scene = cam.screen_to_scene(cursor.0, cursor.1);
+        cam.zoom_at(0.75, cursor);
+        let cursor_after = cam.scene_to_screen(cursor_scene[0], cursor_scene[1]);
+        assert!(
+            (cursor_after.0 - cursor.0).abs() < 1e-3 && (cursor_after.1 - cursor.1).abs() < 1e-3,
+            "cursor pivot drifted from {cursor:?} to {cursor_after:?}"
+        );
+
+        // Reset zoom to 100% around center keeps center stationary
+        let center_scene = cam.screen_to_scene(pivot.0, pivot.1);
+        cam.set_zoom_at(1.0, pivot);
+        assert!((cam.zoom - 1.0).abs() < 1e-9);
+        let center_after = cam.scene_to_screen(center_scene[0], center_scene[1]);
+        assert!(
+            (center_after.0 - pivot.0).abs() < 1e-3 && (center_after.1 - pivot.1).abs() < 1e-3,
+            "reset zoom drifted center from {pivot:?} to {center_after:?}"
+        );
+
+        // Clamps to MIN_ZOOM..=MAX_ZOOM
+        cam.zoom_at(0.0001, pivot);
+        assert!((cam.zoom - MIN_ZOOM).abs() < 1e-9);
+        cam.zoom_at(10000.0, pivot);
+        assert!((cam.zoom - MAX_ZOOM).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zoom_to_rect_centers_content_in_viewport() {
+        let mut cam = Camera::default();
+        cam.zoom_to_rect([500.0, 300.0, 700.0, 400.0], 1280.0, 764.0);
+        let screen_center = cam.scene_to_screen(600.0, 350.0);
+        assert!((screen_center.0 - 640.0).abs() < 1e-3);
+        assert!((screen_center.1 - 382.0).abs() < 1e-3);
     }
 }

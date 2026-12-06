@@ -19,7 +19,7 @@ use drawcraft_core::text::{
     normalize_text, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
 };
 use drawcraft_core::zindex::ZOrderAction;
-use drawcraft_core::{serialize_scene, MAX_ZOOM, MIN_ZOOM};
+use drawcraft_core::serialize_scene;
 use drawcraft_render::{
     export_to_png_bytes, export_to_svg_string, extract_png_scene_metadata,
     extract_svg_scene_metadata, ExportConfig, InteractiveOverlay, Renderer, DEFAULT_EXPORT_PADDING,
@@ -474,7 +474,10 @@ impl DrawCraftDesktopApp {
                 }
             }
             PaletteAction::ResetZoom => {
-                self.ctrl.scene.camera.zoom = 1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
+                self.ctrl
+                    .scene
+                    .camera
+                    .set_zoom_at(1.0, (viewport_w / 2.0, viewport_h / 2.0));
             }
             PaletteAction::ZoomIn => {
                 self.ctrl
@@ -790,7 +793,10 @@ impl DrawCraftDesktopApp {
                         .any(|e| matches!(e, egui::Event::Text(s) if s == "-" || s == "_")));
             let zoom_reset_ev = cmd && i.key_pressed(egui::Key::Num0);
             if zoom_reset_ev {
-                self.ctrl.scene.camera.zoom = 1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
+                self.ctrl
+                    .scene
+                    .camera
+                    .set_zoom_at(1.0, (viewport_w / 2.0, viewport_h / 2.0));
             }
             if zoom_in_ev {
                 self.ctrl
@@ -1701,9 +1707,10 @@ impl DrawCraftDesktopApp {
         let screen_rect = ctx.screen_rect();
         let viewport_w = screen_rect.width().max(1.0);
         let viewport_h = screen_rect.height().max(1.0);
+        let initial_canvas_h = (viewport_h - TITLE_BAR_HEIGHT).max(1.0);
         let dpr = ctx.pixels_per_point().max(1.0);
 
-        self.load_initial_if_needed(viewport_w, viewport_h);
+        self.load_initial_if_needed(viewport_w, initial_canvas_h);
         if self.startup_frames_left > 0 || !self.initialized_viewport {
             // Initial load still pending: repaint promptly so it completes
             // within a frame or two and no loading indication can linger.
@@ -1825,10 +1832,19 @@ impl DrawCraftDesktopApp {
                     middle_down,
                     scroll_delta,
                     zoom_delta,
+                    has_ctrl_wheel,
                     hover_pos,
+                    latest_pos,
                     primary_down,
                     primary_released,
                 ) = ctx.input(|i| {
+                    let ctrl_wheel = i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::MouseWheel { modifiers, .. }
+                                if modifiers.ctrl || modifiers.command
+                        )
+                    });
                     (
                         i.key_down(egui::Key::Space),
                         i.modifiers.shift,
@@ -1837,7 +1853,9 @@ impl DrawCraftDesktopApp {
                         i.pointer.button_down(egui::PointerButton::Middle),
                         i.raw_scroll_delta,
                         i.zoom_delta(),
+                        ctrl_wheel,
                         i.pointer.hover_pos(),
+                        i.pointer.latest_pos(),
                         i.pointer.primary_pressed()
                             || i.pointer.button_pressed(egui::PointerButton::Middle),
                         i.pointer.primary_released()
@@ -1845,32 +1863,33 @@ impl DrawCraftDesktopApp {
                     )
                 });
 
-                // Zoom / pan from wheel or trackpad
+                // Zoom / pan from wheel or trackpad (pinch-to-zoom arrives as zoom_delta or ctrl+wheel).
                 if !modal_blocking && response.hovered() {
-                    if let Some(pos) = hover_pos {
-                        let local = (pos.x - rect.min.x, pos.y - rect.min.y);
-                        if (zoom_delta - 1.0).abs() > 1e-4 {
-                            self.ctrl.scene.camera.zoom_at(zoom_delta as f64, local);
-                        } else if scroll_delta != egui::Vec2::ZERO {
-                            if ctrl {
-                                let factor = (1.0 + scroll_delta.y as f64 * 0.002).clamp(0.5, 2.0);
-                                self.ctrl.scene.camera.zoom_at(factor, local);
+                    let pivot_pos = hover_pos.or(latest_pos);
+                    let local = pivot_pos
+                        .map(|pos| (pos.x - rect.min.x, pos.y - rect.min.y))
+                        .unwrap_or((rect.width() * 0.5, rect.height() * 0.5));
+                    if (zoom_delta - 1.0).abs() > 1e-4 {
+                        self.ctrl.scene.camera.zoom_at(zoom_delta as f64, local);
+                    } else if scroll_delta != egui::Vec2::ZERO {
+                        if ctrl || has_ctrl_wheel {
+                            let factor = (scroll_delta.y as f64 * 0.005).exp().clamp(0.5, 2.0);
+                            self.ctrl.scene.camera.zoom_at(factor, local);
+                        } else {
+                            let dx = if shift && scroll_delta.x == 0.0 {
+                                scroll_delta.y
                             } else {
-                                let dx = if shift && scroll_delta.x == 0.0 {
-                                    scroll_delta.y
-                                } else {
-                                    scroll_delta.x
-                                };
-                                let dy = if shift && scroll_delta.x == 0.0 {
-                                    0.0
-                                } else {
-                                    scroll_delta.y
-                                };
-                                self.ctrl.scene.camera.scroll_x +=
-                                    dx as f64 / self.ctrl.scene.camera.zoom;
-                                self.ctrl.scene.camera.scroll_y +=
-                                    dy as f64 / self.ctrl.scene.camera.zoom;
-                            }
+                                scroll_delta.x
+                            };
+                            let dy = if shift && scroll_delta.x == 0.0 {
+                                0.0
+                            } else {
+                                scroll_delta.y
+                            };
+                            self.ctrl.scene.camera.scroll_x +=
+                                dx as f64 / self.ctrl.scene.camera.zoom;
+                            self.ctrl.scene.camera.scroll_y +=
+                                dy as f64 / self.ctrl.scene.camera.zoom;
                         }
                     }
                 }
@@ -1992,8 +2011,11 @@ impl DrawCraftDesktopApp {
                 draw_in_place_text_caret(ui, ctx, &self.ctrl, rect, self.text_cursor_pos);
             });
 
+        let canvas_w = canvas_rect.width().max(1.0);
+        let canvas_h = canvas_rect.height().max(1.0);
+
         // Top floating chrome: Left cluster, Middle toolbar (single container with dividers), Right cluster
-        let _top_bounds = self.render_top_bars(ctx, &palette, &metrics, viewport_w, viewport_h);
+        let _top_bounds = self.render_top_bars(ctx, &palette, &metrics, canvas_w, canvas_h);
         let chrome_s = metrics.chrome_scale;
 
         // Menu Popover dropdown anchored below Top-Left Menu button
@@ -2166,7 +2188,7 @@ impl DrawCraftDesktopApp {
                                         }
                                         MenuEntry::PaletteAction(act) => {
                                             self.execute_palette_action(
-                                                ctx, act, viewport_w, viewport_h,
+                                                ctx, act, canvas_w, canvas_h,
                                             );
                                         }
                                     }
@@ -2221,7 +2243,10 @@ impl DrawCraftDesktopApp {
                         .on_hover_text("Reset zoom to 100% (Ctrl+0)")
                         .clicked()
                         {
-                            self.ctrl.scene.camera.zoom = 1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
+                            self.ctrl
+                                .scene
+                                .camera
+                                .set_zoom_at(1.0, (viewport_w / 2.0, viewport_h / 2.0));
                         }
                         if icon_tile_button(
                             ui,
@@ -2896,7 +2921,7 @@ impl DrawCraftDesktopApp {
         if let Some(action) =
             render_command_palette(ctx, &mut self.command_palette, &mut self.icons, &palette)
         {
-            self.execute_palette_action(ctx, action, viewport_w, viewport_h);
+            self.execute_palette_action(ctx, action, canvas_w, canvas_h);
         }
 
         self.render_crash_banner(ctx, &palette);
