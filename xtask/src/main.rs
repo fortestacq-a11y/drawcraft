@@ -11,6 +11,7 @@ fn main() -> ExitCode {
         Some("ci") => cmd_ci(),
         Some("layers") => cmd_layers(),
         Some("assets") => cmd_assets(),
+        Some("parity") => cmd_parity(),
         Some("fmt") => run_cargo(&["fmt", "--all"]),
         Some("fmt-check") => run_cargo(&["fmt", "--all", "--", "--check"]),
         Some("clippy") => run_cargo(&[
@@ -42,11 +43,12 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!("cargo xtask — DrawCraft workspace automation");
-    println!("  ci        run fmt-check, clippy -D warnings, test --workspace, layers, and assets");
+    println!("  ci        run fmt-check, clippy -D warnings, test --workspace, layers, assets, and parity");
     println!(
         "  layers    verify downward crate dependencies and absence of UI deps below drawcraft-app"
     );
     println!("  assets    verify bundled fonts and icons are accounted for in attribution files");
+    println!("  parity    verify docs/parity-checklist.md and docs/gaps.d/*.md backlog entries");
     println!("  fmt       cargo fmt --all");
     println!("  fmt-check cargo fmt --all -- --check");
     println!("  clippy    cargo clippy --workspace --all-targets -- -D warnings");
@@ -89,6 +91,7 @@ fn cmd_ci() -> Result<(), String> {
     run_cargo(&["test", "--workspace"])?;
     cmd_layers()?;
     cmd_assets()?;
+    cmd_parity()?;
     println!("xtask ci: all checks passed");
     Ok(())
 }
@@ -263,6 +266,94 @@ fn cmd_assets() -> Result<(), String> {
             missing.join("\n  - ")
         ))
     }
+}
+
+fn cmd_parity() -> Result<(), String> {
+    let root = repo_root()?;
+    let checklist_path = root.join("docs/parity-checklist.md");
+    let checklist = fs::read_to_string(&checklist_path)
+        .map_err(|e| format!("failed to read {}: {e}", checklist_path.display()))?;
+
+    let mut total = 0usize;
+    let mut done = 0usize;
+    let mut partial = 0usize;
+    let mut gap = 0usize;
+    let mut errors = Vec::new();
+
+    for line in checklist.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') || trimmed.starts_with("| Area") || trimmed.starts_with("| :")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+        // Split around leading/trailing `|` gives ["", area, feature, status, headless, notes, ""]
+        if cols.len() < 6 {
+            continue;
+        }
+        total += 1;
+        let feature = cols[2];
+        let status = cols[3];
+        let headless = cols[4];
+        match status {
+            "done" => done += 1,
+            "partial" => partial += 1,
+            "gap" => gap += 1,
+            other => errors.push(format!(
+                "invalid parity status `{other}` for feature `{feature}`"
+            )),
+        }
+        if !matches!(headless, "yes" | "no" | "partial") {
+            errors.push(format!(
+                "invalid headless value `{headless}` for feature `{feature}`"
+            ));
+        }
+    }
+
+    if total == 0 {
+        errors.push("docs/parity-checklist.md contains no tracked feature rows".to_string());
+    }
+
+    let gaps_dir = root.join("docs/gaps.d");
+    let gap_entries = fs::read_dir(&gaps_dir)
+        .map_err(|e| format!("failed to read {}: {e}", gaps_dir.display()))?;
+    let mut gap_files = 0usize;
+    for entry in gap_entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".md") {
+            continue;
+        }
+        let prefix = name.split('-').next().unwrap_or("");
+        if prefix.len() != 3 || !prefix.chars().all(|c| c.is_ascii_digit()) {
+            errors.push(format!("gap file `{name}` must follow NNN-slug.md naming"));
+        }
+        let body = fs::read_to_string(&path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        if !body.lines().next().is_some_and(|l| l.starts_with("# ")) {
+            errors.push(format!("gap file `{name}` missing top-level `# ` heading"));
+        }
+        gap_files += 1;
+    }
+
+    if !errors.is_empty() {
+        return Err(format!(
+            "xtask parity errors ({}):\n  - {}",
+            errors.len(),
+            errors.join("\n  - ")
+        ));
+    }
+
+    let pct = (done * 100).checked_div(total).unwrap_or(0);
+    println!(
+        "xtask parity: ok ({done}/{total} done [{pct}%], {partial} partial, {gap} gaps; {gap_files} specs in docs/gaps.d)"
+    );
+    Ok(())
 }
 
 fn cmd_stats() -> Result<(), String> {
