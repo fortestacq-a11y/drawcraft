@@ -214,12 +214,12 @@ Pre-built binaries, installers, and `SHA256SUMS.txt` checksums for **Windows**, 
 
 ### Linux
 
-| Format | File (`x86_64`) | Notes |
-| :--- | :--- | :--- |
-| AppImage | `drawcraft-<ver>-linux-x86_64.AppImage` | Single-file executable (`chmod +x` and run; `--cli` launches CLI) |
-| Debian / Ubuntu | `drawcraft-<ver>-linux-x86_64.deb` | `sudo apt install ./drawcraft-<ver>-linux-x86_64.deb` |
-| Fedora / RHEL / openSUSE | `drawcraft-<ver>-linux-x86_64.rpm` | `sudo dnf install ./drawcraft-<ver>-linux-x86_64.rpm` |
-| Tarball | `drawcraft-<ver>-linux-x86_64.tar.gz` | Contains `drawcraft` and `drawcraft-cli` |
+| Format | x86_64 | aarch64 (ARM64) | Notes |
+| :--- | :--- | :--- | :--- |
+| AppImage | `drawcraft-<ver>-linux-x86_64.AppImage` | `drawcraft-<ver>-linux-aarch64.AppImage` | Single-file executable (`chmod +x` and run; `--cli` launches CLI) |
+| Debian / Ubuntu | `drawcraft-<ver>-linux-x86_64.deb` | `drawcraft-<ver>-linux-aarch64.deb` | `sudo apt install ./drawcraft-<ver>-linux-<arch>.deb` |
+| Fedora / RHEL / openSUSE | `drawcraft-<ver>-linux-x86_64.rpm` | `drawcraft-<ver>-linux-aarch64.rpm` | `sudo dnf install ./drawcraft-<ver>-linux-<arch>.rpm` |
+| Tarball | `drawcraft-<ver>-linux-x86_64.tar.gz` | `drawcraft-<ver>-linux-aarch64.tar.gz` | Contains `drawcraft` and `drawcraft-cli` |
 
 ---
 

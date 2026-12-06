@@ -1306,9 +1306,7 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
     assert!(!eraser.elements_to_erase.contains("r_in"));
 
     // 4. Library v1 fixture parse -> v2 serialize round-trip & instantiate
-    let v1_json = include_str!(
-        "../../../../packages/excalidraw/tests/fixtures/fixture_library.excalidrawlib"
-    );
+    let v1_json = include_str!("fixture_library.excalidrawlib");
     let items = parse_library(v1_json).expect("v1 fixture_library.excalidrawlib parses");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].elements.len(), 1);

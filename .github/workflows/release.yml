@@ -25,13 +25,27 @@ env:
 
 jobs:
   linux:
-    name: Linux (deb, rpm, AppImage, tar.gz)
-    runs-on: ubuntu-24.04
+    name: Linux (${{ matrix.arch }} deb, rpm, AppImage, tar.gz)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            nfpm_arch: x86_64
+            appimage_arch: x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            nfpm_arch: arm64
+            appimage_arch: aarch64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-gnu
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux build & packaging dependencies
         run: |
@@ -43,19 +57,19 @@ jobs:
             rpm desktop-file-utils shared-mime-info libfuse2t64
           # Install nfpm
           NFPM_VER="2.41.3"
-          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_x86_64.tar.gz" \
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_${{ matrix.nfpm_arch }}.tar.gz" \
             | sudo tar -xz -C /usr/local/bin nfpm
           # Install appimagetool
           sudo curl -fsSL -o /usr/local/bin/appimagetool \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage"
           sudo chmod +x /usr/local/bin/appimagetool
       - name: Build Linux release artifacts
         run: |
           mkdir -p dist
-          DIST="$PWD/dist" bash packaging/linux/package.sh --arch x86_64
+          DIST="$PWD/dist" bash packaging/linux/package.sh --arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: release-linux
+          name: release-linux-${{ matrix.arch }}
           path: dist/*
 
   windows:
