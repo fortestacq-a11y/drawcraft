@@ -4,13 +4,19 @@ use serde_json::{json, Value};
 
 use crate::cmd::CommandSpec;
 use crate::file_access;
-use crate::params::{str_req};
+use crate::params::str_req;
 use crate::session::Session;
 use crate::spec;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        spec!("library.list", "List loaded library items", "{}", false, list),
+        spec!(
+            "library.list",
+            "List loaded library items",
+            "{}",
+            false,
+            list
+        ),
         spec!(
             "library.load",
             "Load .drawcraftlib or .excalidrawlib file",

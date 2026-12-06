@@ -14,8 +14,8 @@ use crate::binding::{
 use crate::bounds::{aabb_for_element, Bounds};
 use crate::element::Element;
 use crate::heading::{
-    compare_heading, flip_heading, heading_is_horizontal, vector_to_heading, Heading,
-    HEADING_DOWN, HEADING_LEFT, HEADING_RIGHT, HEADING_UP,
+    compare_heading, flip_heading, heading_is_horizontal, vector_to_heading, Heading, HEADING_DOWN,
+    HEADING_LEFT, HEADING_RIGHT, HEADING_UP,
 };
 use crate::shape::{get_arrowhead_size, ELBOW_ARROW_CORNER_RADIUS};
 
@@ -54,7 +54,12 @@ impl Grid {
 }
 
 fn common_aabb(aabbs: &[Bounds]) -> Bounds {
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for a in aabbs {
         b[0] = b[0].min(a[0]);
         b[1] = b[1].min(a[1]);
@@ -85,7 +90,10 @@ fn point_inside_bounds_strict(p: Point, b: Bounds) -> bool {
 
 fn segment_crosses_bounds(a: Point, b: Point, bounds: Bounds) -> bool {
     rectangle_intersect_rectangle(
-        [[a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]],
+        [
+            [a[0].min(b[0]), a[1].min(b[1])],
+            [a[0].max(b[0]), a[1].max(b[1])],
+        ],
         [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
     )
 }
@@ -209,35 +217,71 @@ fn generate_dynamic_aabbs(
         if b[0] > a[2] && a[1] > b[3] {
             let cx = first[2] + (second[0] - first[2]) / 2.0;
             let cy = second[3] + (first[1] - second[3]) / 2.0;
-            if vector_cross([a[2] - end_cx, a[1] - end_cy], [a[0] - end_cx, a[3] - end_cy]) > 0.0
+            if vector_cross(
+                [a[2] - end_cx, a[1] - end_cy],
+                [a[0] - end_cx, a[3] - end_cy],
+            ) > 0.0
             {
-                return [[first[0], first[1], cx, first[3]], [cx, second[1], second[2], second[3]]];
+                return [
+                    [first[0], first[1], cx, first[3]],
+                    [cx, second[1], second[2], second[3]],
+                ];
             }
-            return [[first[0], cy, first[2], first[3]], [second[0], second[1], second[2], cy]];
+            return [
+                [first[0], cy, first[2], first[3]],
+                [second[0], second[1], second[2], cy],
+            ];
         } else if a[2] < b[0] && a[3] < b[1] {
             let cx = first[2] + (second[0] - first[2]) / 2.0;
             let cy = first[3] + (second[1] - first[3]) / 2.0;
-            if vector_cross([a[0] - end_cx, a[1] - end_cy], [a[2] - end_cx, a[3] - end_cy]) > 0.0
+            if vector_cross(
+                [a[0] - end_cx, a[1] - end_cy],
+                [a[2] - end_cx, a[3] - end_cy],
+            ) > 0.0
             {
-                return [[first[0], first[1], first[2], cy], [second[0], cy, second[2], second[3]]];
+                return [
+                    [first[0], first[1], first[2], cy],
+                    [second[0], cy, second[2], second[3]],
+                ];
             }
-            return [[first[0], first[1], cx, first[3]], [cx, second[1], second[2], second[3]]];
+            return [
+                [first[0], first[1], cx, first[3]],
+                [cx, second[1], second[2], second[3]],
+            ];
         } else if a[0] > b[2] && a[3] < b[1] {
             let cx = second[2] + (first[0] - second[2]) / 2.0;
             let cy = first[3] + (second[1] - first[3]) / 2.0;
-            if vector_cross([a[2] - end_cx, a[1] - end_cy], [a[0] - end_cx, a[3] - end_cy]) > 0.0
+            if vector_cross(
+                [a[2] - end_cx, a[1] - end_cy],
+                [a[0] - end_cx, a[3] - end_cy],
+            ) > 0.0
             {
-                return [[cx, first[1], first[2], first[3]], [second[0], second[1], cx, second[3]]];
+                return [
+                    [cx, first[1], first[2], first[3]],
+                    [second[0], second[1], cx, second[3]],
+                ];
             }
-            return [[first[0], first[1], first[2], cy], [second[0], cy, second[2], second[3]]];
+            return [
+                [first[0], first[1], first[2], cy],
+                [second[0], cy, second[2], second[3]],
+            ];
         } else if a[0] > b[2] && a[1] > b[3] {
             let cx = second[2] + (first[0] - second[2]) / 2.0;
             let cy = second[3] + (first[1] - second[3]) / 2.0;
-            if vector_cross([a[0] - end_cx, a[1] - end_cy], [a[2] - end_cx, a[3] - end_cy]) > 0.0
+            if vector_cross(
+                [a[0] - end_cx, a[1] - end_cy],
+                [a[2] - end_cx, a[3] - end_cy],
+            ) > 0.0
             {
-                return [[cx, first[1], first[2], first[3]], [second[0], second[1], cx, second[3]]];
+                return [
+                    [cx, first[1], first[2], first[3]],
+                    [second[0], second[1], cx, second[3]],
+                ];
             }
-            return [[first[0], cy, first[2], first[3]], [second[0], second[1], second[2], cy]];
+            return [
+                [first[0], cy, first[2], first[3]],
+                [second[0], second[1], second[2], cy],
+            ];
         }
     }
 
@@ -479,7 +523,10 @@ fn astar(
 ) -> Option<Vec<Point>> {
     let bend_multiplier = m_dist(grid.nodes[start_idx].pos, grid.nodes[end_idx].pos);
     let mut open = BinaryHeap::new();
-    open.push(HeapItem { f: 0.0, idx: start_idx });
+    open.push(HeapItem {
+        f: 0.0,
+        idx: start_idx,
+    });
 
     let dir_headings = [HEADING_UP, HEADING_RIGHT, HEADING_DOWN, HEADING_LEFT];
 
@@ -510,10 +557,26 @@ fn astar(
         let rev_dir = flip_heading(prev_dir);
 
         let neighbors = [
-            if row > 0 { Some(grid.index(col, row - 1)) } else { None },
-            if col + 1 < grid.cols { Some(grid.index(col + 1, row)) } else { None },
-            if row + 1 < grid.rows { Some(grid.index(col, row + 1)) } else { None },
-            if col > 0 { Some(grid.index(col - 1, row)) } else { None },
+            if row > 0 {
+                Some(grid.index(col, row - 1))
+            } else {
+                None
+            },
+            if col + 1 < grid.cols {
+                Some(grid.index(col + 1, row))
+            } else {
+                None
+            },
+            if row + 1 < grid.rows {
+                Some(grid.index(col, row + 1))
+            } else {
+                None
+            },
+            if col > 0 {
+                Some(grid.index(col - 1, row))
+            } else {
+                None
+            },
         ];
 
         for (dir_i, n_opt) in neighbors.into_iter().enumerate() {
@@ -523,7 +586,10 @@ fn astar(
             }
             let n_pos = grid.nodes[n_idx].pos;
             let half_pt = point_scale_from_origin(n_pos, curr_pos, 0.5);
-            if aabbs.iter().any(|b| point_inside_bounds_strict(half_pt, *b)) {
+            if aabbs
+                .iter()
+                .any(|b| point_inside_bounds_strict(half_pt, *b))
+            {
                 continue;
             }
 
@@ -548,7 +614,8 @@ fn astar(
             if !visited || g_score < grid.nodes[n_idx].g {
                 let est_bends =
                     estimate_segment_count(n_pos, grid.nodes[end_idx].pos, n_heading, end_heading);
-                let h = m_dist(grid.nodes[end_idx].pos, n_pos) + est_bends * bend_multiplier.powi(2);
+                let h =
+                    m_dist(grid.nodes[end_idx].pos, n_pos) + est_bends * bend_multiplier.powi(2);
                 grid.nodes[n_idx].visited = true;
                 grid.nodes[n_idx].parent = Some(curr_idx);
                 grid.nodes[n_idx].h = h;
@@ -693,7 +760,9 @@ pub fn update_elbow_arrow_route(
     let mut routed: Option<Vec<Point>> = None;
     if let (Some(st), Some(et)) = (start_target, end_target) {
         let one_corner = heading_is_horizontal(start_heading) != heading_is_horizontal(end_heading);
-        if st.id != et.id && (one_corner || compare_heading(start_heading, flip_heading(end_heading))) {
+        if st.id != et.id
+            && (one_corner || compare_heading(start_heading, flip_heading(end_heading)))
+        {
             let ahead = (end_global[0] - start_global[0]) * start_heading[0] as f64
                 + (end_global[1] - start_global[1]) * start_heading[1] as f64;
             let (first_leg, last_leg) = if one_corner {
@@ -768,25 +837,49 @@ pub fn update_elbow_arrow_route(
             end_global[1] + 2.0,
         ];
         let seb = start_target.map_or(spb, |st| {
-            let head = get_binding_gap(st) * if arrow.start_arrowhead.is_some() { 6.0 } else { 2.0 };
+            let head = get_binding_gap(st)
+                * if arrow.start_arrowhead.is_some() {
+                    6.0
+                } else {
+                    2.0
+                };
             aabb_for_element(st, Some(offset_from_heading(start_heading, head, 1.0)))
         });
         let eeb = end_target.map_or(epb, |et| {
-            let head = get_binding_gap(et) * if arrow.end_arrowhead.is_some() { 6.0 } else { 2.0 };
+            let head = get_binding_gap(et)
+                * if arrow.end_arrowhead.is_some() {
+                    6.0
+                } else {
+                    2.0
+                };
             aabb_for_element(et, Some(offset_from_heading(end_heading, head, 1.0)))
         });
         let bounds_overlap = point_inside_bounds_strict(
             start_global,
             end_target.map_or(epb, |et| {
-                aabb_for_element(et, Some(offset_from_heading(end_heading, BASE_PADDING, BASE_PADDING)))
+                aabb_for_element(
+                    et,
+                    Some(offset_from_heading(end_heading, BASE_PADDING, BASE_PADDING)),
+                )
             }),
         ) || point_inside_bounds_strict(
             end_global,
             start_target.map_or(spb, |st| {
-                aabb_for_element(st, Some(offset_from_heading(start_heading, BASE_PADDING, BASE_PADDING)))
+                aabb_for_element(
+                    st,
+                    Some(offset_from_heading(
+                        start_heading,
+                        BASE_PADDING,
+                        BASE_PADDING,
+                    )),
+                )
             }),
         );
-        let common_pair = if bounds_overlap { [spb, epb] } else { [seb, eeb] };
+        let common_pair = if bounds_overlap {
+            [spb, epb]
+        } else {
+            [seb, eeb]
+        };
         let common = common_aabb(&common_pair);
         let no_targets = start_target.is_none() && end_target.is_none();
         let dyn_aabbs = generate_dynamic_aabbs(
@@ -794,22 +887,42 @@ pub fn update_elbow_arrow_route(
             if bounds_overlap { epb } else { eeb },
             common,
             if bounds_overlap {
-                offset_from_heading(start_heading, if no_targets { 0.0 } else { BASE_PADDING }, 0.0)
+                offset_from_heading(
+                    start_heading,
+                    if no_targets { 0.0 } else { BASE_PADDING },
+                    0.0,
+                )
             } else {
                 let h = if no_targets {
                     0.0
                 } else {
-                    BASE_PADDING - BASE_BINDING_GAP * if arrow.start_arrowhead.is_some() { 6.0 } else { 2.0 }
+                    BASE_PADDING
+                        - BASE_BINDING_GAP
+                            * if arrow.start_arrowhead.is_some() {
+                                6.0
+                            } else {
+                                2.0
+                            }
                 };
                 offset_from_heading(start_heading, h, BASE_PADDING)
             },
             if bounds_overlap {
-                offset_from_heading(end_heading, if no_targets { 0.0 } else { BASE_PADDING }, 0.0)
+                offset_from_heading(
+                    end_heading,
+                    if no_targets { 0.0 } else { BASE_PADDING },
+                    0.0,
+                )
             } else {
                 let h = if no_targets {
                     0.0
                 } else {
-                    BASE_PADDING - BASE_BINDING_GAP * if arrow.end_arrowhead.is_some() { 6.0 } else { 2.0 }
+                    BASE_PADDING
+                        - BASE_BINDING_GAP
+                            * if arrow.end_arrowhead.is_some() {
+                                6.0
+                            } else {
+                                2.0
+                            }
                 };
                 offset_from_heading(end_heading, h, BASE_PADDING)
             },
@@ -861,7 +974,10 @@ pub fn update_elbow_arrow_route(
                 if !is_exact_same(pts_path[0], start_global) {
                     pts_path.insert(0, start_global);
                 }
-                if !is_exact_same(*pts_path.last().unwrap(), end_global) {
+                if pts_path
+                    .last()
+                    .is_some_and(|p| !is_exact_same(*p, end_global))
+                {
                     pts_path.push(end_global);
                 }
                 routed = Some(pts_path);

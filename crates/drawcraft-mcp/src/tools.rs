@@ -466,7 +466,9 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
         "pointer" => pointer(b, &a),
         "key" => key(b, &a),
         "type_text" => type_text(b, &a),
-        "inspect_ui" => b.call("ui.inspect", json!({})).map(|v| ToolResult::json(&v)),
+        "inspect_ui" => b
+            .call("ui.inspect", json!({}))
+            .map(|v| ToolResult::json(&v)),
         "agent_folders" => b.agent_folders().map(|v| ToolResult::json(&v)),
         other => Err(format!("unknown tool `{other}`")),
     };
@@ -474,7 +476,10 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
 }
 
 fn exec(b: &mut dyn Backend, command: &str, params: Value) -> Result<Value, String> {
-    b.call("engine.execute", json!({"command": command, "params": params}))
+    b.call(
+        "engine.execute",
+        json!({"command": command, "params": params}),
+    )
 }
 
 fn s_arg<'a>(a: &'a Map<String, Value>, k: &str) -> Result<Option<&'a str>, String> {
@@ -511,7 +516,9 @@ fn inspect_opts(a: &Map<String, Value>) -> Result<Value, String> {
 }
 
 fn list_commands(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
-    let filter = s_arg(a, "filter")?.map(str::to_lowercase).unwrap_or_default();
+    let filter = s_arg(a, "filter")?
+        .map(str::to_lowercase)
+        .unwrap_or_default();
     let brief = matches!(a.get("brief"), Some(Value::Bool(true)));
     let all = b.call("engine.commands", json!({}))?;
     let list: Vec<Value> = all
@@ -773,10 +780,7 @@ fn export(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, Str
         return exec(b, "file.export", Value::Object(params)).map(|v| ToolResult::json(&v));
     }
     let res = exec(b, "file.export", Value::Object(params))?;
-    let fmt = res
-        .get("format")
-        .and_then(Value::as_str)
-        .unwrap_or("png");
+    let fmt = res.get("format").and_then(Value::as_str).unwrap_or("png");
     let bytes = decode_data(&res)?;
     match fmt {
         "png" => {
@@ -787,9 +791,9 @@ fn export(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, Str
                 &json!({"format": "png", "width": w, "height": h, "bytes": bytes.len()}),
             ))
         }
-        "svg" | "drawcraft" | "excalidraw" | "json" => {
-            Ok(ToolResult::text(String::from_utf8_lossy(&bytes).into_owned()))
-        }
+        "svg" | "drawcraft" | "excalidraw" | "json" => Ok(ToolResult::text(
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )),
         other => Ok(ToolResult::json(&json!({
             "format": other,
             "bytes": bytes.len(),

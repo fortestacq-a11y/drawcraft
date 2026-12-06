@@ -331,13 +331,7 @@ impl Element {
     pub fn is_rectanguloid(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "rectangle"
-                | "stickynote"
-                | "image"
-                | "iframe"
-                | "embeddable"
-                | "frame"
-                | "magicframe"
+            "rectangle" | "stickynote" | "image" | "iframe" | "embeddable" | "frame" | "magicframe"
         ) || (self.kind == "text" && self.container_id.is_none())
     }
 

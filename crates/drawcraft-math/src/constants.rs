@@ -1,3 +1,5 @@
+#![allow(clippy::excessive_precision)]
+
 /// Legendre-Gauss abscissae (x values) and weights for n=24.
 /// Reference: https://pomax.github.io/bezierinfo/legendre-gauss.html
 pub const LEGENDRE_GAUSS_N24_T: [f64; 24] = [

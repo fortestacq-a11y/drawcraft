@@ -48,7 +48,9 @@ impl Headless {
 
         match kind {
             "down" => {
-                self.session.ctrl.pointer_down((sx, sy), shift, alt, ctrl_mod);
+                self.session
+                    .ctrl
+                    .pointer_down((sx, sy), shift, alt, ctrl_mod);
             }
             "move" | "hover" => {
                 self.session
@@ -62,7 +64,9 @@ impl Headless {
                 self.session.ctrl.pointer_double_click((sx, sy));
             }
             "click" => {
-                self.session.ctrl.pointer_down((sx, sy), shift, alt, ctrl_mod);
+                self.session
+                    .ctrl
+                    .pointer_down((sx, sy), shift, alt, ctrl_mod);
                 self.session.ctrl.pointer_up();
             }
             "drag" => {
@@ -70,15 +74,27 @@ impl Headless {
                     .get("to")
                     .and_then(Value::as_array)
                     .ok_or("drag needs `to: [x, y]`")?;
-                let tx = to.first().and_then(f64_of).ok_or("bad `to`: expected [x, y]")?;
-                let ty = to.get(1).and_then(f64_of).ok_or("bad `to`: expected [x, y]")?;
+                let tx = to
+                    .first()
+                    .and_then(f64_of)
+                    .ok_or("bad `to`: expected [x, y]")?;
+                let ty = to
+                    .get(1)
+                    .and_then(f64_of)
+                    .ok_or("bad `to`: expected [x, y]")?;
                 let (tsx, tsy) = if p.get("sx").is_some() && p.get("sy").is_some() {
                     (tx as f32, ty as f32)
                 } else {
                     self.session.ctrl.scene.camera.scene_to_screen(tx, ty)
                 };
-                let steps = p.get("steps").and_then(Value::as_u64).unwrap_or(8).clamp(1, 200);
-                self.session.ctrl.pointer_down((sx, sy), shift, alt, ctrl_mod);
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(8)
+                    .clamp(1, 200);
+                self.session
+                    .ctrl
+                    .pointer_down((sx, sy), shift, alt, ctrl_mod);
                 for i in 1..=steps {
                     let t = i as f32 / steps as f32;
                     self.session.ctrl.pointer_moved_with_mods(
@@ -96,7 +112,13 @@ impl Headless {
                 ))
             }
         }
-        let mut sel: Vec<&String> = self.session.ctrl.scene.selected_element_ids.iter().collect();
+        let mut sel: Vec<&String> = self
+            .session
+            .ctrl
+            .scene
+            .selected_element_ids
+            .iter()
+            .collect();
         sel.sort();
         Ok(json!({
             "selection": sel,
@@ -125,22 +147,72 @@ impl Headless {
         match key {
             "Escape" => return self.session.execute("select.none", &json!({})),
             "Delete" | "Backspace" => return self.session.execute("element.delete", &json!({})),
-            "ArrowLeft" => return self.session.execute("edit.nudge", &json!({"dx": -1, "dy": 0, "big": shift})),
-            "ArrowRight" => return self.session.execute("edit.nudge", &json!({"dx": 1, "dy": 0, "big": shift})),
-            "ArrowUp" => return self.session.execute("edit.nudge", &json!({"dx": 0, "dy": -1, "big": shift})),
-            "ArrowDown" => return self.session.execute("edit.nudge", &json!({"dx": 0, "dy": 1, "big": shift})),
-            "1" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "selection"})),
-            "2" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "rectangle"})),
-            "3" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "diamond"})),
-            "4" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "ellipse"})),
-            "5" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "arrow"})),
-            "6" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "line"})),
-            "7" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "freedraw"})),
-            "8" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "text"})),
-            "0" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "eraser"})),
-            "h" | "H" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "hand"})),
-            "f" | "F" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "frame"})),
-            "k" | "K" if !cmd && !alt => return self.session.execute("tool.set", &json!({"tool": "laser"})),
+            "ArrowLeft" => {
+                return self
+                    .session
+                    .execute("edit.nudge", &json!({"dx": -1, "dy": 0, "big": shift}))
+            }
+            "ArrowRight" => {
+                return self
+                    .session
+                    .execute("edit.nudge", &json!({"dx": 1, "dy": 0, "big": shift}))
+            }
+            "ArrowUp" => {
+                return self
+                    .session
+                    .execute("edit.nudge", &json!({"dx": 0, "dy": -1, "big": shift}))
+            }
+            "ArrowDown" => {
+                return self
+                    .session
+                    .execute("edit.nudge", &json!({"dx": 0, "dy": 1, "big": shift}))
+            }
+            "1" if !cmd && !alt => {
+                return self
+                    .session
+                    .execute("tool.set", &json!({"tool": "selection"}))
+            }
+            "2" if !cmd && !alt => {
+                return self
+                    .session
+                    .execute("tool.set", &json!({"tool": "rectangle"}))
+            }
+            "3" if !cmd && !alt => {
+                return self
+                    .session
+                    .execute("tool.set", &json!({"tool": "diamond"}))
+            }
+            "4" if !cmd && !alt => {
+                return self
+                    .session
+                    .execute("tool.set", &json!({"tool": "ellipse"}))
+            }
+            "5" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "arrow"}))
+            }
+            "6" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "line"}))
+            }
+            "7" if !cmd && !alt => {
+                return self
+                    .session
+                    .execute("tool.set", &json!({"tool": "freedraw"}))
+            }
+            "8" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "text"}))
+            }
+            "0" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "eraser"}))
+            }
+            "h" | "H" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "hand"}))
+            }
+            "f" | "F" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "frame"}))
+            }
+            "k" | "K" if !cmd && !alt => {
+                return self.session.execute("tool.set", &json!({"tool": "laser"}))
+            }
             _ => {}
         }
         Err(format!("no shortcut for `{key}` with these modifiers"))
@@ -271,7 +343,12 @@ impl Backend for Headless {
         "headless (in-process DrawCraft engine; no window)".into()
     }
 
-    fn render_png(&mut self, scale: f64, background: bool, dark_mode: Option<bool>) -> Result<Vec<u8>, String> {
+    fn render_png(
+        &mut self,
+        scale: f64,
+        background: bool,
+        dark_mode: Option<bool>,
+    ) -> Result<Vec<u8>, String> {
         let mut cfg = ExportConfig::from_scene(&self.session.ctrl.scene);
         cfg.export_scale = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.1, 16.0)
@@ -296,6 +373,8 @@ impl Backend for Headless {
     }
 
     fn agent_folders(&mut self) -> Result<Value, String> {
-        Ok(file_access::folders_answer(file_access::current().as_deref()))
+        Ok(file_access::folders_answer(
+            file_access::current().as_deref(),
+        ))
     }
 }

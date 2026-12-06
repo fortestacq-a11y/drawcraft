@@ -105,12 +105,12 @@ fn get_resize_anchor(
         };
     }
     match dir {
-        TransformHandleDirection::E | TransformHandleDirection::Se | TransformHandleDirection::S => {
-            ResizeAnchor::TopLeft
-        }
-        TransformHandleDirection::N | TransformHandleDirection::Nw | TransformHandleDirection::W => {
-            ResizeAnchor::BottomRight
-        }
+        TransformHandleDirection::E
+        | TransformHandleDirection::Se
+        | TransformHandleDirection::S => ResizeAnchor::TopLeft,
+        TransformHandleDirection::N
+        | TransformHandleDirection::Nw
+        | TransformHandleDirection::W => ResizeAnchor::BottomRight,
         TransformHandleDirection::Ne => ResizeAnchor::BottomLeft,
         TransformHandleDirection::Sw => ResizeAnchor::TopRight,
     }
@@ -382,8 +382,16 @@ pub fn resize_multiple_elements_from_pointer(
         let offset_x = orig.x - anchor_x;
         let offset_y = orig.y - anchor_y;
         let is_linear_or_freedraw = orig.is_linear() || orig.is_freedraw();
-        let shift_x = if flip_x && !is_linear_or_freedraw { w } else { 0.0 };
-        let shift_y = if flip_y && !is_linear_or_freedraw { h } else { 0.0 };
+        let shift_x = if flip_x && !is_linear_or_freedraw {
+            w
+        } else {
+            0.0
+        };
+        let shift_y = if flip_y && !is_linear_or_freedraw {
+            h
+        } else {
+            0.0
+        };
         el.x = anchor_x + flip_factor_x * (offset_x * scale_x + shift_x);
         el.y = anchor_y + flip_factor_y * (offset_y * scale_y + shift_y);
         el.width = w;
@@ -408,7 +416,10 @@ pub fn get_perfect_element_size(height: f64, width: f64) -> (f64, f64) {
     }
 }
 
-pub fn selection_bounds(elements: &[Element], selected_ids: &std::collections::HashSet<String>) -> Option<Bounds> {
+pub fn selection_bounds(
+    elements: &[Element],
+    selected_ids: &std::collections::HashSet<String>,
+) -> Option<Bounds> {
     get_common_bounds(
         elements
             .iter()

@@ -126,7 +126,11 @@ pub fn render_interactive_scene(
 
     // Frame drop target highlight
     if let Some(fid) = &overlay.frame_to_highlight_id {
-        if let Some(frame) = scene.elements.iter().find(|e| !e.is_deleted && &e.id == fid) {
+        if let Some(frame) = scene
+            .elements
+            .iter()
+            .find(|e| !e.is_deleted && &e.id == fid)
+        {
             let hl_color = crate::color::apply_dark_mode_filter(
                 Color::from_rgba8(0, 118, 255, 255),
                 scene.dark_mode,
@@ -317,8 +321,22 @@ fn render_snap_lines(
     };
     let cross_size = 2.0 / zoom;
     let draw_cross = |painter: &mut Painter, x: f32, y: f32| {
-        painter.stroke_line(x - cross_size, y - cross_size, x + cross_size, y + cross_size, color, &stroke);
-        painter.stroke_line(x + cross_size, y - cross_size, x - cross_size, y + cross_size, color, &stroke);
+        painter.stroke_line(
+            x - cross_size,
+            y - cross_size,
+            x + cross_size,
+            y + cross_size,
+            color,
+            &stroke,
+        );
+        painter.stroke_line(
+            x + cross_size,
+            y - cross_size,
+            x - cross_size,
+            y + cross_size,
+            color,
+            &stroke,
+        );
     };
 
     for line in snap_lines {
@@ -368,19 +386,75 @@ fn render_snap_lines(
                     SnapDirection::Horizontal => {
                         let y = align(fy, scroll_y);
                         let mx = (fx + tx) / 2.0;
-                        painter.stroke_line(align(fx, scroll_x), y - full, align(fx, scroll_x), y + full, color, &stroke);
-                        painter.stroke_line(mx - quarter, y - half, mx - quarter, y + half, color, &stroke);
-                        painter.stroke_line(mx + quarter, y - half, mx + quarter, y + half, color, &stroke);
-                        painter.stroke_line(align(tx, scroll_x), y - full, align(tx, scroll_x), y + full, color, &stroke);
+                        painter.stroke_line(
+                            align(fx, scroll_x),
+                            y - full,
+                            align(fx, scroll_x),
+                            y + full,
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            mx - quarter,
+                            y - half,
+                            mx - quarter,
+                            y + half,
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            mx + quarter,
+                            y - half,
+                            mx + quarter,
+                            y + half,
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            align(tx, scroll_x),
+                            y - full,
+                            align(tx, scroll_x),
+                            y + full,
+                            color,
+                            &stroke,
+                        );
                         painter.stroke_line(fx, y, tx, y, color, &stroke);
                     }
                     SnapDirection::Vertical => {
                         let x = align(fx, scroll_x);
                         let my = (fy + ty) / 2.0;
-                        painter.stroke_line(x - full, align(fy, scroll_y), x + full, align(fy, scroll_y), color, &stroke);
-                        painter.stroke_line(x - half, my - quarter, x + half, my - quarter, color, &stroke);
-                        painter.stroke_line(x - half, my + quarter, x + half, my + quarter, color, &stroke);
-                        painter.stroke_line(x - full, align(ty, scroll_y), x + full, align(ty, scroll_y), color, &stroke);
+                        painter.stroke_line(
+                            x - full,
+                            align(fy, scroll_y),
+                            x + full,
+                            align(fy, scroll_y),
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            x - half,
+                            my - quarter,
+                            x + half,
+                            my - quarter,
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            x - half,
+                            my + quarter,
+                            x + half,
+                            my + quarter,
+                            color,
+                            &stroke,
+                        );
+                        painter.stroke_line(
+                            x - full,
+                            align(ty, scroll_y),
+                            x + full,
+                            align(ty, scroll_y),
+                            color,
+                            &stroke,
+                        );
                         painter.stroke_line(x, fy, x, ty, color, &stroke);
                     }
                 }

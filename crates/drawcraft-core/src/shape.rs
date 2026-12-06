@@ -109,15 +109,9 @@ pub fn generate_rough_options(element: &Element, continuous_path: bool) -> Rough
                 options.curve_fitting = 1.0;
             }
         }
-        "line" | "freedraw" => {
-            if element
-                .points
-                .as_deref()
-                .is_some_and(is_path_a_loop)
-            {
-                options.fill_style = element.fill_style.as_rough_fill();
-                options.has_fill = !is_transparent(&element.background_color);
-            }
+        "line" | "freedraw" if element.points.as_deref().is_some_and(is_path_a_loop) => {
+            options.fill_style = element.fill_style.as_rough_fill();
+            options.has_fill = !is_transparent(&element.background_color);
         }
         _ => {}
     }
@@ -211,7 +205,7 @@ pub fn generate_elbow_arrow_shape(route_points: &[[f64; 2]], radius: f64) -> Str
     }
 
     let mut d = vec![format!("M {} {}", points[0][0], points[0][1])];
-    for chunk in subpoints.chunks_exact(3) {
+    for chunk in subpoints.as_chunks::<3>().0 {
         d.push(format!("L {} {}", chunk[0][0], chunk[0][1]));
         d.push(format!(
             "Q {} {}, {} {}",
@@ -260,7 +254,8 @@ pub fn get_arrowhead_angle(arrowhead: &str, size: Option<f64>) -> f64 {
                 0.0,
                 1.0,
             );
-            ARROW_ARROWHEAD_ANGLE + (ARROW_ARROWHEAD_WIDEST_ANGLE - ARROW_ARROWHEAD_ANGLE) * shrinkage
+            ARROW_ARROWHEAD_ANGLE
+                + (ARROW_ARROWHEAD_WIDEST_ANGLE - ARROW_ARROWHEAD_ANGLE) * shrinkage
         }
         _ => 25.0,
     }
@@ -323,11 +318,7 @@ fn get_sides_clear_size(corner: &ArrowheadCorner, side_angle_deg: f64, clearance
     (corner.length * corner.turn.sin() - clearance) / (corner.turn - angle).sin()
 }
 
-fn get_cardinality_marker_scale(
-    marker: &str,
-    corner: &ArrowheadCorner,
-    stroke_width: f64,
-) -> f64 {
+fn get_cardinality_marker_scale(marker: &str, corner: &ArrowheadCorner, stroke_width: f64) -> f64 {
     let bar = |offset: f64| -> f64 {
         let angle = degrees_to_radians(get_arrowhead_angle("cardinality_one", None));
         corner.length
@@ -349,12 +340,8 @@ fn get_cardinality_marker_scale(
         "cardinality_one_or_many" => 1.0f64
             .min(crows_foot())
             .min(bar(CARDINALITY_ONE_OR_MANY_BAR_OFFSET)),
-        "cardinality_exactly_one" => 1.0f64
-            .min(bar(CARDINALITY_INNER_BAR_OFFSET))
-            .min(bar(0.0)),
-        "cardinality_zero_or_one" => 1.0f64
-            .min(circle())
-            .min(bar(CARDINALITY_INNER_BAR_OFFSET)),
+        "cardinality_exactly_one" => 1.0f64.min(bar(CARDINALITY_INNER_BAR_OFFSET)).min(bar(0.0)),
+        "cardinality_zero_or_one" => 1.0f64.min(circle()).min(bar(CARDINALITY_INNER_BAR_OFFSET)),
         "cardinality_zero_or_many" => 1.0f64.min(crows_foot()).min(circle()),
         _ => 1.0,
     }
@@ -442,7 +429,11 @@ pub fn get_arrowhead_points(
         return None;
     }
 
-    let index = if position == "start" { 1 } else { ops.len() - 1 };
+    let index = if position == "start" {
+        1
+    } else {
+        ops.len() - 1
+    };
     let Op::BCurveTo(d0, d1, d2, d3, d4, d5) = ops[index] else {
         return None;
     };
@@ -552,9 +543,7 @@ pub fn get_arrowhead_points(
                 (ty - py).atan2(tx - px),
             )
         };
-        return Some(ArrowheadPoints::Diamond([
-            tx, ty, x3, y3, ox, oy, x4, y4,
-        ]));
+        return Some(ArrowheadPoints::Diamond([tx, ty, x3, y3, ox, oy, x4, y4]));
     }
 
     Some(ArrowheadPoints::TriangleOrArrow([tx, ty, x3, y3, x4, y4]))
@@ -613,7 +602,10 @@ fn generate_arrowhead_cardinality_one(
     let Some(ArrowheadPoints::TriangleOrArrow([_, _, x3, y3, x4, y4])) = pts else {
         return Vec::new();
     };
-    vec![(rg.line(x3, y3, x4, y4, line_opts), FillColorRole::ElementStroke)]
+    vec![(
+        rg.line(x3, y3, x4, y4, line_opts),
+        FillColorRole::ElementStroke,
+    )]
 }
 
 fn generate_arrowhead_lines_to_tip(
@@ -625,8 +617,14 @@ fn generate_arrowhead_lines_to_tip(
         return Vec::new();
     };
     vec![
-        (rg.line(x3, y3, x2, y2, line_opts), FillColorRole::ElementStroke),
-        (rg.line(x4, y4, x2, y2, line_opts), FillColorRole::ElementStroke),
+        (
+            rg.line(x3, y3, x2, y2, line_opts),
+            FillColorRole::ElementStroke,
+        ),
+        (
+            rg.line(x4, y4, x2, y2, line_opts),
+            FillColorRole::ElementStroke,
+        ),
     ]
 }
 
@@ -701,9 +699,7 @@ fn get_arrowhead_shapes(
                 FillColorRole::ElementStroke
             };
             vec![(
-                fill_arrowhead_outline(
-                    rg.polygon(&[[x, y], [x2, y2], [x3, y3], [x4, y4]], &opts),
-                ),
+                fill_arrowhead_outline(rg.polygon(&[[x, y], [x2, y2], [x3, y3], [x4, y4]], &opts)),
                 role,
             )]
         }
@@ -842,7 +838,10 @@ pub fn get_freedraw_outline_points(element: &Element) -> Vec<[f64; 2]> {
     let pressures = element.pressures.as_deref().unwrap_or(&[]);
 
     let input_points: Vec<FreehandInputPoint> = if simulate {
-        points.iter().map(|&p| FreehandInputPoint::from(p)).collect()
+        points
+            .iter()
+            .map(|&p| FreehandInputPoint::from(p))
+            .collect()
     } else if !points.is_empty() {
         points
             .iter()

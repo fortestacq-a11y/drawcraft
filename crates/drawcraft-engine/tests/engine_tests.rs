@@ -118,13 +118,8 @@ fn inspect_supports_fields_and_outline_and_roots_confine_io() {
     std::fs::create_dir_all(&wdir).unwrap();
     std::fs::write(rdir.join("in.txt"), b"hello").unwrap();
 
-    let roots = Arc::new(
-        Roots::new(
-            &[rdir.display().to_string()],
-            &[wdir.display().to_string()],
-        )
-        .unwrap(),
-    );
+    let roots =
+        Arc::new(Roots::new(&[rdir.display().to_string()], &[wdir.display().to_string()]).unwrap());
     confined(Some(&roots), || {
         assert_eq!(read(rdir.join("in.txt")).unwrap(), b"hello");
         assert!(write(rdir.join("nope.txt"), b"x").is_err());
@@ -208,4 +203,38 @@ fn nested_batch_records_single_undo_and_validates_bindings() {
         )
         .unwrap_err();
     assert!(err.contains("frame"), "{err}");
+}
+
+#[test]
+fn panic_hunt_every_command_rejects_hostile_params_without_panicking() {
+    let mut s = Session::new();
+    let hostile_inputs = [
+        serde_json::Value::Null,
+        json!({}),
+        json!(123),
+        json!(true),
+        json!("bad"),
+        json!([]),
+        json!({"__unknown_hostile_key__": 1, "ids": ["nonexistent"], "x": f64::NAN, "width": -999999.0}),
+    ];
+    for spec in drawcraft_engine::all_commands() {
+        // Avoid writing real files during the sweep by passing bogus paths or empty params;
+        // every command must return Ok or Err without panicking.
+        if spec.id.starts_with("file.") {
+            let _ = s.execute(spec.id, &json!({"__unknown_hostile_key__": true}));
+            continue;
+        }
+        for input in &hostile_inputs {
+            let _ = s.execute(spec.id, input);
+        }
+    }
+}
+
+#[test]
+fn run_guarded_catches_panics_and_preserves_caller() {
+    let res: Result<(), String> = drawcraft_engine::run_guarded(|| {
+        panic!("simulated command bug");
+    });
+    let err = res.unwrap_err();
+    assert!(err.contains("simulated command bug"), "{err}");
 }

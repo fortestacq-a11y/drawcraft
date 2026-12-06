@@ -137,7 +137,10 @@ impl<'a> Painter<'a> {
         let sy = dest_h / ch;
         let xform = self
             .current
-            .pre_concat(Transform::from_translate(dest_x - cx * sx, dest_y - cy * sy))
+            .pre_concat(Transform::from_translate(
+                dest_x - cx * sx,
+                dest_y - cy * sy,
+            ))
             .pre_concat(Transform::from_scale(sx, sy));
 
         let clipped = self.push_clip_rect(dest_x, dest_y, dest_w, dest_h);
@@ -264,7 +267,7 @@ pub fn round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     if r <= 0.0 {
         return Rect::from_xywh(x, y, w, h).map(PathBuilder::from_rect);
     }
-    let k = 0.5522847498307936 * r;
+    let k = 0.552_284_8 * r;
     let mut pb = PathBuilder::new();
     pb.move_to(x + r, y);
     pb.line_to(x + w - r, y);
@@ -280,7 +283,7 @@ pub fn round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 }
 
 pub fn circle_path(cx: f32, cy: f32, r: f32) -> Option<Path> {
-    let k = 0.5522847498307936 * r;
+    let k = 0.552_284_8 * r;
     let mut pb = PathBuilder::new();
     pb.move_to(cx + r, cy);
     pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);

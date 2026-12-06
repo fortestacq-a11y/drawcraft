@@ -83,7 +83,12 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
             }
         }
         2 => {
-            for (idx, entry) in doc.library_items.unwrap_or_default().into_iter().enumerate() {
+            for (idx, entry) in doc
+                .library_items
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
                 match entry {
                     RawLibraryItemEntry::V2(mut item) => {
                         item.elements.retain(|e| !e.is_deleted);

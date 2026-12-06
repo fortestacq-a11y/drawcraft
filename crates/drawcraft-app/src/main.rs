@@ -1,9 +1,12 @@
 mod command_palette;
 mod control;
 mod control_server;
+mod crash;
+mod frame_guard;
 mod icons;
 mod interaction;
 mod panels;
+mod start_guard;
 mod theme;
 
 use std::collections::HashMap;
@@ -11,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use command_palette::{render_command_palette, CommandPaletteState, PaletteAction};
-use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
 use drawcraft_core::text::{
     get_line_height, get_line_height_in_px, get_line_width, is_valid_text_container,
     normalize_text, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
@@ -20,25 +22,25 @@ use drawcraft_core::zindex::ZOrderAction;
 use drawcraft_core::{serialize_scene, MAX_ZOOM, MIN_ZOOM};
 use drawcraft_render::{
     export_to_png_bytes, export_to_svg_string, extract_png_scene_metadata,
-    extract_svg_scene_metadata, ExportConfig, InteractiveOverlay, Renderer,
-    DEFAULT_EXPORT_PADDING,
+    extract_svg_scene_metadata, ExportConfig, InteractiveOverlay, Renderer, DEFAULT_EXPORT_PADDING,
 };
+use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
 use icons::{icon_tile_button, seg_button, tool_dock_button, IconCache, IconId};
 use interaction::{now_ms, EditorController, Interaction, Tool};
 use panels::{ColorPickerState, ColorTarget, LibraryPanelState};
 use theme::{ThemePalette, UiMetrics, TITLE_BAR_HEIGHT};
 
-const SAMPLE_SCENE_JSON: &str =
-    include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
+const SAMPLE_SCENE_JSON: &str = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
 const APP_ICON_256_PNG: &[u8] = include_bytes!("../assets/app_icon_256.png");
 
 fn load_app_icon_data() -> egui::IconData {
-    let decoded = image::load_from_memory(APP_ICON_256_PNG)
-        .expect("embedded app_icon_256.png is valid PNG")
-        .into_rgba8();
-    let (width, height) = decoded.dimensions();
+    let Ok(decoded) = image::load_from_memory(APP_ICON_256_PNG) else {
+        return egui::IconData::default();
+    };
+    let rgba = decoded.into_rgba8();
+    let (width, height) = rgba.dimensions();
     egui::IconData {
-        rgba: decoded.into_raw(),
+        rgba: rgba.into_raw(),
         width,
         height,
     }
@@ -84,6 +86,10 @@ pub(crate) struct DrawCraftDesktopApp {
     pub(crate) control_queue: Option<control_server::Queue>,
     pub(crate) pending_screenshot: Option<control::PendingScreenshot>,
     _control_running: Option<control_server::Running>,
+    pub(crate) consecutive_frame_panics: u32,
+    pub(crate) crash_banner: Option<String>,
+    pub(crate) state_dir: PathBuf,
+    pub(crate) start_marked_open: bool,
 }
 
 impl DrawCraftDesktopApp {
@@ -128,6 +134,10 @@ impl DrawCraftDesktopApp {
             control_queue,
             pending_screenshot: None,
             _control_running: control_running,
+            consecutive_frame_panics: 0,
+            crash_banner: None,
+            state_dir: crash::default_state_dir(),
+            start_marked_open: false,
         }
     }
 
@@ -394,7 +404,10 @@ impl DrawCraftDesktopApp {
 
     fn open_library_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("DrawCraft / Excalidraw Library", &["drawcraftlib", "excalidrawlib", "json"])
+            .add_filter(
+                "DrawCraft / Excalidraw Library",
+                &["drawcraftlib", "excalidrawlib", "json"],
+            )
             .pick_file()
         {
             match std::fs::read_to_string(&path) {
@@ -449,7 +462,10 @@ impl DrawCraftDesktopApp {
             PaletteAction::ToggleSnap => self.ctrl.scene.toggle_objects_snap_mode(),
             PaletteAction::ZoomToFit => {
                 if let Some(b) = self.ctrl.scene.content_bounds() {
-                    self.ctrl.scene.camera.zoom_to_rect(b, viewport_w, viewport_h);
+                    self.ctrl
+                        .scene
+                        .camera
+                        .zoom_to_rect(b, viewport_w, viewport_h);
                 }
             }
             PaletteAction::ResetZoom => {
@@ -576,7 +592,8 @@ impl DrawCraftDesktopApp {
             for ev in events {
                 match ev {
                     egui::Event::Text(text) => {
-                        let cmd = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt);
+                        let cmd = ctx
+                            .input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt);
                         if !cmd && !text.is_empty() && text.chars().all(|c| !c.is_control()) {
                             let byte_idx = char_to_byte_idx(&buf, cursor);
                             buf.insert_str(byte_idx, &text);
@@ -667,9 +684,8 @@ impl DrawCraftDesktopApp {
         self.text_cursor_id = None;
         self.text_cursor_pos = 0;
         if self.ctrl.editing_frame.is_some() {
-            let commit = ctx.input(|i| {
-                i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)
-            });
+            let commit =
+                ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter));
             if commit {
                 self.ctrl.commit_frame_edit();
             }
@@ -759,10 +775,14 @@ impl DrawCraftDesktopApp {
             let zoom_in_ev = cmd
                 && (i.key_pressed(egui::Key::Plus)
                     || i.key_pressed(egui::Key::Equals)
-                    || i.events.iter().any(|e| matches!(e, egui::Event::Text(s) if s == "+" || s == "=")));
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Text(s) if s == "+" || s == "=")));
             let zoom_out_ev = cmd
                 && (i.key_pressed(egui::Key::Minus)
-                    || i.events.iter().any(|e| matches!(e, egui::Event::Text(s) if s == "-" || s == "_")));
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Text(s) if s == "-" || s == "_")));
             let zoom_reset_ev = cmd && i.key_pressed(egui::Key::Num0);
             if zoom_reset_ev {
                 self.ctrl.scene.camera.zoom = 1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -781,7 +801,10 @@ impl DrawCraftDesktopApp {
             }
             if shift && i.key_pressed(egui::Key::Num1) {
                 if let Some(b) = self.ctrl.scene.content_bounds() {
-                    self.ctrl.scene.camera.zoom_to_rect(b, viewport_w, viewport_h);
+                    self.ctrl
+                        .scene
+                        .camera
+                        .zoom_to_rect(b, viewport_w, viewport_h);
                 }
             }
             if alt && shift && i.key_pressed(egui::Key::D) {
@@ -979,7 +1002,12 @@ fn draw_in_place_text_caret(
     let Some(state) = &ctrl.editing_text else {
         return;
     };
-    let Some(el) = ctrl.scene.elements.iter().find(|e| e.id == state.element_id) else {
+    let Some(el) = ctrl
+        .scene
+        .elements
+        .iter()
+        .find(|e| e.id == state.element_id)
+    else {
         return;
     };
 
@@ -1023,7 +1051,7 @@ fn draw_in_place_text_caret(
 
     let time = ctx.input(|i| i.time);
     ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    if (time * 2.0) as u64 % 2 == 0 {
+    if ((time * 2.0) as u64).is_multiple_of(2) {
         let color = if ctrl.scene.dark_mode {
             Color32::from_rgb(244, 244, 249)
         } else {
@@ -1056,21 +1084,45 @@ fn detect_window_resize_direction(
     let bottom_c = screen_rect.bottom() - pos.y <= CORNER;
 
     if (left_c && top_edge) || (left_edge && top_c) {
-        Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe))
+        Some((
+            egui::ResizeDirection::NorthWest,
+            egui::CursorIcon::ResizeNwSe,
+        ))
     } else if (right_c && top_edge) || (right_edge && top_c) {
-        Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw))
+        Some((
+            egui::ResizeDirection::NorthEast,
+            egui::CursorIcon::ResizeNeSw,
+        ))
     } else if (left_c && bottom_edge) || (left_edge && bottom_c) {
-        Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw))
+        Some((
+            egui::ResizeDirection::SouthWest,
+            egui::CursorIcon::ResizeNeSw,
+        ))
     } else if (right_c && bottom_edge) || (right_edge && bottom_c) {
-        Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe))
+        Some((
+            egui::ResizeDirection::SouthEast,
+            egui::CursorIcon::ResizeNwSe,
+        ))
     } else if left_edge {
-        Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeHorizontal))
+        Some((
+            egui::ResizeDirection::West,
+            egui::CursorIcon::ResizeHorizontal,
+        ))
     } else if right_edge {
-        Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeHorizontal))
+        Some((
+            egui::ResizeDirection::East,
+            egui::CursorIcon::ResizeHorizontal,
+        ))
     } else if top_edge {
-        Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeVertical))
+        Some((
+            egui::ResizeDirection::North,
+            egui::CursorIcon::ResizeVertical,
+        ))
     } else if bottom_edge {
-        Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeVertical))
+        Some((
+            egui::ResizeDirection::South,
+            egui::CursorIcon::ResizeVertical,
+        ))
     } else {
         None
     }
@@ -1156,7 +1208,10 @@ impl DrawCraftDesktopApp {
                         0 => {
                             // Minimize bar
                             ui.painter().line_segment(
-                                [egui::pos2(c.x - 4.0, c.y + 2.5), egui::pos2(c.x + 4.0, c.y + 2.5)],
+                                [
+                                    egui::pos2(c.x - 4.0, c.y + 2.5),
+                                    egui::pos2(c.x + 4.0, c.y + 2.5),
+                                ],
                                 Stroke::new(1.5_f32, glyph_col),
                             );
                             if resp.clicked() {
@@ -1180,7 +1235,8 @@ impl DrawCraftDesktopApp {
                                     Stroke::new(1.2_f32, glyph_col),
                                     egui::StrokeKind::Middle,
                                 );
-                                ui.painter().rect_filled(front, CornerRadius::same(1), circle_bg);
+                                ui.painter()
+                                    .rect_filled(front, CornerRadius::same(1), circle_bg);
                                 ui.painter().rect_stroke(
                                     front,
                                     CornerRadius::same(1),
@@ -1197,17 +1253,25 @@ impl DrawCraftDesktopApp {
                                 );
                             }
                             if resp.clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                    !is_maximized,
+                                ));
                             }
                         }
                         _ => {
                             // Close cross
                             ui.painter().line_segment(
-                                [egui::pos2(c.x - 3.6, c.y - 3.6), egui::pos2(c.x + 3.6, c.y + 3.6)],
+                                [
+                                    egui::pos2(c.x - 3.6, c.y - 3.6),
+                                    egui::pos2(c.x + 3.6, c.y + 3.6),
+                                ],
                                 Stroke::new(1.5_f32, glyph_col),
                             );
                             ui.painter().line_segment(
-                                [egui::pos2(c.x + 3.6, c.y - 3.6), egui::pos2(c.x - 3.6, c.y + 3.6)],
+                                [
+                                    egui::pos2(c.x + 3.6, c.y - 3.6),
+                                    egui::pos2(c.x - 3.6, c.y + 3.6),
+                                ],
                                 Stroke::new(1.5_f32, glyph_col),
                             );
                             if resp.clicked() {
@@ -1220,17 +1284,20 @@ impl DrawCraftDesktopApp {
                 // Draw centered filename + optional unsaved dot without blocking buttons or dragging
                 let max_center_half_w = ((controls_left - 16.0) - rect.center().x).max(40.0);
                 let clip_rect = egui::Rect::from_min_max(
-                    egui::pos2((rect.center().x - max_center_half_w).max(rect.left() + 12.0), rect.top()),
-                    egui::pos2((rect.center().x + max_center_half_w).min(controls_left - 8.0), rect.bottom()),
+                    egui::pos2(
+                        (rect.center().x - max_center_half_w).max(rect.left() + 12.0),
+                        rect.top(),
+                    ),
+                    egui::pos2(
+                        (rect.center().x + max_center_half_w).min(controls_left - 8.0),
+                        rect.bottom(),
+                    ),
                 );
                 let painter = ui.painter().with_clip_rect(clip_rect);
                 if dirty {
                     let full_label = format!("{file_name} •");
-                    let galley = painter.layout_no_wrap(
-                        full_label,
-                        FontId::proportional(13.5),
-                        title_color,
-                    );
+                    let galley =
+                        painter.layout_no_wrap(full_label, FontId::proportional(13.5), title_color);
                     let text_pos = egui::pos2(
                         rect.center().x - galley.size().x / 2.0,
                         rect.center().y - galley.size().y / 2.0,
@@ -1365,7 +1432,11 @@ impl DrawCraftDesktopApp {
                             ui,
                             &mut self.icons,
                             palette,
-                            if self.ctrl.tool_locked { IconId::Lock } else { IconId::Unlock },
+                            if self.ctrl.tool_locked {
+                                IconId::Lock
+                            } else {
+                                IconId::Unlock
+                            },
                             "Q",
                             self.ctrl.tool_locked,
                             top_btn_h,
@@ -1501,7 +1572,11 @@ impl DrawCraftDesktopApp {
                             ui,
                             &mut self.icons,
                             palette,
-                            if self.ctrl.scene.dark_mode { IconId::Sun } else { IconId::Moon },
+                            if self.ctrl.scene.dark_mode {
+                                IconId::Sun
+                            } else {
+                                IconId::Moon
+                            },
                             false,
                             egui::vec2(top_btn_h, top_btn_h),
                             top_icon_sz,
@@ -1583,7 +1658,13 @@ impl Default for TopBarBounds {
 }
 
 impl eframe::App for DrawCraftDesktopApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.run_guarded_frame(ctx, |app| app.update_inner(ctx, frame));
+    }
+}
+
+impl DrawCraftDesktopApp {
+    fn update_inner(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Lock UI chrome scale so Ctrl++/Ctrl+-/Ctrl+0 only zoom the canvas, never the UI.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if (ctx.zoom_factor() - 1.0).abs() > 1e-4 {
@@ -1601,6 +1682,13 @@ impl eframe::App for DrawCraftDesktopApp {
             // Initial load still pending: repaint promptly so it completes
             // within a frame or two and no loading indication can linger.
             ctx.request_repaint();
+        } else if !self.start_marked_open {
+            start_guard::opened(&self.state_dir);
+            self.start_marked_open = true;
+            crash::log_desktop(
+                "INFO",
+                "first frame presented cleanly; start sentinel cleared",
+            );
         }
         control::drain_requests(self, ctx);
 
@@ -1615,8 +1703,8 @@ impl eframe::App for DrawCraftDesktopApp {
         }
 
         // File dialog & Command Palette shortcuts handled outside handle_shortcuts
-        let (open_pressed, save_pressed, save_as_pressed, export_pressed, palette_pressed) =
-            ctx.input(|i| {
+        let (open_pressed, save_pressed, save_as_pressed, export_pressed, palette_pressed) = ctx
+            .input(|i| {
                 let cmd = i.modifiers.ctrl || i.modifiers.command;
                 let slash_pressed = i.key_pressed(egui::Key::Slash)
                     || i.events
@@ -1646,11 +1734,7 @@ impl eframe::App for DrawCraftDesktopApp {
             self.export_dark_mode = self.ctrl.scene.dark_mode;
             self.show_export_dialog = !self.show_export_dialog;
         }
-        self.handle_shortcuts(
-            ctx,
-            viewport_w,
-            (viewport_h - TITLE_BAR_HEIGHT).max(1.0),
-        );
+        self.handle_shortcuts(ctx, viewport_w, (viewport_h - TITLE_BAR_HEIGHT).max(1.0));
 
         let palette = ThemePalette::for_dark_mode(self.ctrl.scene.dark_mode);
         if self.last_dark_mode != Some(self.ctrl.scene.dark_mode) {
@@ -1681,10 +1765,8 @@ impl eframe::App for DrawCraftDesktopApp {
 
         let top_offset = self.render_custom_title_bar(ctx, !resize_blocking);
         let metrics = UiMetrics::compute(viewport_w, viewport_h, top_offset);
-        let mut canvas_rect = egui::Rect::from_min_max(
-            egui::pos2(0.0, top_offset),
-            screen_rect.max,
-        );
+        let mut canvas_rect =
+            egui::Rect::from_min_max(egui::pos2(0.0, top_offset), screen_rect.max);
         if !resize_blocking && self.color_picker.eyedropper_target.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }
@@ -1695,8 +1777,7 @@ impl eframe::App for DrawCraftDesktopApp {
             || self.show_about_dialog
             || resize_blocking;
 
-        let (laser_trails, eraser_trail, trails_animating) =
-            self.ctrl.tick_trails(now_ms() as f64);
+        let (laser_trails, eraser_trail, trails_animating) = self.ctrl.tick_trails(now_ms() as f64);
         if trails_animating {
             ctx.request_repaint();
         }
@@ -1709,21 +1790,33 @@ impl eframe::App for DrawCraftDesktopApp {
                     ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
                 canvas_rect = rect;
 
-                let (space_held, shift, ctrl, alt, middle_down, scroll_delta, zoom_delta, hover_pos, primary_down, primary_released) =
-                    ctx.input(|i| {
-                        (
-                            i.key_down(egui::Key::Space),
-                            i.modifiers.shift,
-                            i.modifiers.ctrl || i.modifiers.command,
-                            i.modifiers.alt,
-                            i.pointer.button_down(egui::PointerButton::Middle),
-                            i.raw_scroll_delta,
-                            i.zoom_delta(),
-                            i.pointer.hover_pos(),
-                            i.pointer.primary_pressed() || i.pointer.button_pressed(egui::PointerButton::Middle),
-                            i.pointer.primary_released() || i.pointer.button_released(egui::PointerButton::Middle),
-                        )
-                    });
+                let (
+                    space_held,
+                    shift,
+                    ctrl,
+                    alt,
+                    middle_down,
+                    scroll_delta,
+                    zoom_delta,
+                    hover_pos,
+                    primary_down,
+                    primary_released,
+                ) = ctx.input(|i| {
+                    (
+                        i.key_down(egui::Key::Space),
+                        i.modifiers.shift,
+                        i.modifiers.ctrl || i.modifiers.command,
+                        i.modifiers.alt,
+                        i.pointer.button_down(egui::PointerButton::Middle),
+                        i.raw_scroll_delta,
+                        i.zoom_delta(),
+                        i.pointer.hover_pos(),
+                        i.pointer.primary_pressed()
+                            || i.pointer.button_pressed(egui::PointerButton::Middle),
+                        i.pointer.primary_released()
+                            || i.pointer.button_released(egui::PointerButton::Middle),
+                    )
+                });
 
                 // Zoom / pan from wheel or trackpad
                 if !modal_blocking && response.hovered() {
@@ -1761,14 +1854,18 @@ impl eframe::App for DrawCraftDesktopApp {
                         if let Some(pos) = hover_pos {
                             if let Some((cw, ch, rgba)) = &self.last_canvas_rgba {
                                 let px = (((pos.x - rect.min.x) * dpr).round() as isize)
-                                    .clamp(0, (*cw as isize - 1).max(0)) as usize;
+                                    .clamp(0, (*cw as isize - 1).max(0))
+                                    as usize;
                                 let py = (((pos.y - rect.min.y) * dpr).round() as isize)
-                                    .clamp(0, (*ch as isize - 1).max(0)) as usize;
+                                    .clamp(0, (*ch as isize - 1).max(0))
+                                    as usize;
                                 let idx = (py * (*cw as usize) + px) * 4;
                                 if idx + 3 < rgba.len() {
                                     let hex = format!(
                                         "#{:02x}{:02x}{:02x}",
-                                        rgba[idx], rgba[idx + 1], rgba[idx + 2]
+                                        rgba[idx],
+                                        rgba[idx + 1],
+                                        rgba[idx + 2]
                                     );
                                     match eye_target {
                                         ColorTarget::Stroke => {
@@ -1791,17 +1888,19 @@ impl eframe::App for DrawCraftDesktopApp {
                             let local = (pos.x - rect.min.x, pos.y - rect.min.y);
                             let now = ctx.input(|i| i.time);
                             let is_dbl = self.last_click_time.is_some_and(|t| now - t < 0.4)
-                                && self
-                                    .last_click_pos
-                                    .is_some_and(|p| p.distance(pos) < 6.0);
+                                && self.last_click_pos.is_some_and(|p| p.distance(pos) < 6.0);
                             self.last_click_time = Some(now);
                             self.last_click_pos = Some(pos);
 
                             if is_dbl && !middle_down && !space_held {
                                 self.ctrl.pointer_double_click(local);
                             } else {
-                                self.ctrl
-                                    .pointer_down(local, space_held || middle_down, shift, ctrl);
+                                self.ctrl.pointer_down(
+                                    local,
+                                    space_held || middle_down,
+                                    shift,
+                                    ctrl,
+                                );
                             }
                         }
                     }
@@ -1818,7 +1917,8 @@ impl eframe::App for DrawCraftDesktopApp {
                     }
                 }
 
-                if primary_released && !matches!(self.ctrl.interaction, interaction::Interaction::None)
+                if primary_released
+                    && !matches!(self.ctrl.interaction, interaction::Interaction::None)
                 {
                     self.ctrl.pointer_up();
                 }
@@ -1834,12 +1934,14 @@ impl eframe::App for DrawCraftDesktopApp {
                     laser_trails,
                     eraser_trail,
                 };
-                if let Some(pm) = self
-                    .renderer
-                    .render(&self.ctrl.scene, &overlay, rect.width(), rect.height(), dpr)
-                {
-                    self.last_canvas_rgba =
-                        Some((pm.width(), pm.height(), pm.data().to_vec()));
+                if let Some(pm) = self.renderer.render(
+                    &self.ctrl.scene,
+                    &overlay,
+                    rect.width(),
+                    rect.height(),
+                    dpr,
+                ) {
+                    self.last_canvas_rgba = Some((pm.width(), pm.height(), pm.data().to_vec()));
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [pm.width() as usize, pm.height() as usize],
                         pm.data(),
@@ -1900,19 +2002,62 @@ impl eframe::App for DrawCraftDesktopApp {
                         ui.separator();
                         ui.add_space(2.0);
                         for (icon, label, sc, act) in [
-                            (IconId::LoadFolder, "Open scene...", "Ctrl+O", PaletteAction::OpenScene),
-                            (IconId::SaveFloppy, "Save scene...", "Ctrl+S", PaletteAction::SaveScene),
-                            (IconId::ExportImage, "Export image...", "Ctrl+Shift+E", PaletteAction::OpenExportDialog),
-                            (IconId::Search, "Command palette", "Ctrl+/", PaletteAction::OpenShortcutsHelp),
-                            (IconId::Bolt, "Keyboard shortcuts", "?", PaletteAction::OpenShortcutsHelp),
                             (
-                                if self.ctrl.scene.dark_mode { IconId::Sun } else { IconId::Moon },
-                                if self.ctrl.scene.dark_mode { "Light mode" } else { "Dark mode" },
+                                IconId::LoadFolder,
+                                "Open scene...",
+                                "Ctrl+O",
+                                PaletteAction::OpenScene,
+                            ),
+                            (
+                                IconId::SaveFloppy,
+                                "Save scene...",
+                                "Ctrl+S",
+                                PaletteAction::SaveScene,
+                            ),
+                            (
+                                IconId::ExportImage,
+                                "Export image...",
+                                "Ctrl+Shift+E",
+                                PaletteAction::OpenExportDialog,
+                            ),
+                            (
+                                IconId::Search,
+                                "Command palette",
+                                "Ctrl+/",
+                                PaletteAction::OpenShortcutsHelp,
+                            ),
+                            (
+                                IconId::Bolt,
+                                "Keyboard shortcuts",
+                                "?",
+                                PaletteAction::OpenShortcutsHelp,
+                            ),
+                            (
+                                if self.ctrl.scene.dark_mode {
+                                    IconId::Sun
+                                } else {
+                                    IconId::Moon
+                                },
+                                if self.ctrl.scene.dark_mode {
+                                    "Light mode"
+                                } else {
+                                    "Dark mode"
+                                },
                                 "Shift+Alt+D",
                                 PaletteAction::ToggleDarkMode,
                             ),
-                            (IconId::Trash, "Clear canvas", "", PaletteAction::ClearCanvas),
-                            (IconId::Help, "About DrawCraft", "", PaletteAction::OpenShortcutsHelp),
+                            (
+                                IconId::Trash,
+                                "Clear canvas",
+                                "",
+                                PaletteAction::ClearCanvas,
+                            ),
+                            (
+                                IconId::Help,
+                                "About DrawCraft",
+                                "",
+                                PaletteAction::OpenShortcutsHelp,
+                            ),
                         ] {
                             let (rect, resp) =
                                 ui.allocate_exact_size(egui::vec2(216.0, 32.0), Sense::click());
@@ -2078,8 +2223,11 @@ impl eframe::App for DrawCraftDesktopApp {
                                             )
                                             .clicked()
                                             {
-                                                self.ctrl.editing_linear_id =
-                                                    if editing { None } else { Some(sel_id.clone()) };
+                                                self.ctrl.editing_linear_id = if editing {
+                                                    None
+                                                } else {
+                                                    Some(sel_id.clone())
+                                                };
                                             }
                                         }
                                         let sh = start_ah.as_deref().unwrap_or("none");
@@ -2141,83 +2289,83 @@ impl eframe::App for DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette
-                    .island_frame(10, Margin::same(5))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::ZoomOut,
-                                false,
-                                egui::vec2(btm_h - 2.0, btm_h),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Zoom out (Ctrl+-)")
-                            .clicked()
-                            {
+                palette.island_frame(10, Margin::same(5)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        if icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            &palette,
+                            IconId::ZoomOut,
+                            false,
+                            egui::vec2(btm_h - 2.0, btm_h),
+                            btm_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Zoom out (Ctrl+-)")
+                        .clicked()
+                        {
+                            self.ctrl
+                                .scene
+                                .camera
+                                .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                        }
+                        let zoom_pct = (self.ctrl.scene.camera.zoom * 100.0).round() as i32;
+                        if seg_button(
+                            ui,
+                            &mut self.icons,
+                            &palette,
+                            None,
+                            &format!("{zoom_pct}%"),
+                            false,
+                            false,
+                            egui::vec2((54.0 * chrome_s).round(), btm_h),
+                        )
+                        .on_hover_text("Reset zoom to 100% (Ctrl+0)")
+                        .clicked()
+                        {
+                            self.ctrl.scene.camera.zoom = 1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
+                        }
+                        if icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            &palette,
+                            IconId::ZoomIn,
+                            false,
+                            egui::vec2(btm_h - 2.0, btm_h),
+                            btm_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Zoom in (Ctrl++)")
+                        .clicked()
+                        {
+                            self.ctrl
+                                .scene
+                                .camera
+                                .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                        }
+                        if icon_tile_button(
+                            ui,
+                            &mut self.icons,
+                            &palette,
+                            IconId::ZoomReset,
+                            false,
+                            egui::vec2(btm_h, btm_h),
+                            btm_icon_sz,
+                            false,
+                        )
+                        .on_hover_text("Zoom to fit scene (Shift+1)")
+                        .clicked()
+                        {
+                            if let Some(b) = self.ctrl.scene.content_bounds() {
                                 self.ctrl
                                     .scene
                                     .camera
-                                    .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                                    .zoom_to_rect(b, viewport_w, viewport_h);
                             }
-                            let zoom_pct = (self.ctrl.scene.camera.zoom * 100.0).round() as i32;
-                            if seg_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                None,
-                                &format!("{zoom_pct}%"),
-                                false,
-                                false,
-                                egui::vec2((54.0 * chrome_s).round(), btm_h),
-                            )
-                            .on_hover_text("Reset zoom to 100% (Ctrl+0)")
-                            .clicked()
-                            {
-                                self.ctrl.scene.camera.zoom =
-                                    1.0f64.clamp(MIN_ZOOM, MAX_ZOOM);
-                            }
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::ZoomIn,
-                                false,
-                                egui::vec2(btm_h - 2.0, btm_h),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Zoom in (Ctrl++)")
-                            .clicked()
-                            {
-                                self.ctrl
-                                    .scene
-                                    .camera
-                                    .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
-                            }
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::ZoomReset,
-                                false,
-                                egui::vec2(btm_h, btm_h),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Zoom to fit scene (Shift+1)")
-                            .clicked()
-                            {
-                                if let Some(b) = self.ctrl.scene.content_bounds() {
-                                    self.ctrl.scene.camera.zoom_to_rect(b, viewport_w, viewport_h);
-                                }
-                            }
-                        });
+                        }
                     });
+                });
             });
 
         let history_x = (zoom_resp.response.rect.right() + 12.0).max(200.0);
@@ -2225,47 +2373,45 @@ impl eframe::App for DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [history_x, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette
-                    .island_frame(10, Margin::same(5))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.add_enabled_ui(self.ctrl.history.can_undo(), |ui| {
-                                if icon_tile_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    IconId::Undo,
-                                    false,
-                                    egui::vec2(btm_h, btm_h),
-                                    btm_icon_sz,
-                                    false,
-                                )
-                                .on_hover_text("Undo (Ctrl+Z)")
-                                .clicked()
-                                {
-                                    self.ctrl.undo();
-                                }
-                            });
-                            ui.add_enabled_ui(self.ctrl.history.can_redo(), |ui| {
-                                if icon_tile_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    IconId::Redo,
-                                    false,
-                                    egui::vec2(btm_h, btm_h),
-                                    btm_icon_sz,
-                                    false,
-                                )
-                                .on_hover_text("Redo (Ctrl+Shift+Z)")
-                                .clicked()
-                                {
-                                    self.ctrl.redo();
-                                }
-                            });
+                palette.island_frame(10, Margin::same(5)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.add_enabled_ui(self.ctrl.history.can_undo(), |ui| {
+                            if icon_tile_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                IconId::Undo,
+                                false,
+                                egui::vec2(btm_h, btm_h),
+                                btm_icon_sz,
+                                false,
+                            )
+                            .on_hover_text("Undo (Ctrl+Z)")
+                            .clicked()
+                            {
+                                self.ctrl.undo();
+                            }
+                        });
+                        ui.add_enabled_ui(self.ctrl.history.can_redo(), |ui| {
+                            if icon_tile_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                IconId::Redo,
+                                false,
+                                egui::vec2(btm_h, btm_h),
+                                btm_icon_sz,
+                                false,
+                            )
+                            .on_hover_text("Redo (Ctrl+Shift+Z)")
+                            .clicked()
+                            {
+                                self.ctrl.redo();
+                            }
                         });
                     });
+                });
             });
 
         // 6. Bottom-Right Help & Telemetry Capsule
@@ -2287,11 +2433,7 @@ impl eframe::App for DrawCraftDesktopApp {
                                     self.renderer.static_cache_hits
                                 )
                             };
-                            ui.label(
-                                egui::RichText::new(summary)
-                                    .size(12.5)
-                                    .color(palette.muted),
-                            );
+                            ui.label(egui::RichText::new(summary).size(12.5).color(palette.muted));
                             if icon_tile_button(
                                 ui,
                                 &mut self.icons,
@@ -2333,7 +2475,8 @@ impl eframe::App for DrawCraftDesktopApp {
         {
             let primary_pressed = ctx.input(|i| i.pointer.primary_pressed());
             if primary_pressed {
-                let click_pos = ctx.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.latest_pos()));
+                let click_pos =
+                    ctx.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.latest_pos()));
                 let in_popover = click_pos.is_some_and(|p| {
                     self.color_picker
                         .last_popover_rect
@@ -2367,8 +2510,10 @@ impl eframe::App for DrawCraftDesktopApp {
             })) {
                 Ok(act) => act,
                 Err(_) => {
-                    self.ctrl.status_message =
-                        Some("Library hit a problem and was skipped. The rest of the app is unaffected.".to_string());
+                    self.ctrl.status_message = Some(
+                        "Library hit a problem and was skipped. The rest of the app is unaffected."
+                            .to_string(),
+                    );
                     panels::LibraryUiAction {
                         open_library: false,
                         save_library: false,
@@ -2421,20 +2566,18 @@ impl eframe::App for DrawCraftDesktopApp {
                     ])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
-                        palette
-                            .island_frame(4, Margin::same(2))
-                            .show(ui, |ui| {
-                                let resp = ui.add(
-                                    egui::TextEdit::singleline(&mut buf).desired_width(
-                                        (frame.width as f32 * self.ctrl.scene.camera.zoom as f32)
-                                            .clamp(120.0, 260.0),
-                                    ),
-                                );
-                                resp.request_focus();
-                                if resp.changed() {
-                                    changed = true;
-                                }
-                            });
+                        palette.island_frame(4, Margin::same(2)).show(ui, |ui| {
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut buf).desired_width(
+                                    (frame.width as f32 * self.ctrl.scene.camera.zoom as f32)
+                                        .clamp(120.0, 260.0),
+                                ),
+                            );
+                            resp.request_focus();
+                            if resp.changed() {
+                                changed = true;
+                            }
+                        });
                     });
                 if changed {
                     self.ctrl.update_frame_edit(buf);
@@ -2453,7 +2596,8 @@ impl eframe::App for DrawCraftDesktopApp {
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
                     if resp.clicked() {
                         clicked_outside = true;
                     }
@@ -2494,11 +2638,8 @@ impl eframe::App for DrawCraftDesktopApp {
                     } else {
                         egui::ColorImage::new([1, 1], Color32::TRANSPARENT)
                     };
-                    let handle = ctx.load_texture(
-                        "export_live_preview",
-                        img,
-                        egui::TextureOptions::LINEAR,
-                    );
+                    let handle =
+                        ctx.load_texture("export_live_preview", img, egui::TextureOptions::LINEAR);
                     self.export_preview_tex = Some((preview_key, handle));
                 }
 
@@ -2511,10 +2652,8 @@ impl eframe::App for DrawCraftDesktopApp {
                             ui.spacing_mut().item_spacing.y = 12.0;
 
                             ui.horizontal(|ui| {
-                                let (ir, _) = ui.allocate_exact_size(
-                                    egui::vec2(20.0, 20.0),
-                                    Sense::hover(),
-                                );
+                                let (ir, _) =
+                                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
                                 self.icons.draw(
                                     ui,
                                     IconId::ExportImage,
@@ -2557,10 +2696,8 @@ impl eframe::App for DrawCraftDesktopApp {
                                 ..Default::default()
                             }
                             .show(ui, |ui| {
-                                let (pr, _) = ui.allocate_exact_size(
-                                    egui::vec2(370.0, 120.0),
-                                    Sense::hover(),
-                                );
+                                let (pr, _) = ui
+                                    .allocate_exact_size(egui::vec2(370.0, 120.0), Sense::hover());
                                 if let Some((_, tex)) = &self.export_preview_tex {
                                     ui.painter().image(
                                         tex.id(),
@@ -2626,37 +2763,40 @@ impl eframe::App for DrawCraftDesktopApp {
                                 }
                             });
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                if seg_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    Some(IconId::Download),
-                                    "Export PNG...",
-                                    false,
-                                    true,
-                                    egui::vec2(132.0, 34.0),
-                                )
-                                .clicked()
-                                {
-                                    trig_png = true;
-                                }
-                                if seg_button(
-                                    ui,
-                                    &mut self.icons,
-                                    &palette,
-                                    Some(IconId::ExportImage),
-                                    "Export SVG...",
-                                    false,
-                                    false,
-                                    egui::vec2(120.0, 34.0),
-                                )
-                                .clicked()
-                                {
-                                    trig_svg = true;
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    if seg_button(
+                                        ui,
+                                        &mut self.icons,
+                                        &palette,
+                                        Some(IconId::Download),
+                                        "Export PNG...",
+                                        false,
+                                        true,
+                                        egui::vec2(132.0, 34.0),
+                                    )
+                                    .clicked()
+                                    {
+                                        trig_png = true;
+                                    }
+                                    if seg_button(
+                                        ui,
+                                        &mut self.icons,
+                                        &palette,
+                                        Some(IconId::ExportImage),
+                                        "Export SVG...",
+                                        false,
+                                        false,
+                                        egui::vec2(120.0, 34.0),
+                                    )
+                                    .clicked()
+                                    {
+                                        trig_svg = true;
+                                    }
+                                },
+                            );
                         });
                     });
                 if close_export {
@@ -2679,7 +2819,8 @@ impl eframe::App for DrawCraftDesktopApp {
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
                     if resp.clicked() {
                         close_help = true;
                     }
@@ -2695,10 +2836,8 @@ impl eframe::App for DrawCraftDesktopApp {
                             ui.set_width(440.0);
                             ui.spacing_mut().item_spacing.y = 10.0;
                             ui.horizontal(|ui| {
-                                let (ir, _) = ui.allocate_exact_size(
-                                    egui::vec2(18.0, 18.0),
-                                    Sense::hover(),
-                                );
+                                let (ir, _) =
+                                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
                                 self.icons.draw(
                                     ui,
                                     IconId::Bolt,
@@ -2746,9 +2885,7 @@ impl eframe::App for DrawCraftDesktopApp {
                             ] {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new(action)
-                                            .size(12.5)
-                                            .color(palette.text),
+                                        egui::RichText::new(action).size(12.5).color(palette.text),
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -2759,13 +2896,16 @@ impl eframe::App for DrawCraftDesktopApp {
                                                 fill: palette.primary_soft,
                                                 ..Default::default()
                                             }
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(keys)
-                                                        .size(11.0)
-                                                        .color(palette.text),
-                                                );
-                                            });
+                                            .show(
+                                                ui,
+                                                |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(keys)
+                                                            .size(11.0)
+                                                            .color(palette.text),
+                                                    );
+                                                },
+                                            );
                                         },
                                     );
                                 });
@@ -2787,7 +2927,8 @@ impl eframe::App for DrawCraftDesktopApp {
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, palette.backdrop);
                     if resp.clicked() {
                         close_about = true;
                     }
@@ -2868,14 +3009,13 @@ impl eframe::App for DrawCraftDesktopApp {
         }
 
         // Ctrl+/ Command Palette (rendered topmost)
-        if let Some(action) = render_command_palette(
-            ctx,
-            &mut self.command_palette,
-            &mut self.icons,
-            &palette,
-        ) {
+        if let Some(action) =
+            render_command_palette(ctx, &mut self.command_palette, &mut self.icons, &palette)
+        {
             self.execute_palette_action(ctx, action, viewport_w, viewport_h);
         }
+
+        self.render_crash_banner(ctx, &palette);
     }
 }
 
@@ -2915,12 +3055,19 @@ fn render_styled_checkbox(
 }
 
 fn run_headless_render(input_path: &str, output_path: &str) -> Result<(), String> {
-    let json = std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
+    let json =
+        std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
     let mut ctrl = EditorController::new();
     ctrl.load_scene_str(&json, 1280.0, 800.0)?;
     let mut renderer = Renderer::new();
     let pm = renderer
-        .render(&ctrl.scene, &InteractiveOverlay::default(), 1280.0, 800.0, 1.0)
+        .render(
+            &ctrl.scene,
+            &InteractiveOverlay::default(),
+            1280.0,
+            800.0,
+            1.0,
+        )
         .ok_or_else(|| "render failed".to_string())?;
     pm.save_png(output_path)
         .map_err(|e| format!("save_png {output_path}: {e}"))?;
@@ -2959,8 +3106,14 @@ fn parse_export_flags(flags: &[String], dark_default: bool) -> ExportConfig {
     cfg
 }
 
-fn run_headless_export(kind: &str, input_path: &str, output_path: &str, flags: &[String]) -> Result<(), String> {
-    let json = std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
+fn run_headless_export(
+    kind: &str,
+    input_path: &str,
+    output_path: &str,
+    flags: &[String],
+) -> Result<(), String> {
+    let json =
+        std::fs::read_to_string(input_path).map_err(|e| format!("read {input_path}: {e}"))?;
     let mut ctrl = EditorController::new();
     ctrl.load_scene_str(&json, 1280.0, 800.0)?;
     let cfg = parse_export_flags(flags, ctrl.scene.dark_mode);
@@ -2980,8 +3133,26 @@ fn run_headless_export(kind: &str, input_path: &str, output_path: &str, flags: &
     Ok(())
 }
 
+fn build_native_options(renderer: eframe::Renderer) -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([760.0, 520.0])
+            .with_decorations(false)
+            .with_resizable(true)
+            .with_app_id("drawcraft")
+            .with_icon(Arc::new(load_app_icon_data()))
+            .with_title("DrawCraft"),
+        renderer,
+        ..Default::default()
+    }
+}
+
 fn main() -> eframe::Result<()> {
     env_logger::init();
+    let state_dir = crash::default_state_dir();
+    crash::install(Some(state_dir.clone()));
+
     let args: Vec<String> = std::env::args().collect();
     if let Some(cmd) = args.get(1).map(String::as_str) {
         if cmd == "--render" {
@@ -3074,40 +3245,131 @@ fn main() -> eframe::Result<()> {
                 eprintln!("error: failed to start control server: {e}");
                 std::process::exit(1);
             });
-        eprintln!("drawcraft control listening on 127.0.0.1:{}", running.port());
+        eprintln!(
+            "drawcraft control listening on 127.0.0.1:{}",
+            running.port()
+        );
         (Some(q), Some(running))
     } else {
         (None, None)
     };
 
-    let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([760.0, 520.0])
-            .with_decorations(false)
-            .with_resizable(true)
-            .with_app_id("drawcraft")
-            .with_icon(Arc::new(load_app_icon_data()))
-            .with_title("DrawCraft"),
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
+    let prev_start_failed = start_guard::last_start_failed(&state_dir);
+    let forced_renderer = std::env::var("DRAWCRAFT_RENDERER").ok();
+    let initial_renderer = match forced_renderer
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("glow") | Some("opengl") => eframe::Renderer::Glow,
+        Some("wgpu") => eframe::Renderer::Wgpu,
+        _ if prev_start_failed => eframe::Renderer::Glow,
+        _ => eframe::Renderer::Wgpu,
     };
-    let mut control_queue = control_queue;
-    let mut control_running = control_running;
-    eframe::run_native(
-        "DrawCraft",
-        native_options,
-        Box::new(move |cc| {
-            *ctx_slot
+    let mut startup_banner: Option<String> = if prev_start_failed {
+        crash::log_desktop(
+            "WARN",
+            "previous launch failed before first frame; stepping down to OpenGL (Glow) renderer",
+        );
+        Some(
+            "Previous launch failed before opening the window. Switched to the OpenGL compatibility renderer."
+                .to_string(),
+        )
+    } else if crash::recovery_path().is_some_and(|p| p.exists()) && initial_file.is_none() {
+        crash::recovery_path().map(|p| {
+            format!(
+                "Found a crash recovery backup at {}. Open it from File -> Open if needed.",
+                p.display()
+            )
+        })
+    } else {
+        None
+    };
+
+    crash::log_desktop(
+        "INFO",
+        &format!(
+            "starting drawcraft v{} on {}/{} renderer={initial_renderer:?}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ),
+    );
+
+    let initial_file = Arc::new(std::sync::Mutex::new(initial_file));
+    let control_queue = Arc::new(std::sync::Mutex::new(control_queue));
+    let control_running = Arc::new(std::sync::Mutex::new(control_running));
+    let banner_slot = Arc::new(std::sync::Mutex::new(startup_banner.take()));
+
+    let run_with_renderer = |renderer: eframe::Renderer| -> eframe::Result<()> {
+        start_guard::begin(&state_dir);
+        let initial_file = Arc::clone(&initial_file);
+        let control_queue = Arc::clone(&control_queue);
+        let control_running = Arc::clone(&control_running);
+        let ctx_slot = Arc::clone(&ctx_slot);
+        let banner_slot = Arc::clone(&banner_slot);
+        let res = eframe::run_native(
+            "DrawCraft",
+            build_native_options(renderer),
+            Box::new(move |cc| {
+                *ctx_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cc.egui_ctx.clone());
+                let mut app = DrawCraftDesktopApp::new(
+                    initial_file
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take(),
+                    control_queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take(),
+                    control_running
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take(),
+                );
+                app.crash_banner = banner_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                Ok(Box::new(app))
+            }),
+        );
+        start_guard::opened(&state_dir);
+        res
+    };
+
+    match run_with_renderer(initial_renderer) {
+        Ok(()) => {
+            crash::log_desktop("INFO", "exited cleanly");
+            Ok(())
+        }
+        Err(err) if initial_renderer == eframe::Renderer::Wgpu => {
+            let msg = format!("wgpu renderer initialization failed: {err}; retrying with Glow");
+            crash::record(&msg);
+            start_guard::release();
+            *banner_slot
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cc.egui_ctx.clone());
-            Ok(Box::new(DrawCraftDesktopApp::new(
-                initial_file.take(),
-                control_queue.take(),
-                control_running.take(),
-            )))
-        }),
-    )
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+                "Hardware WebGPU renderer failed to initialize; running on OpenGL compatibility mode."
+                    .to_string(),
+            );
+            let fallback = run_with_renderer(eframe::Renderer::Glow);
+            if let Err(ref fallback_err) = fallback {
+                crash::record(&format!(
+                    "Glow fallback renderer also failed: {fallback_err}"
+                ));
+            } else {
+                crash::log_desktop("INFO", "exited cleanly after Glow fallback");
+            }
+            fallback
+        }
+        Err(err) => {
+            crash::record(&format!("desktop run_native failed: {err}"));
+            Err(err)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3206,8 +3468,12 @@ mod tests {
                 // All three cluster containers align on top, bottom, and do not overlap horizontally
                 assert!((bounds.left_cluster.top() - bounds.center_cluster.top()).abs() < 0.01);
                 assert!((bounds.right_cluster.top() - bounds.center_cluster.top()).abs() < 0.01);
-                assert!((bounds.left_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01);
-                assert!((bounds.right_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01);
+                assert!(
+                    (bounds.left_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01
+                );
+                assert!(
+                    (bounds.right_cluster.bottom() - bounds.center_cluster.bottom()).abs() < 0.01
+                );
                 assert!(
                     bounds.left_cluster.right() <= bounds.center_cluster.left(),
                     "left {} overlaps center {} at {vw}x{vh}",

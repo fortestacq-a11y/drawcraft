@@ -81,11 +81,19 @@ impl Server {
         self.initialized
     }
 
-    pub fn serve(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    pub fn serve(
+        &mut self,
+        mut input: impl BufRead,
+        mut output: impl Write,
+    ) -> std::io::Result<()> {
         let mut line = Vec::new();
         loop {
             line.clear();
-            if (&mut input).take((MAX_LINE + 1) as u64).read_until(b'\n', &mut line)? == 0 {
+            if (&mut input)
+                .take((MAX_LINE + 1) as u64)
+                .read_until(b'\n', &mut line)?
+                == 0
+            {
                 break;
             }
             if line.last() == Some(&b'\n') {
@@ -179,7 +187,10 @@ impl Server {
         .unwrap_or_else(|p| {
             Err((
                 INTERNAL_ERROR,
-                format!("internal error in `{method}`: {}", panic_message(p.as_ref())),
+                format!(
+                    "internal error in `{method}`: {}",
+                    panic_message(p.as_ref())
+                ),
             ))
         });
         Some(match r {
@@ -202,7 +213,9 @@ impl Server {
     fn notification(&mut self, method: &str) {
         match method {
             "notifications/initialized" => self.initialized = true,
-            "notifications/cancelled" | "notifications/progress" | "notifications/roots/list_changed" => {}
+            "notifications/cancelled"
+            | "notifications/progress"
+            | "notifications/roots/list_changed" => {}
             other => log::debug!("ignoring notification {other}"),
         }
     }
@@ -273,10 +286,10 @@ impl Server {
             }
             "prompts/list" => Ok(prompts::list()),
             "prompts/get" => {
-                let name = params
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .ok_or((INVALID_PARAMS, "missing prompt `name` (a string)".to_string()))?;
+                let name = params.get("name").and_then(Value::as_str).ok_or((
+                    INVALID_PARAMS,
+                    "missing prompt `name` (a string)".to_string(),
+                ))?;
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                 prompts::get(name, &args).map_err(|e| (INVALID_PARAMS, e))
             }

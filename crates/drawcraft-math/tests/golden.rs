@@ -1,3 +1,10 @@
+#![allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::wildcard_imports
+)]
+
 use std::f64::consts::PI;
 
 use drawcraft_math::*;

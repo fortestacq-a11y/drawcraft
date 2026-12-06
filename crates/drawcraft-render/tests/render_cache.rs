@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+
 use drawcraft_core::{
     measure_text, parse_scene, BinaryFileData, BoundElement, Element, ImageCrop, Roundness,
     RoundnessType, Scene, SnapDirection, SnapLine, DEFAULT_FONT_FAMILY,
@@ -20,7 +22,9 @@ fn static_cache_hits_on_interactive_changes_and_renders_sample_scene() {
     let overlay = InteractiveOverlay::default();
 
     let non_white = {
-        let pm1 = renderer.render(&scene, &overlay, 800.0, 600.0, 1.0).unwrap();
+        let pm1 = renderer
+            .render(&scene, &overlay, 800.0, 600.0, 1.0)
+            .unwrap();
         assert_eq!(pm1.width(), 800);
         assert_eq!(pm1.height(), 600);
         pm1.pixels()
@@ -30,27 +34,38 @@ fn static_cache_hits_on_interactive_changes_and_renders_sample_scene() {
     };
     assert_eq!(renderer.static_render_count, 1);
     assert_eq!(renderer.static_cache_hits, 0);
-    assert!(non_white > 1000, "expected shapes to render, got {non_white} non-white pixels");
+    assert!(
+        non_white > 1000,
+        "expected shapes to render, got {non_white} non-white pixels"
+    );
 
     // Selecting an element and drawing a marquee MUST hit the static cache
-    scene.selected_element_ids.insert(scene.elements[0].id.clone());
+    scene
+        .selected_element_ids
+        .insert(scene.elements[0].id.clone());
     let overlay_sel = InteractiveOverlay {
         marquee: Some([10.0, 10.0, 150.0, 150.0]),
         ..Default::default()
     };
-    let _pm2 = renderer.render(&scene, &overlay_sel, 800.0, 600.0, 1.0).unwrap();
+    let _pm2 = renderer
+        .render(&scene, &overlay_sel, 800.0, 600.0, 1.0)
+        .unwrap();
     assert_eq!(renderer.static_render_count, 1);
     assert_eq!(renderer.static_cache_hits, 1);
 
     // Panning camera invalidates static cache
     scene.camera.scroll_x += 25.0;
-    let _pm3 = renderer.render(&scene, &overlay_sel, 800.0, 600.0, 1.0).unwrap();
+    let _pm3 = renderer
+        .render(&scene, &overlay_sel, 800.0, 600.0, 1.0)
+        .unwrap();
     assert_eq!(renderer.static_render_count, 2);
     assert_eq!(renderer.static_cache_hits, 1);
 
     // Static revision bump invalidates static cache
     scene.bump_static_revision();
-    let _pm4 = renderer.render(&scene, &overlay_sel, 800.0, 600.0, 1.0).unwrap();
+    let _pm4 = renderer
+        .render(&scene, &overlay_sel, 800.0, 600.0, 1.0)
+        .unwrap();
     assert_eq!(renderer.static_render_count, 3);
 }
 
@@ -292,7 +307,9 @@ fn renders_grid_and_snap_alignment_guides() {
         ..Default::default()
     };
 
-    let pm = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+    let pm = renderer
+        .render(&scene, &overlay, 300.0, 220.0, 1.0)
+        .unwrap();
 
     // Grid bold line at x=100 (multiple of grid_size*step = 100) should be #dddddd (221)
     let grid_px = pm.pixels()[15 * 300 + 100];
@@ -338,8 +355,16 @@ fn exports_png_and_svg_with_embedded_scene_and_roundtrips() {
     };
     let png_bytes = export_to_png_bytes(&scene, &png_cfg).unwrap();
     let decoded_img = image::load_from_memory(&png_bytes).unwrap().to_rgba8();
-    assert!(decoded_img.width() > 1600, "2x scale should double width: {}", decoded_img.width());
-    assert_eq!(decoded_img.get_pixel(0, 0).0[3], 0, "corner pixel must be transparent");
+    assert!(
+        decoded_img.width() > 1600,
+        "2x scale should double width: {}",
+        decoded_img.width()
+    );
+    assert_eq!(
+        decoded_img.get_pixel(0, 0).0[3],
+        0,
+        "corner pixel must be transparent"
+    );
 
     let meta_from_png = extract_png_scene_metadata(&png_bytes).unwrap();
     let reparsed_png = parse_scene(&meta_from_png).unwrap();
@@ -423,19 +448,31 @@ fn renders_frames_clipped_trails_erasure_and_frame_export() {
 
     let mut renderer = Renderer::new();
     let mut overlay = InteractiveOverlay::default();
-    let pm = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+    let pm = renderer
+        .render(&scene, &overlay, 300.0, 220.0, 1.0)
+        .unwrap();
 
     // Inside frame + child_box at (130, 80): red fill present (not white background)
     let in_px = pm.pixels()[80 * 300 + 130];
-    assert!(in_px.red() > 200 && in_px.blue() < 80, "expected red inside frame at (130,80), got {in_px:?}");
+    assert!(
+        in_px.red() > 200 && in_px.blue() < 80,
+        "expected red inside frame at (130,80), got {in_px:?}"
+    );
 
     // Outside frame right edge (frame stops at x=160) at (185, 80): clipped child_box must remain white
     let out_px = pm.pixels()[80 * 300 + 185];
-    assert_eq!((out_px.red(), out_px.green(), out_px.blue()), (255, 255, 255), "child_box outside frame must be clipped at (185,80), got {out_px:?}");
+    assert_eq!(
+        (out_px.red(), out_px.green(), out_px.blue()),
+        (255, 255, 255),
+        "child_box outside frame must be clipped at (185,80), got {out_px:?}"
+    );
 
     // Unclipped child_arrow at (180, 100): blue stroke must NOT be clipped
     let arr_px = pm.pixels()[100 * 300 + 180];
-    assert!(arr_px.blue() > 150 && arr_px.red() < 80, "arrow extending outside frame must not be clipped, got {arr_px:?}");
+    assert!(
+        arr_px.blue() > 150 && arr_px.red() < 80,
+        "arrow extending outside frame must not be clipped, got {arr_px:?}"
+    );
 
     // Laser trail renders on interactive overlay without invalidating static cache
     let before_static = renderer.static_render_count;
@@ -444,10 +481,18 @@ fn renders_frames_clipped_trails_erasure_and_frame_export() {
     laser.add_point([60.0, 180.0, 1010.0]);
     laser.add_point([100.0, 180.0, 1020.0]);
     overlay.laser_trails = vec![laser.stroke_outline(Some(4.0), 1020.0)];
-    let pm2 = renderer.render(&scene, &overlay, 300.0, 220.0, 1.0).unwrap();
+    let pm2 = renderer
+        .render(&scene, &overlay, 300.0, 220.0, 1.0)
+        .unwrap();
     let laser_px = pm2.pixels()[180 * 300 + 60];
-    assert_eq!(renderer.static_render_count, before_static, "laser trail must hit static cache");
-    assert!(laser_px.red() > 200 && laser_px.green() < 80, "expected red laser trail at (60,180), got {laser_px:?}");
+    assert_eq!(
+        renderer.static_render_count, before_static,
+        "laser trail must hit static cache"
+    );
+    assert!(
+        laser_px.red() > 200 && laser_px.green() < 80,
+        "expected red laser trail at (60,180), got {laser_px:?}"
+    );
 
     // SVG export includes frame clipPath and frame label text
     let svg = export_to_svg_string(

@@ -247,10 +247,7 @@ pub fn get_stroke_points(
         });
     }
 
-    let first_pressure = pts[0]
-        .pressure
-        .filter(|&p| p >= 0.0)
-        .unwrap_or(0.25);
+    let first_pressure = pts[0].pressure.filter(|&p| p >= 0.0).unwrap_or(0.25);
 
     let mut stroke_points = vec![FreehandStrokePoint {
         point: [pts[0].x, pts[0].y],
@@ -297,10 +294,7 @@ pub fn get_stroke_points(
         stroke_points.push(prev);
     }
 
-    stroke_points[0].vector = stroke_points
-        .get(1)
-        .map(|p| p.vector)
-        .unwrap_or([0.0, 0.0]);
+    stroke_points[0].vector = stroke_points.get(1).map(|p| p.vector).unwrap_or([0.0, 0.0]);
 
     stroke_points
 }
@@ -310,11 +304,14 @@ pub fn get_stroke_outline_points(
     points: &[FreehandStrokePoint],
     options: StrokeOptions,
 ) -> Vec<[f64; 2]> {
-    if points.is_empty() || options.size <= 0.0 {
+    let Some(last_pt_ref) = points.last() else {
+        return Vec::new();
+    };
+    if options.size <= 0.0 {
         return Vec::new();
     }
 
-    let total_length = points.last().unwrap().running_length;
+    let total_length = last_pt_ref.running_length;
 
     let taper_start = match options.start.taper {
         TaperOption::Bool(false) => 0.0,
@@ -333,20 +330,23 @@ pub fn get_stroke_outline_points(
     let mut left_pts: Vec<[f64; 2]> = Vec::new();
     let mut right_pts: Vec<[f64; 2]> = Vec::new();
 
-    let mut prev_pressure = points.iter().take(10).fold(points[0].pressure, |acc, curr| {
-        let mut pressure = curr.pressure;
-        if options.simulate_pressure {
-            let sp = (curr.distance / options.size).min(1.0);
-            let rp = (1.0 - sp).min(1.0);
-            pressure = (acc + (rp - acc) * (sp * RATE_OF_PRESSURE_CHANGE)).min(1.0);
-        }
-        (acc + pressure) / 2.0
-    });
+    let mut prev_pressure = points
+        .iter()
+        .take(10)
+        .fold(points[0].pressure, |acc, curr| {
+            let mut pressure = curr.pressure;
+            if options.simulate_pressure {
+                let sp = (curr.distance / options.size).min(1.0);
+                let rp = (1.0 - sp).min(1.0);
+                pressure = (acc + (rp - acc) * (sp * RATE_OF_PRESSURE_CHANGE)).min(1.0);
+            }
+            (acc + pressure) / 2.0
+        });
 
     let mut radius = get_stroke_radius(
         options.size,
         options.thinning,
-        points.last().unwrap().pressure,
+        last_pt_ref.pressure,
         options.easing,
     );
     let mut first_radius: Option<f64> = None;
@@ -373,8 +373,8 @@ pub fn get_stroke_outline_points(
             if options.simulate_pressure {
                 let sp = (distance / options.size).min(1.0);
                 let rp = (1.0 - sp).min(1.0);
-                pressure =
-                    (prev_pressure + (rp - prev_pressure) * (sp * RATE_OF_PRESSURE_CHANGE)).min(1.0);
+                pressure = (prev_pressure + (rp - prev_pressure) * (sp * RATE_OF_PRESSURE_CHANGE))
+                    .min(1.0);
             }
             radius = get_stroke_radius(options.size, options.thinning, pressure, options.easing);
         } else {
@@ -506,7 +506,7 @@ pub fn get_stroke_outline_points(
             }
         }
 
-        let direction = per(neg(points.last().unwrap().vector));
+        let direction = per(neg(last_pt_ref.vector));
         if taper_end != 0.0 || (taper_start != 0.0 && points.len() == 1) {
             end_cap.push(last_point);
         } else if options.end.cap {
@@ -526,9 +526,8 @@ pub fn get_stroke_outline_points(
     }
 
     right_pts.reverse();
-    let mut result = Vec::with_capacity(
-        left_pts.len() + end_cap.len() + right_pts.len() + start_cap.len(),
-    );
+    let mut result =
+        Vec::with_capacity(left_pts.len() + end_cap.len() + right_pts.len() + start_cap.len());
     result.extend(left_pts);
     result.extend(end_cap);
     result.extend(right_pts);

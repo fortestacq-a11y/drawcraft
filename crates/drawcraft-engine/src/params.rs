@@ -20,7 +20,8 @@ pub fn num(p: &Value, k: &str) -> Option<f64> {
 }
 
 pub fn int(p: &Value, k: &str) -> Option<i64> {
-    p.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+    p.get(k)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
 }
 
 pub fn boolean(p: &Value, k: &str) -> Option<bool> {

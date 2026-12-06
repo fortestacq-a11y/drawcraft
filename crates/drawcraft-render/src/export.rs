@@ -8,12 +8,11 @@ use drawcraft_core::{
     generate_element_shapes, get_bound_text_element, get_bound_text_position_on_arrow,
     get_common_bounds, get_container_element, get_element_absolute_coords, get_frame_like_title,
     get_line_height, get_line_height_in_px, get_vertical_offset, is_frame_clippable,
-    is_path_a_loop, is_transparent, normalize_text, serialize_scene, truncate_frame_title,
-    Camera, Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem, Scene,
-    StrokeStyle, BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
-    FONT_FAMILY_HELVETICA, FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE,
-    FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_COLOR,
-    FRAME_STROKE_WIDTH,
+    is_path_a_loop, is_transparent, normalize_text, serialize_scene, truncate_frame_title, Camera,
+    Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
+    BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_HELVETICA,
+    FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT,
+    FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_COLOR, FRAME_STROKE_WIDTH,
 };
 use drawcraft_rough::{Op, OpSetKind};
 use flate2::read::ZlibDecoder;
@@ -144,7 +143,10 @@ pub fn inject_png_text_chunk(
     let mut pos = 8usize;
     let mut iend_pos = None;
     while pos + 12 <= png_bytes.len() {
-        let len = u32::from_be_bytes(png_bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        let Ok(len_bytes) = png_bytes[pos..pos + 4].try_into() else {
+            return Err("Corrupt PNG chunk".to_string());
+        };
+        let len = u32::from_be_bytes(len_bytes) as usize;
         let kind = &png_bytes[pos + 4..pos + 8];
         if pos + 12 + len > png_bytes.len() {
             return Err("Corrupt PNG chunk".to_string());
@@ -216,7 +218,10 @@ pub fn extract_svg_scene_metadata(svg: &str) -> Option<String> {
     let end_tag = "<!-- payload-end -->";
     let start = svg.find(start_tag)? + start_tag.len();
     let end = svg[start..].find(end_tag)? + start;
-    let b64: String = svg[start..end].chars().filter(|c| !c.is_whitespace()).collect();
+    let b64: String = svg[start..end]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     let decoded_bytes = BASE64.decode(b64).ok()?;
     let json_text: String = decoded_bytes.into_iter().map(|b| b as char).collect();
     decode_scene_metadata(&json_text)
@@ -224,12 +229,19 @@ pub fn extract_svg_scene_metadata(svg: &str) -> Option<String> {
 
 fn export_bounds_and_size(scene: &Scene, cfg: &ExportConfig) -> (f64, f64, f64, f64, f64) {
     let padding = cfg.padding.max(0.0);
-    let bounds = get_common_bounds(scene.non_deleted_elements()).unwrap_or([0.0, 0.0, 100.0, 100.0]);
+    let bounds =
+        get_common_bounds(scene.non_deleted_elements()).unwrap_or([0.0, 0.0, 100.0, 100.0]);
     let min_x = bounds[0];
     let min_y = bounds[1];
     let content_w = (bounds[2] - bounds[0]).max(1.0);
     let content_h = (bounds[3] - bounds[1]).max(1.0);
-    (min_x, min_y, content_w + padding * 2.0, content_h + padding * 2.0, padding)
+    (
+        min_x,
+        min_y,
+        content_w + padding * 2.0,
+        content_h + padding * 2.0,
+        padding,
+    )
 }
 
 fn prepare_export_scene_with_frame_labels(scene: &Scene, dark_mode: bool) -> Scene {
@@ -605,16 +617,22 @@ fn render_element_to_svg(
     };
 
     let [ax1, ay1, ax2, ay2, _, _] = get_element_absolute_coords(el);
-    let (cx, cy) = if el.is_text() && get_container_element(el, &scene.elements).is_some_and(Element::is_arrow) {
-        let [lx1, ly1, lx2, ly2] = get_element_absolute_coords(get_container_element(el, &scene.elements).unwrap())
-            .into_iter()
-            .take(4)
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap_or([0.0; 4]);
-        ((lx2 - lx1) / 2.0 - (eff_x - lx1), (ly2 - ly1) / 2.0 - (eff_y - ly1))
+    let container_arrow = if el.is_text() {
+        get_container_element(el, &scene.elements).filter(|c| c.is_arrow())
     } else {
-        ((ax2 - ax1) / 2.0 - (eff_x - ax1), (ay2 - ay1) / 2.0 - (eff_y - ay1))
+        None
+    };
+    let (cx, cy) = if let Some(container) = container_arrow {
+        let [lx1, ly1, lx2, ly2, _, _] = get_element_absolute_coords(container);
+        (
+            (lx2 - lx1) / 2.0 - (eff_x - lx1),
+            (ly2 - ly1) / 2.0 - (eff_y - ly1),
+        )
+    } else {
+        (
+            (ax2 - ax1) / 2.0 - (eff_x - ax1),
+            (ay2 - ay1) / 2.0 - (eff_y - ay1),
+        )
     };
 
     let degree = eff_angle.to_degrees();
@@ -634,7 +652,11 @@ fn render_element_to_svg(
     };
 
     let opacity_attr = if (alpha - 1.0).abs() > 1e-4 {
-        format!(" stroke-opacity=\"{}\" fill-opacity=\"{}\"", fmt_num(alpha), fmt_num(alpha))
+        format!(
+            " stroke-opacity=\"{}\" fill-opacity=\"{}\"",
+            fmt_num(alpha),
+            fmt_num(alpha)
+        )
     } else {
         String::new()
     };
@@ -676,7 +698,9 @@ fn render_element_to_svg(
                         xml_escape(&fdata.data_url)
                     );
                 }
-                let clip_attr = if let Some(r) = el.corner_radius(el.width.min(el.height)).checked_pos() {
+                let clip_attr = if let Some(r) =
+                    el.corner_radius(el.width.min(el.height)).checked_pos()
+                {
                     let clip_id = format!("image-clip-{}", xml_escape(&el.id));
                     let _ = writeln!(
                         defs_body,
@@ -795,8 +819,13 @@ fn render_element_to_svg(
     };
     let dash_attr = match el.stroke_style {
         StrokeStyle::Solid => String::new(),
-        StrokeStyle::Dashed => format!(" stroke-dasharray=\"8 {}\"", fmt_num(8.0 + el.stroke_width)),
-        StrokeStyle::Dotted => format!(" stroke-dasharray=\"1.5 {}\"", fmt_num(6.0 + el.stroke_width)),
+        StrokeStyle::Dashed => {
+            format!(" stroke-dasharray=\"8 {}\"", fmt_num(8.0 + el.stroke_width))
+        }
+        StrokeStyle::Dotted => format!(
+            " stroke-dasharray=\"1.5 {}\"",
+            fmt_num(6.0 + el.stroke_width)
+        ),
     };
     let arrowhead_dash = match el.stroke_style {
         StrokeStyle::Dotted => {
@@ -831,7 +860,11 @@ fn render_element_to_svg(
                 fill_role,
                 is_arrowhead,
             } => {
-                let d_dash = if is_arrowhead { &arrowhead_dash } else { &dash_attr };
+                let d_dash = if is_arrowhead {
+                    &arrowhead_dash
+                } else {
+                    &dash_attr
+                };
                 for set in drawable.sets {
                     let d = ops_to_svg_d(&set.ops);
                     if d.is_empty() {

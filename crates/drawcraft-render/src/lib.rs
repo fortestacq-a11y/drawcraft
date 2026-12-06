@@ -15,17 +15,16 @@ use drawcraft_core::Scene;
 use tiny_skia::Pixmap;
 
 pub use export::{
-    decode_scene_metadata, encode_scene_metadata, export_to_png_bytes,
-    export_to_svg_string, extract_png_scene_metadata, extract_svg_scene_metadata,
-    inject_png_text_chunk, ExportConfig, DEFAULT_EXPORT_PADDING, DRAWCRAFT_MIME_TYPE,
-    LEGACY_EXCALIDRAW_MIME_TYPE,
+    decode_scene_metadata, encode_scene_metadata, export_to_png_bytes, export_to_svg_string,
+    extract_png_scene_metadata, extract_svg_scene_metadata, inject_png_text_chunk, ExportConfig,
+    DEFAULT_EXPORT_PADDING, DRAWCRAFT_MIME_TYPE, LEGACY_EXCALIDRAW_MIME_TYPE,
 };
 
 pub use image_cache::{
     decode_binary_file, decode_data_url_bytes, decode_raster_bytes, encode_data_url, ImageCache,
 };
-pub use interactive_scene::InteractiveOverlay;
 use interactive_scene::render_interactive_scene;
+pub use interactive_scene::InteractiveOverlay;
 use painter::Painter;
 use static_scene::{render_static_scene_with_options, ShapeCache};
 
@@ -45,7 +44,13 @@ struct StaticCacheKey {
 }
 
 impl StaticCacheKey {
-    fn from_scene(scene: &Scene, overlay: &InteractiveOverlay, pixel_w: u32, pixel_h: u32, dpr: f32) -> Self {
+    fn from_scene(
+        scene: &Scene,
+        overlay: &InteractiveOverlay,
+        pixel_w: u32,
+        pixel_h: u32,
+        dpr: f32,
+    ) -> Self {
         let erasure_hash = if overlay.elements_pending_erasure.is_empty() {
             0
         } else {

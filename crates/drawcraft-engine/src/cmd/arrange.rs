@@ -16,11 +16,41 @@ use crate::spec;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        spec!("group.create", "Group elements", "{ids?}", true, group_create),
-        spec!("group.ungroup", "Ungroup elements", "{ids?}", true, group_ungroup),
-        spec!("zorder.front", "Bring to front", "{ids?}", true, zorder_front),
-        spec!("zorder.forward", "Bring forward", "{ids?}", true, zorder_forward),
-        spec!("zorder.backward", "Send backward", "{ids?}", true, zorder_backward),
+        spec!(
+            "group.create",
+            "Group elements",
+            "{ids?}",
+            true,
+            group_create
+        ),
+        spec!(
+            "group.ungroup",
+            "Ungroup elements",
+            "{ids?}",
+            true,
+            group_ungroup
+        ),
+        spec!(
+            "zorder.front",
+            "Bring to front",
+            "{ids?}",
+            true,
+            zorder_front
+        ),
+        spec!(
+            "zorder.forward",
+            "Bring forward",
+            "{ids?}",
+            true,
+            zorder_forward
+        ),
+        spec!(
+            "zorder.backward",
+            "Send backward",
+            "{ids?}",
+            true,
+            zorder_backward
+        ),
         spec!("zorder.back", "Send to back", "{ids?}", true, zorder_back),
         spec!(
             "frame.add",
@@ -36,12 +66,42 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             frame_remove
         ),
-        spec!("align.left", "Align left", "{ids?}", true, |s, p| align(s, p, Align::Left)),
-        spec!("align.center", "Align horizontal center", "{ids?}", true, |s, p| align(s, p, Align::Center)),
-        spec!("align.right", "Align right", "{ids?}", true, |s, p| align(s, p, Align::Right)),
-        spec!("align.top", "Align top", "{ids?}", true, |s, p| align(s, p, Align::Top)),
-        spec!("align.middle", "Align vertical middle", "{ids?}", true, |s, p| align(s, p, Align::Middle)),
-        spec!("align.bottom", "Align bottom", "{ids?}", true, |s, p| align(s, p, Align::Bottom)),
+        spec!("align.left", "Align left", "{ids?}", true, |s, p| align(
+            s,
+            p,
+            Align::Left
+        )),
+        spec!(
+            "align.center",
+            "Align horizontal center",
+            "{ids?}",
+            true,
+            |s, p| align(s, p, Align::Center)
+        ),
+        spec!("align.right", "Align right", "{ids?}", true, |s, p| align(
+            s,
+            p,
+            Align::Right
+        )),
+        spec!("align.top", "Align top", "{ids?}", true, |s, p| align(
+            s,
+            p,
+            Align::Top
+        )),
+        spec!(
+            "align.middle",
+            "Align vertical middle",
+            "{ids?}",
+            true,
+            |s, p| align(s, p, Align::Middle)
+        ),
+        spec!(
+            "align.bottom",
+            "Align bottom",
+            "{ids?}",
+            true,
+            |s, p| align(s, p, Align::Bottom)
+        ),
         spec!(
             "distribute.horizontal",
             "Distribute horizontally",
@@ -91,7 +151,12 @@ fn group_ungroup(session: &mut Session, p: &Value) -> Result<Value, String> {
     })
 }
 
-fn zorder(session: &mut Session, p: &Value, cmd: &str, action: ZOrderAction) -> Result<Value, String> {
+fn zorder(
+    session: &mut Session,
+    p: &Value,
+    cmd: &str,
+    action: ZOrderAction,
+) -> Result<Value, String> {
     with_targets_selected(session, p, cmd, |s| s.ctrl.scene.zindex_action(action))
 }
 
@@ -129,7 +194,13 @@ fn frame_add(session: &mut Session, p: &Value) -> Result<Value, String> {
         nonce = nonce.wrapping_mul(48271).max(1);
         nonce & 0x7FFF_FFFF
     };
-    add_elements_to_frame(&mut session.ctrl.scene.elements, &ids, &frame_id, &mut gen, now);
+    add_elements_to_frame(
+        &mut session.ctrl.scene.elements,
+        &ids,
+        &frame_id,
+        &mut gen,
+        now,
+    );
     session.ctrl.scene.bump_static_revision();
     Ok(json!({ "ok": true, "frame": frame_id, "ids": ids }))
 }
@@ -165,12 +236,10 @@ fn align(session: &mut Session, p: &Value, mode: Align) -> Result<Value, String>
     }
     let mut bounds_list: Vec<(String, [f64; 4])> = Vec::with_capacity(ids.len());
     for id in &ids {
-        if let Some(el) = session
-            .ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| !e.is_deleted && &e.id == id && !(e.is_text() && e.container_id.is_some()))
+        if let Some(el) =
+            session.ctrl.scene.elements.iter().find(|e| {
+                !e.is_deleted && &e.id == id && !(e.is_text() && e.container_id.is_some())
+            })
         {
             bounds_list.push((id.clone(), get_element_bounds(el, true)));
         }
@@ -178,8 +247,14 @@ fn align(session: &mut Session, p: &Value, mode: Align) -> Result<Value, String>
     if bounds_list.len() < 2 {
         return Err("align requires at least 2 top-level elements".into());
     }
-    let min_x = bounds_list.iter().map(|(_, b)| b[0]).fold(f64::INFINITY, f64::min);
-    let min_y = bounds_list.iter().map(|(_, b)| b[1]).fold(f64::INFINITY, f64::min);
+    let min_x = bounds_list
+        .iter()
+        .map(|(_, b)| b[0])
+        .fold(f64::INFINITY, f64::min);
+    let min_y = bounds_list
+        .iter()
+        .map(|(_, b)| b[1])
+        .fold(f64::INFINITY, f64::min);
     let max_x = bounds_list
         .iter()
         .map(|(_, b)| b[2])
@@ -229,12 +304,10 @@ fn distribute(session: &mut Session, p: &Value, horizontal: bool) -> Result<Valu
     }
     let mut items: Vec<(String, [f64; 4])> = Vec::with_capacity(ids.len());
     for id in &ids {
-        if let Some(el) = session
-            .ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| !e.is_deleted && &e.id == id && !(e.is_text() && e.container_id.is_some()))
+        if let Some(el) =
+            session.ctrl.scene.elements.iter().find(|e| {
+                !e.is_deleted && &e.id == id && !(e.is_text() && e.container_id.is_some())
+            })
         {
             items.push((id.clone(), get_element_bounds(el, true)));
         }
@@ -244,10 +317,13 @@ fn distribute(session: &mut Session, p: &Value, horizontal: bool) -> Result<Valu
     }
     if horizontal {
         items.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
-        let total_span = items.last().unwrap().1[2] - items.first().unwrap().1[0];
+        let (Some(first), Some(last)) = (items.first(), items.last()) else {
+            return Err("distribute requires at least 3 top-level elements".into());
+        };
+        let total_span = last.1[2] - first.1[0];
         let sum_widths: f64 = items.iter().map(|(_, b)| b[2] - b[0]).sum();
         let gap = (total_span - sum_widths) / (items.len() - 1) as f64;
-        let mut cursor = items[0].1[2] + gap;
+        let mut cursor = first.1[2] + gap;
         let now = now_ms();
         for (id, b) in items.iter().skip(1).take(items.len() - 2) {
             let dx = cursor - b[0];
@@ -266,10 +342,13 @@ fn distribute(session: &mut Session, p: &Value, horizontal: bool) -> Result<Valu
         }
     } else {
         items.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
-        let total_span = items.last().unwrap().1[3] - items.first().unwrap().1[1];
+        let (Some(first), Some(last)) = (items.first(), items.last()) else {
+            return Err("distribute requires at least 3 top-level elements".into());
+        };
+        let total_span = last.1[3] - first.1[1];
         let sum_heights: f64 = items.iter().map(|(_, b)| b[3] - b[1]).sum();
         let gap = (total_span - sum_heights) / (items.len() - 1) as f64;
-        let mut cursor = items[0].1[3] + gap;
+        let mut cursor = first.1[3] + gap;
         let now = now_ms();
         for (id, b) in items.iter().skip(1).take(items.len() - 2) {
             let dy = cursor - b[1];

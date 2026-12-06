@@ -90,7 +90,10 @@ fn heading_for_point_from_diamond_element(
         vector_from_point(point, right),
         vector_from_point(right, bottom),
     ) <= 0.0
-        && vector_cross(vector_from_point(point, right), vector_from_point(right, top)) > 0.0
+        && vector_cross(
+            vector_from_point(point, right),
+            vector_from_point(right, top),
+        ) > 0.0
     {
         return heading_for_point(right, mid);
     } else if vector_cross(
@@ -115,10 +118,17 @@ fn heading_for_point_from_diamond_element(
     if vector_cross(vector_from_point(point, mid), vector_from_point(top, mid)) <= 0.0
         && vector_cross(vector_from_point(point, mid), vector_from_point(right, mid)) > 0.0
     {
-        let p = if element.width > element.height { top } else { right };
+        let p = if element.width > element.height {
+            top
+        } else {
+            right
+        };
         return heading_for_point(p, mid);
     } else if vector_cross(vector_from_point(point, mid), vector_from_point(right, mid)) <= 0.0
-        && vector_cross(vector_from_point(point, mid), vector_from_point(bottom, mid)) > 0.0
+        && vector_cross(
+            vector_from_point(point, mid),
+            vector_from_point(bottom, mid),
+        ) > 0.0
     {
         let p = if element.width > element.height {
             bottom
@@ -126,7 +136,10 @@ fn heading_for_point_from_diamond_element(
             right
         };
         return heading_for_point(p, mid);
-    } else if vector_cross(vector_from_point(point, mid), vector_from_point(bottom, mid)) <= 0.0
+    } else if vector_cross(
+        vector_from_point(point, mid),
+        vector_from_point(bottom, mid),
+    ) <= 0.0
         && vector_cross(vector_from_point(point, mid), vector_from_point(left, mid)) > 0.0
     {
         let p = if element.width > element.height {
@@ -137,7 +150,11 @@ fn heading_for_point_from_diamond_element(
         return heading_for_point(p, mid);
     }
 
-    let p = if element.width > element.height { top } else { left };
+    let p = if element.width > element.height {
+        top
+    } else {
+        left
+    };
     heading_for_point(p, mid)
 }
 

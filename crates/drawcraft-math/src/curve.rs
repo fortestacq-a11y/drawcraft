@@ -54,11 +54,13 @@ fn solve_with_analytical_jacobian(
         if error < tolerance {
             break;
         }
-        let dfx_dt = -3.0 * bt2 * c[0][0] + 3.0 * bt2 * c[1][0] - 6.0 * bt * t0 * c[1][0]
+        let dfx_dt = -3.0 * bt2 * c[0][0] + 3.0 * bt2 * c[1][0]
+            - 6.0 * bt * t0 * c[1][0]
             - 3.0 * t0_2 * c[2][0]
             + 6.0 * bt * t0 * c[2][0]
             + 3.0 * t0_2 * c[3][0];
-        let dfy_dt = -3.0 * bt2 * c[0][1] + 3.0 * bt2 * c[1][1] - 6.0 * bt * t0 * c[1][1]
+        let dfy_dt = -3.0 * bt2 * c[0][1] + 3.0 * bt2 * c[1][1]
+            - 6.0 * bt * t0 * c[1][1]
             - 3.0 * t0_2 * c[2][1]
             + 6.0 * bt * t0 * c[2][1]
             + 3.0 * t0_2 * c[3][1];

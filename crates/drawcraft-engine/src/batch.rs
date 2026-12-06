@@ -165,7 +165,11 @@ impl BatchScope {
     fn reference(&self, o: &Map<String, Value>, left: &mut usize) -> Result<Value, String> {
         let step = self.next_step();
         let fail = |msg: String| format!("command.batch: step {step}: {msg}");
-        let key = if o.contains_key("$step") { "$step" } else { "$ref" };
+        let key = if o.contains_key("$step") {
+            "$step"
+        } else {
+            "$ref"
+        };
         if let Some(k) = o.keys().find(|k| *k != key && *k != "field") {
             return Err(fail(format!(
                 "a `{key}` reference takes only `field`, not `{k}`"

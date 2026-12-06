@@ -1,19 +1,25 @@
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::{HashMap, HashSet};
 
 use drawcraft_core::binding::{
     calculate_fixed_point_for_elbow_arrow_binding,
-    calculate_fixed_point_for_non_elbow_arrow_binding,
-    get_global_fixed_point_for_bindable_element, update_bound_point,
+    calculate_fixed_point_for_non_elbow_arrow_binding, get_global_fixed_point_for_bindable_element,
+    update_bound_point,
 };
-use drawcraft_core::bounds::{get_element_absolute_coords, get_element_bounds, get_transform_handles};
+use drawcraft_core::bounds::{
+    get_element_absolute_coords, get_element_bounds, get_transform_handles,
+};
 use drawcraft_core::collision::{distance_to_element, hit_element_itself};
 use drawcraft_core::duplicate::{
     build_clipboard_json, duplicate_elements, parse_clipboard_json, CLIPBOARD_TYPE,
 };
 use drawcraft_core::elbow::update_elbow_arrow_route;
 use drawcraft_core::element::FixedPointBinding;
+use drawcraft_core::groups::{
+    add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements,
+};
 use drawcraft_core::history::{History, HistoryEntry};
-use drawcraft_core::groups::{add_elements_to_new_group, select_groups_from_elements, ungroup_selected_elements};
 use drawcraft_core::io::{parse_scene, serialize_scene};
 use drawcraft_core::scene::Scene;
 use drawcraft_core::shape::{
@@ -24,13 +30,13 @@ use drawcraft_core::snapping::{
     get_grid_point, get_snap_lines_at_pointer, snap_dragged_elements, snap_resizing_elements,
     SnapLine,
 };
-use drawcraft_core::transform::{
-    resize_multiple_elements_from_pointer, resize_single_element_from_pointer,
-    rotate_multiple_elements, rotate_single_element, OriginalElements,
-};
 use drawcraft_core::text::{
     compute_bound_text_position, get_bound_text_max_width, get_bound_text_position_on_arrow,
     get_container_coords,
+};
+use drawcraft_core::transform::{
+    resize_multiple_elements_from_pointer, resize_single_element_from_pointer,
+    rotate_multiple_elements, rotate_single_element, OriginalElements,
 };
 use drawcraft_core::zindex::ZOrderAction;
 use drawcraft_core::{Element, TransformHandleDirection};
@@ -90,13 +96,13 @@ fn matches_ts_element_core_golden() {
         assert_eq!(el.id, g.id);
 
         let b = get_element_bounds(el, false);
-        for i in 0..4 {
-            assert_close(b[i], g.bounds[i], &format!("{} bounds[{i}]", el.id));
+        for (i, (got, exp)) in b.iter().zip(g.bounds.iter()).enumerate() {
+            assert_close(*got, *exp, &format!("{} bounds[{i}]", el.id));
         }
 
         let abs = get_element_absolute_coords(el);
-        for i in 0..6 {
-            assert_close(abs[i], g.abs_coords[i], &format!("{} abs[{i}]", el.id));
+        for (i, (got, exp)) in abs.iter().zip(g.abs_coords.iter()).enumerate() {
+            assert_close(*got, *exp, &format!("{} abs[{i}]", el.id));
         }
 
         let handles = get_transform_handles(el, 1.0);
@@ -119,12 +125,20 @@ fn matches_ts_element_core_golden() {
                     }
                 }
                 (None, None) => {}
-                _ => panic!("{} handle {name} presence mismatch: got {h:?}, exp {exp:?}", el.id),
+                _ => panic!(
+                    "{} handle {name} presence mismatch: got {h:?}, exp {exp:?}",
+                    el.id
+                ),
             }
         }
 
         let drawable = generate_element_shape(el).expect("shape should generate");
-        assert_eq!(drawable.sets.len(), g.shape_sets.len(), "{} sets len", el.id);
+        assert_eq!(
+            drawable.sets.len(),
+            g.shape_sets.len(),
+            "{} sets len",
+            el.id
+        );
         for (si, (gs, es)) in drawable.sets.iter().zip(g.shape_sets.iter()).enumerate() {
             let gkind = match gs.kind {
                 OpSetKind::Path => "path",
@@ -137,9 +151,7 @@ fn matches_ts_element_core_golden() {
                 let (op_name, coords): (&str, Vec<f64>) = match *go {
                     Op::Move(x, y) => ("move", vec![x, y]),
                     Op::LineTo(x, y) => ("lineTo", vec![x, y]),
-                    Op::BCurveTo(x1, y1, x2, y2, x, y) => {
-                        ("bcurveTo", vec![x1, y1, x2, y2, x, y])
-                    }
+                    Op::BCurveTo(x1, y1, x2, y2, x, y) => ("bcurveTo", vec![x1, y1, x2, y2, x, y]),
                 };
                 assert_eq!(op_name, eo.op, "{} set {si} op {oi}", el.id);
                 for (ci, (gv, ev)) in coords.iter().zip(eo.data.iter()).enumerate() {
@@ -171,12 +183,14 @@ fn matches_ts_element_core_golden() {
 fn test_grouping_zorder_and_transforms() {
     let mut scene = Scene::new();
     for (i, id) in ["a", "b", "c", "d"].iter().enumerate() {
-        let mut el = Element::default();
-        el.id = (*id).to_string();
-        el.x = i as f64 * 100.0;
-        el.y = 50.0;
-        el.width = 80.0;
-        el.height = 60.0;
+        let el = Element {
+            id: (*id).to_string(),
+            x: i as f64 * 100.0,
+            y: 50.0,
+            width: 80.0,
+            height: 60.0,
+            ..Default::default()
+        };
         scene.elements.push(el);
     }
 
@@ -329,13 +343,13 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
         assert_eq!(el.id, exp.id);
 
         let abs = get_element_absolute_coords(el);
-        for i in 0..6 {
-            assert_close(abs[i], exp.abs_coords[i], &format!("{} abs[{i}]", el.id));
+        for (i, (got, exp)) in abs.iter().zip(exp.abs_coords.iter()).enumerate() {
+            assert_close(*got, *exp, &format!("{} abs[{i}]", el.id));
         }
 
         let b = get_element_bounds(el, false);
-        for i in 0..4 {
-            assert_close(b[i], exp.bounds[i], &format!("{} bounds[{i}]", el.id));
+        for (i, (got, exp)) in b.iter().zip(exp.bounds.iter()).enumerate() {
+            assert_close(*got, *exp, &format!("{} bounds[{i}]", el.id));
         }
 
         let got_drawables: Vec<_> = generate_element_shapes(el)
@@ -351,7 +365,11 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
             "{}: drawable count mismatch",
             el.id
         );
-        for (di, (gd, ed)) in got_drawables.iter().zip(exp.rough_drawables.iter()).enumerate() {
+        for (di, (gd, ed)) in got_drawables
+            .iter()
+            .zip(exp.rough_drawables.iter())
+            .enumerate()
+        {
             assert_eq!(gd.shape, ed.shape, "{} drawable {di}: shape", el.id);
             assert_eq!(
                 gd.sets.len(),
@@ -546,8 +564,16 @@ fn matches_ts_phase4_bindings_and_elbow_golden() {
     for tc in &g.global_fixed_tests {
         let el = by_id(&tc.el_id);
         let got = get_global_fixed_point_for_bindable_element(tc.ratio, el);
-        assert_close(got[0], tc.expected[0], &format!("globalFixed {}.x", tc.el_id));
-        assert_close(got[1], tc.expected[1], &format!("globalFixed {}.y", tc.el_id));
+        assert_close(
+            got[0],
+            tc.expected[0],
+            &format!("globalFixed {}.x", tc.el_id),
+        );
+        assert_close(
+            got[1],
+            tc.expected[1],
+            &format!("globalFixed {}.y", tc.el_id),
+        );
     }
 
     let fp_ss = calculate_fixed_point_for_non_elbow_arrow_binding(
@@ -616,8 +642,16 @@ fn matches_ts_phase4_bindings_and_elbow_golden() {
         false,
     )
     .unwrap();
-    assert_close(upd_ss[0], g.updated_sharp_start_local[0], "updatedSharpStart.x");
-    assert_close(upd_ss[1], g.updated_sharp_start_local[1], "updatedSharpStart.y");
+    assert_close(
+        upd_ss[0],
+        g.updated_sharp_start_local[0],
+        "updatedSharpStart.x",
+    );
+    assert_close(
+        upd_ss[1],
+        g.updated_sharp_start_local[1],
+        "updatedSharpStart.y",
+    );
 
     let upd_se = update_bound_point(
         &sharp_with_bindings,
@@ -653,8 +687,16 @@ fn matches_ts_phase4_bindings_and_elbow_golden() {
         false,
     )
     .unwrap();
-    assert_close(upd_cs[0], g.updated_curved_start_local[0], "updatedCurvedStart.x");
-    assert_close(upd_cs[1], g.updated_curved_start_local[1], "updatedCurvedStart.y");
+    assert_close(
+        upd_cs[0],
+        g.updated_curved_start_local[0],
+        "updatedCurvedStart.x",
+    );
+    assert_close(
+        upd_cs[1],
+        g.updated_curved_start_local[1],
+        "updatedCurvedStart.y",
+    );
 
     let fp_e1s = calculate_fixed_point_for_elbow_arrow_binding(
         &g.elbow_arrow_base,
@@ -689,8 +731,16 @@ fn matches_ts_phase4_bindings_and_elbow_golden() {
         for (i, (lp, ep)) in got_pts.iter().zip(exp.global_points.iter()).enumerate() {
             let gx = arrow.x + lp[0];
             let gy = arrow.y + lp[1];
-            assert!((gx - ep[0]).abs() < 0.02, "{name}[{i}].x: got {gx}, exp {}", ep[0]);
-            assert!((gy - ep[1]).abs() < 0.02, "{name}[{i}].y: got {gy}, exp {}", ep[1]);
+            assert!(
+                (gx - ep[0]).abs() < 0.02,
+                "{name}[{i}].x: got {gx}, exp {}",
+                ep[0]
+            );
+            assert!(
+                (gy - ep[1]).abs() < 0.02,
+                "{name}[{i}].y: got {gy}, exp {}",
+                ep[1]
+            );
         }
     };
 
@@ -846,9 +896,21 @@ fn matches_ts_phase5_snapping_golden() {
         true,
         vis,
     );
-    assert_close(res_a.snap_offset[0], g.drag_point_snap.snap_offset.x, "dragPointSnap.x");
-    assert_close(res_a.snap_offset[1], g.drag_point_snap.snap_offset.y, "dragPointSnap.y");
-    assert_snap_lines_close("dragPointSnap", &res_a.snap_lines, &g.drag_point_snap.snap_lines);
+    assert_close(
+        res_a.snap_offset[0],
+        g.drag_point_snap.snap_offset.x,
+        "dragPointSnap.x",
+    );
+    assert_close(
+        res_a.snap_offset[1],
+        g.drag_point_snap.snap_offset.y,
+        "dragPointSnap.y",
+    );
+    assert_snap_lines_close(
+        "dragPointSnap",
+        &res_a.snap_lines,
+        &g.drag_point_snap.snap_lines,
+    );
 
     let res_b = snap_dragged_elements(
         &g.elements,
@@ -858,9 +920,21 @@ fn matches_ts_phase5_snapping_golden() {
         true,
         vis,
     );
-    assert_close(res_b.snap_offset[0], g.drag_gap_center.snap_offset.x, "dragGapCenter.x");
-    assert_close(res_b.snap_offset[1], g.drag_gap_center.snap_offset.y, "dragGapCenter.y");
-    assert_snap_lines_close("dragGapCenter", &res_b.snap_lines, &g.drag_gap_center.snap_lines);
+    assert_close(
+        res_b.snap_offset[0],
+        g.drag_gap_center.snap_offset.x,
+        "dragGapCenter.x",
+    );
+    assert_close(
+        res_b.snap_offset[1],
+        g.drag_gap_center.snap_offset.y,
+        "dragGapCenter.y",
+    );
+    assert_snap_lines_close(
+        "dragGapCenter",
+        &res_b.snap_lines,
+        &g.drag_gap_center.snap_lines,
+    );
 
     let res_c = snap_dragged_elements(
         &g.elements,
@@ -870,9 +944,21 @@ fn matches_ts_phase5_snapping_golden() {
         true,
         vis,
     );
-    assert_close(res_c.snap_offset[0], g.drag_gap_side.snap_offset.x, "dragGapSide.x");
-    assert_close(res_c.snap_offset[1], g.drag_gap_side.snap_offset.y, "dragGapSide.y");
-    assert_snap_lines_close("dragGapSide", &res_c.snap_lines, &g.drag_gap_side.snap_lines);
+    assert_close(
+        res_c.snap_offset[0],
+        g.drag_gap_side.snap_offset.x,
+        "dragGapSide.x",
+    );
+    assert_close(
+        res_c.snap_offset[1],
+        g.drag_gap_side.snap_offset.y,
+        "dragGapSide.y",
+    );
+    assert_snap_lines_close(
+        "dragGapSide",
+        &res_c.snap_lines,
+        &g.drag_gap_side.snap_lines,
+    );
 
     let mut resize_all = g.elements.clone();
     for el in &mut resize_all {
@@ -890,14 +976,30 @@ fn matches_ts_phase5_snapping_golden() {
         true,
         vis,
     );
-    assert_close(res_r.snap_offset[0], g.resize_snap.snap_offset.x, "resizeSnap.x");
-    assert_close(res_r.snap_offset[1], g.resize_snap.snap_offset.y, "resizeSnap.y");
+    assert_close(
+        res_r.snap_offset[0],
+        g.resize_snap.snap_offset.x,
+        "resizeSnap.x",
+    );
+    assert_close(
+        res_r.snap_offset[1],
+        g.resize_snap.snap_offset.y,
+        "resizeSnap.y",
+    );
     assert_snap_lines_close("resizeSnap", &res_r.snap_lines, &g.resize_snap.snap_lines);
 
     let ptr_refs: Vec<Element> = g.elements.iter().take(4).cloned().collect();
     let res_p = get_snap_lines_at_pointer(&ptr_refs, [103.0, 96.0], 1.0, true, vis);
-    assert_close(res_p.origin_offset[0], g.pointer_snap.origin_offset.x, "pointerSnap.x");
-    assert_close(res_p.origin_offset[1], g.pointer_snap.origin_offset.y, "pointerSnap.y");
+    assert_close(
+        res_p.origin_offset[0],
+        g.pointer_snap.origin_offset.x,
+        "pointerSnap.x",
+    );
+    assert_close(
+        res_p.origin_offset[1],
+        g.pointer_snap.origin_offset.y,
+        "pointerSnap.y",
+    );
     assert_snap_lines_close("pointerSnap", &res_p.snap_lines, &g.pointer_snap.snap_lines);
 }
 
@@ -954,7 +1056,11 @@ fn matches_ts_phase6_duplicate_clipboard_and_history_golden() {
         42,
     );
 
-    let got_kinds: Vec<String> = res.duplicated_elements.iter().map(|e| e.kind.clone()).collect();
+    let got_kinds: Vec<String> = res
+        .duplicated_elements
+        .iter()
+        .map(|e| e.kind.clone())
+        .collect();
     assert_eq!(got_kinds, g.duplicated_kinds);
 
     // Map duplicate IDs back to `DUP:<origId>` to match TS zOrderIds order exactly
@@ -1019,7 +1125,10 @@ fn matches_ts_phase6_duplicate_clipboard_and_history_golden() {
     if g.dup_arr_out.end_target.is_none() {
         assert!(dup_arr_out.end_binding.is_none());
     }
-    assert_eq!(dup_txt_a.container_id.as_deref(), Some(dup_box_a_id.as_str()));
+    assert_eq!(
+        dup_txt_a.container_id.as_deref(),
+        Some(dup_box_a_id.as_str())
+    );
 
     // Verify clipboard JSON round-trip includes bound text & parses cleanly
     let clip_sel: HashSet<String> = ["boxA"].into_iter().map(str::to_string).collect();
@@ -1074,8 +1183,7 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
         LaserPointerTrail,
     };
 
-    let g: GoldenPhase8 =
-        serde_json::from_str(include_str!("golden_phase8_core.json")).unwrap();
+    let g: GoldenPhase8 = serde_json::from_str(include_str!("golden_phase8_core.json")).unwrap();
 
     // 1. Exact @excalidraw/laser-pointer outline check against TS golden
     let mut trail = LaserPointerTrail::new(LaserPointerConfig::laser(true));
@@ -1083,7 +1191,11 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
         trail.add_point(*pt);
     }
     let outline = trail.stroke_outline(Some(2.0), g.now_ms);
-    assert_eq!(outline.len(), g.laser_outline.len(), "laser outline point count");
+    assert_eq!(
+        outline.len(),
+        g.laser_outline.len(),
+        "laser outline point count"
+    );
     for (idx, (got, exp)) in outline.iter().zip(g.laser_outline.iter()).enumerate() {
         assert_close(got[0], exp[0], &format!("laser_outline[{idx}].x"));
         assert_close(got[1], exp[1], &format!("laser_outline[{idx}].y"));
@@ -1114,9 +1226,19 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
     arr_lbl.container_id = Some("arr1".to_string());
     let mut frame1 = make_el("frame1", "frame", 100.0, 100.0, 300.0, 200.0);
     frame1.name = Some("My Frame".to_string());
-    let mut elements = vec![rect_in, rect_cross, rect_out, arrow1, arr_lbl, frame1.clone()];
+    let mut elements = vec![
+        rect_in,
+        rect_cross,
+        rect_out,
+        arrow1,
+        arr_lbl,
+        frame1.clone(),
+    ];
 
-    assert_eq!(get_elements_in_new_frame_ids(&elements, &frame1), g.frame_check.in_new_frame);
+    assert_eq!(
+        get_elements_in_new_frame_ids(&elements, &frame1),
+        g.frame_check.in_new_frame
+    );
     assert_eq!(
         is_element_intersecting_frame(&elements[1], &frame1, &elements),
         g.frame_check.intersecting_cross
@@ -1125,27 +1247,57 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
         element_overlaps_with_frame(&elements[2], &frame1, &elements),
         g.frame_check.overlaps_out
     );
-    assert_eq!(is_frame_clippable(&elements[0], &elements), g.frame_check.clippable_rect);
-    assert_eq!(is_frame_clippable(&elements[3], &elements), g.frame_check.clippable_arrow);
-    assert_eq!(is_frame_clippable(&elements[4], &elements), g.frame_check.clippable_arrow_label);
+    assert_eq!(
+        is_frame_clippable(&elements[0], &elements),
+        g.frame_check.clippable_rect
+    );
+    assert_eq!(
+        is_frame_clippable(&elements[3], &elements),
+        g.frame_check.clippable_arrow
+    );
+    assert_eq!(
+        is_frame_clippable(&elements[4], &elements),
+        g.frame_check.clippable_arrow_label
+    );
 
     let mut nonce = 1i64;
     let mut gen_nonce = || {
         nonce += 1;
         nonce
     };
-    add_elements_to_frame(&mut elements, &["r_in".to_string()], "frame1", &mut gen_nonce, 42);
+    add_elements_to_frame(
+        &mut elements,
+        &["r_in".to_string()],
+        "frame1",
+        &mut gen_nonce,
+        42,
+    );
     let got_order: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
     assert_eq!(got_order, g.frame_check.reordered_order);
     assert_eq!(
-        elements.iter().find(|e| e.id == "r_in").unwrap().frame_id.as_deref(),
+        elements
+            .iter()
+            .find(|e| e.id == "r_in")
+            .unwrap()
+            .frame_id
+            .as_deref(),
         Some("frame1")
     );
 
     // 3. Eraser hit-test & Alt-restore verification
     let r_in_el = elements.iter().find(|e| e.id == "r_in").unwrap();
-    assert!(!eraser_test([[105.0, 125.0], [115.0, 125.0]], r_in_el, &elements, 1.0));
-    assert!(eraser_test([[110.0, 150.0], [135.0, 150.0]], r_in_el, &elements, 1.0)); // crosses r_in left edge
+    assert!(!eraser_test(
+        [[105.0, 125.0], [115.0, 125.0]],
+        r_in_el,
+        &elements,
+        1.0
+    ));
+    assert!(eraser_test(
+        [[110.0, 150.0], [135.0, 150.0]],
+        r_in_el,
+        &elements,
+        1.0
+    )); // crosses r_in left edge
     let mut eraser = EraserState::default();
     eraser.start([110.0, 150.0]);
     eraser.add_point([135.0, 150.0], &elements, 1.0, false);
@@ -1154,7 +1306,9 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
     assert!(!eraser.elements_to_erase.contains("r_in"));
 
     // 4. Library v1 fixture parse -> v2 serialize round-trip & instantiate
-    let v1_json = include_str!("../../../../packages/excalidraw/tests/fixtures/fixture_library.excalidrawlib");
+    let v1_json = include_str!(
+        "../../../../packages/excalidraw/tests/fixtures/fixture_library.excalidrawlib"
+    );
     let items = parse_library(v1_json).expect("v1 fixture_library.excalidrawlib parses");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].elements.len(), 1);
@@ -1168,9 +1322,24 @@ fn matches_ts_phase8_frame_trail_eraser_and_library_golden() {
         format!("inst-{id_counter}")
     };
     let mut gen_seed = || 99u32;
-    let placed = instantiate_library_item(&reparsed[0], [500.0, 300.0], &mut gen_id, &mut gen_seed, &mut gen_nonce, 100);
+    let placed = instantiate_library_item(
+        &reparsed[0],
+        [500.0, 300.0],
+        &mut gen_id,
+        &mut gen_seed,
+        &mut gen_nonce,
+        100,
+    );
     assert_eq!(placed.len(), 1);
     assert_ne!(placed[0].id, items[0].elements[0].id);
-    assert_close(placed[0].x + placed[0].width / 2.0, 500.0, "library item centered x");
-    assert_close(placed[0].y + placed[0].height / 2.0, 300.0, "library item centered y");
+    assert_close(
+        placed[0].x + placed[0].width / 2.0,
+        500.0,
+        "library item centered x",
+    );
+    assert_close(
+        placed[0].y + placed[0].height / 2.0,
+        300.0,
+        "library item centered y",
+    );
 }

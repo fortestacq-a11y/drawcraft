@@ -52,7 +52,8 @@ pub fn control_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(d));
     }
     #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
+    let base =
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -185,7 +186,9 @@ fn handle_connection(
             break;
         }
         line_buf.clear();
-        let Ok(n) = (&mut reader).take((MAX_LINE + 1) as u64).read_until(b'\n', &mut line_buf)
+        let Ok(n) = (&mut reader)
+            .take((MAX_LINE + 1) as u64)
+            .read_until(b'\n', &mut line_buf)
         else {
             break;
         };

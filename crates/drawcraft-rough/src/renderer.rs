@@ -18,10 +18,9 @@ impl RoughContext {
     }
 
     pub fn random(&mut self) -> f64 {
-        if self.rng.is_none() {
-            self.rng = Some(Random::new(self.o.seed));
-        }
-        self.rng.as_mut().unwrap().next()
+        self.rng
+            .get_or_insert_with(|| Random::new(self.o.seed))
+            .next()
     }
 
     pub fn clone_alter_seed(&self) -> Self {
@@ -90,7 +89,12 @@ impl RoughContext {
     }
 
     pub fn rectangle(&mut self, x: f64, y: f64, width: f64, height: f64) -> OpSet {
-        let points = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+        let points = [
+            [x, y],
+            [x + width, y],
+            [x + width, y + height],
+            [x, y + height],
+        ];
         self.polygon(&points)
     }
 
@@ -175,14 +179,20 @@ impl RoughContext {
                 points[2][1],
             ));
         } else if len == 2 {
-            ops.extend(self.double_line(points[0][0], points[0][1], points[1][0], points[1][1], false));
+            ops.extend(self.double_line(
+                points[0][0],
+                points[0][1],
+                points[1][0],
+                points[1][1],
+                false,
+            ));
         }
         ops
     }
 
     pub fn generate_ellipse_params(&mut self, width: f64, height: f64) -> (f64, f64, f64) {
-        let psq = (PI * 2.0 * (((width / 2.0).powi(2) + (height / 2.0).powi(2)) / 2.0).sqrt())
-            .sqrt();
+        let psq =
+            (PI * 2.0 * (((width / 2.0).powi(2) + (height / 2.0).powi(2)) / 2.0).sqrt()).sqrt();
         let step_count = self
             .o
             .curve_step_count
@@ -280,12 +290,8 @@ impl RoughContext {
                 self.offset_opt(offset, 1.0) + cy + 0.98 * ry * (rad_offset + overlap).sin(),
             ]);
             all_points.push([
-                self.offset_opt(offset, 1.0)
-                    + cx
-                    + 0.9 * rx * (rad_offset + overlap * 0.5).cos(),
-                self.offset_opt(offset, 1.0)
-                    + cy
-                    + 0.9 * ry * (rad_offset + overlap * 0.5).sin(),
+                self.offset_opt(offset, 1.0) + cx + 0.9 * rx * (rad_offset + overlap * 0.5).cos(),
+                self.offset_opt(offset, 1.0) + cy + 0.9 * ry * (rad_offset + overlap * 0.5).sin(),
             ]);
         }
         (all_points, core_points)

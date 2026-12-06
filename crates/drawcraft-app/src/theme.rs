@@ -313,7 +313,9 @@ impl UiMetrics {
             .min(viewport_h / 960.0)
             .clamp(0.48, 1.02);
         let max_top_fit = ((viewport_w - 48.0) / 1060.0).clamp(0.55, 1.45);
-        let chrome_scale = (UI_SCALE * window_factor).min(max_top_fit).clamp(0.58, 1.42);
+        let chrome_scale = (UI_SCALE * window_factor)
+            .min(max_top_fit)
+            .clamp(0.58, 1.42);
         let top_btn_h = (34.0 * chrome_scale).round().clamp(24.0, 44.0);
         let island_pad = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 6.0) as i8;
         let chip_gap = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 5.0);

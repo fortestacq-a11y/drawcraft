@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+
 use std::io::Cursor;
 
 use drawcraft_mcp::{png_size, Server, PROTOCOL_VERSION};
@@ -16,10 +18,15 @@ fn mcp_lifecycle_tools_resources_prompts_and_screenshot() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": PROTOCOL_VERSION}}),
     );
     assert_eq!(init["result"]["protocolVersion"], PROTOCOL_VERSION);
-    assert!(srv.handle_line(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string()).is_none());
+    assert!(srv
+        .handle_line(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string())
+        .is_none());
     assert!(srv.is_initialized());
 
-    let tools = send(&mut srv, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let tools = send(
+        &mut srv,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
     assert!(tools["result"]["tools"].as_array().unwrap().len() >= 18);
 
     // Create two boxes + connect via batch
@@ -111,9 +118,9 @@ fn mcp_stdio_serve_handles_errors_without_panicking() {
 
 #[test]
 fn attached_backend_roundtrips_over_tcp_with_token() {
+    use drawcraft_mcp::{Attached, Backend};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use drawcraft_mcp::{Attached, Backend};
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

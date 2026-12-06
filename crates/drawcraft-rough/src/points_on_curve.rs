@@ -135,11 +135,9 @@ pub fn curve_to_bezier(points_in: &[Point2], curve_tightness: f64) -> Vec<Point2
         let mut points = Vec::with_capacity(len + 2);
         points.push(points_in[0]);
         points.push(points_in[0]);
-        for i in 1..len {
-            points.push(points_in[i]);
-            if i == len - 1 {
-                points.push(points_in[i]);
-            }
+        points.extend_from_slice(&points_in[1..len]);
+        if let Some(&last) = points_in.get(len - 1) {
+            points.push(last);
         }
         let s = 1.0 - curve_tightness;
         out.push(points[0]);

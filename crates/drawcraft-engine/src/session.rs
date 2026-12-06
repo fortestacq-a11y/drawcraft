@@ -121,11 +121,11 @@ impl Session {
         refuse_unknown_params(id, p)?;
 
         if !spec.history {
-            return (spec.run)(self, p);
+            return crate::guard::run_guarded(|| (spec.run)(self, p));
         }
 
         let before = HistoryEntry::capture(&self.ctrl.scene);
-        let result = (spec.run)(self, p);
+        let result = crate::guard::run_guarded(|| (spec.run)(self, p));
         match result {
             Ok(val) => {
                 let after = HistoryEntry::capture(&self.ctrl.scene);
@@ -221,7 +221,9 @@ impl Session {
 
         if record_history {
             let batch_after = HistoryEntry::capture(&self.ctrl.scene);
-            self.ctrl.history.record_if_changed(batch_before, &batch_after);
+            self.ctrl
+                .history
+                .record_if_changed(batch_before, &batch_after);
         }
         Ok(Value::Array(step_outputs))
     }
@@ -235,7 +237,7 @@ impl Session {
         let empty = json!({});
         let p = if params.is_null() { &empty } else { params };
         refuse_unknown_params(id, p)?;
-        (spec.run)(self, p)
+        crate::guard::run_guarded(|| (spec.run)(self, p))
     }
 
     pub fn open_file(&mut self, path: &str) -> Result<Value, String> {

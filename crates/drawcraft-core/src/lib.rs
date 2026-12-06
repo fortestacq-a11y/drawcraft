@@ -30,12 +30,14 @@ pub use binding::{
 };
 pub use bounds::{
     bounds_contain_bounds, do_bounds_intersect, element_center_point, get_common_bounds,
-    get_diamond_points, get_element_absolute_coords, get_element_bounds,
-    get_element_line_segments, get_transform_handles, get_transform_handles_from_coords,
-    hit_test_transform_handles, is_inside_transform_handle, Bounds, TransformHandleDirection,
-    TransformHandleType, TransformHandles,
+    get_diamond_points, get_element_absolute_coords, get_element_bounds, get_element_line_segments,
+    get_transform_handles, get_transform_handles_from_coords, hit_test_transform_handles,
+    is_inside_transform_handle, Bounds, TransformHandleDirection, TransformHandleType,
+    TransformHandles,
 };
-pub use collision::{distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element};
+pub use collision::{
+    distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element,
+};
 pub use colors::*;
 pub use constants::*;
 pub use duplicate::{
@@ -57,8 +59,8 @@ pub use frame::{
     is_frame_clippable, remove_all_elements_from_frame, remove_elements_from_frame,
     replace_all_elements_in_frame, should_apply_frame_clip, truncate_frame_title,
     DEFAULT_AI_FRAME_NAME, DEFAULT_FRAME_NAME, FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT,
-    FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y, FRAME_PADDING,
-    FRAME_RADIUS, FRAME_STROKE_COLOR, FRAME_STROKE_WIDTH,
+    FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y, FRAME_PADDING, FRAME_RADIUS,
+    FRAME_STROKE_COLOR, FRAME_STROKE_WIDTH,
 };
 pub use history::{History, HistoryEntry, DEFAULT_HISTORY_LIMIT};
 pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
@@ -67,11 +69,6 @@ pub use library::{
     DRAWCRAFT_LIBRARY_TYPE, DRAWCRAFT_LIBRARY_VERSION, LEGACY_LIBRARY_TYPE,
 };
 pub use scene::{Camera, Scene};
-pub use trail::{
-    douglas_peucker, ease_out, LaserPointerConfig, LaserPointerTrail, TrailPoint,
-    DEFAULT_LASER_COLOR, ERASER_DECAY_LENGTH, ERASER_DECAY_TIME_MS, ERASER_SIZE, ERASER_STREAMLINE,
-    LASER_DECAY_LENGTH, LASER_DECAY_TIME_MS, LASER_SIZE, LASER_STREAMLINE,
-};
 pub use shape::{
     adjust_roughness, generate_element_shape, generate_element_shapes, generate_rough_options,
     get_arrowhead_points, get_curve_path_ops, get_freedraw_outline_points, is_path_a_loop,
@@ -93,4 +90,9 @@ pub use text::{
     DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_ASSISTANT, FONT_FAMILY_CASCADIA,
     FONT_FAMILY_COMIC_SHANNS, FONT_FAMILY_EXCALIFONT, FONT_FAMILY_HELVETICA,
     FONT_FAMILY_LIBERATION_SANS, FONT_FAMILY_LILITA_ONE, FONT_FAMILY_NUNITO, FONT_FAMILY_VIRGIL,
+};
+pub use trail::{
+    douglas_peucker, ease_out, LaserPointerConfig, LaserPointerTrail, TrailPoint,
+    DEFAULT_LASER_COLOR, ERASER_DECAY_LENGTH, ERASER_DECAY_TIME_MS, ERASER_SIZE, ERASER_STREAMLINE,
+    LASER_DECAY_LENGTH, LASER_DECAY_TIME_MS, LASER_SIZE, LASER_STREAMLINE,
 };

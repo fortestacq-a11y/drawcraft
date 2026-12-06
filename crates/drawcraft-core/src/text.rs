@@ -222,9 +222,12 @@ impl FontRegistry {
 
     pub fn family_fonts(font_family: i64) -> &'static [FontVec] {
         match font_family {
-            FONT_FAMILY_VIRGIL => FONTS_VIRGIL.get_or_init(|| Self::load_family(FONT_FAMILY_VIRGIL)),
-            FONT_FAMILY_HELVETICA | FONT_FAMILY_LIBERATION_SANS => FONTS_LIBERATION
-                .get_or_init(|| Self::load_family(FONT_FAMILY_LIBERATION_SANS)),
+            FONT_FAMILY_VIRGIL => {
+                FONTS_VIRGIL.get_or_init(|| Self::load_family(FONT_FAMILY_VIRGIL))
+            }
+            FONT_FAMILY_HELVETICA | FONT_FAMILY_LIBERATION_SANS => {
+                FONTS_LIBERATION.get_or_init(|| Self::load_family(FONT_FAMILY_LIBERATION_SANS))
+            }
             FONT_FAMILY_CASCADIA => {
                 FONTS_CASCADIA.get_or_init(|| Self::load_family(FONT_FAMILY_CASCADIA))
             }
@@ -317,12 +320,7 @@ pub fn get_text_height(text: &str, font_size: f64, line_height: f64) -> f64 {
 }
 
 /// Port of `measureText` from `packages/element/src/textMeasurements.ts`.
-pub fn measure_text(
-    text: &str,
-    font_family: i64,
-    font_size: f64,
-    line_height: f64,
-) -> (f64, f64) {
+pub fn measure_text(text: &str, font_family: i64, font_size: f64, line_height: f64) -> (f64, f64) {
     let adjusted: String = normalize_text(text)
         .split('\n')
         .map(|l| if l.is_empty() { " " } else { l })
@@ -352,7 +350,14 @@ pub fn wrap_text(text: &str, font_family: i64, font_size: f64, max_width: f64) -
                 if get_line_width(&candidate, font_family, font_size) <= max_width {
                     current = candidate;
                 } else {
-                    wrap_long_token(token, font_family, font_size, max_width, &mut out_lines, &mut current);
+                    wrap_long_token(
+                        token,
+                        font_family,
+                        font_size,
+                        max_width,
+                        &mut out_lines,
+                        &mut current,
+                    );
                 }
             } else if get_line_width(candidate.trim_end(), font_family, font_size) <= max_width {
                 current = candidate;
@@ -363,7 +368,14 @@ pub fn wrap_text(text: &str, font_family: i64, font_size: f64, max_width: f64) -
                     current = trimmed.to_string();
                 } else {
                     current.clear();
-                    wrap_long_token(trimmed, font_family, font_size, max_width, &mut out_lines, &mut current);
+                    wrap_long_token(
+                        trimmed,
+                        font_family,
+                        font_size,
+                        max_width,
+                        &mut out_lines,
+                        &mut current,
+                    );
                 }
             }
         }
@@ -537,12 +549,20 @@ pub fn get_bound_text_element_id(container: &Element) -> Option<&str> {
         .map(|b| b.id.as_str())
 }
 
-pub fn get_bound_text_element<'a>(container: &Element, elements: &'a [Element]) -> Option<&'a Element> {
+pub fn get_bound_text_element<'a>(
+    container: &Element,
+    elements: &'a [Element],
+) -> Option<&'a Element> {
     let id = get_bound_text_element_id(container)?;
-    elements.iter().find(|e| !e.is_deleted && e.id == id && e.is_text())
+    elements
+        .iter()
+        .find(|e| !e.is_deleted && e.id == id && e.is_text())
 }
 
-pub fn get_container_element<'a>(element: &Element, elements: &'a [Element]) -> Option<&'a Element> {
+pub fn get_container_element<'a>(
+    element: &Element,
+    elements: &'a [Element],
+) -> Option<&'a Element> {
     let cid = element.container_id.as_deref()?;
     elements.iter().find(|e| !e.is_deleted && e.id == cid)
 }
@@ -570,7 +590,9 @@ pub fn get_bound_text_max_width(container: &Element, bound_text: Option<&Element
         return (ARROW_LABEL_WIDTH_FRACTION * container.width).max(min_width);
     }
     match container.kind.as_str() {
-        "ellipse" => ((container.width / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0,
+        "ellipse" => {
+            ((container.width / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0
+        }
         "diamond" => (container.width / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
         _ => container.width - BOUND_TEXT_PADDING * 2.0,
     }
@@ -585,7 +607,9 @@ pub fn get_bound_text_max_height(container: &Element, bound_text: &Element) -> f
         return container.height;
     }
     match container.kind.as_str() {
-        "ellipse" => ((container.height / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0,
+        "ellipse" => {
+            ((container.height / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0
+        }
         "diamond" => (container.height / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
         _ => container.height - BOUND_TEXT_PADDING * 2.0,
     }
@@ -664,11 +688,12 @@ pub fn get_point_at_path_parameter(container: &Element, path_parameter: f64) -> 
     }
     let lengths: Vec<f64> = segments.iter().map(|s| s.length()).collect();
     let mut prefix_sums = Vec::with_capacity(lengths.len() + 1);
-    prefix_sums.push(0.0);
+    let mut total = 0.0;
+    prefix_sums.push(total);
     for l in &lengths {
-        prefix_sums.push(prefix_sums.last().unwrap() + l);
+        total += l;
+        prefix_sums.push(total);
     }
-    let total = *prefix_sums.last().unwrap();
     let target = clamp(path_parameter, 0.0, 1.0) * total;
     let idx = segments
         .iter()
@@ -690,11 +715,12 @@ pub fn get_path_parameter_at_point(element: &Element, point: Point) -> Option<f6
     }
     let lengths: Vec<f64> = segments.iter().map(|s| s.length()).collect();
     let mut prefix_sums = Vec::with_capacity(lengths.len() + 1);
-    prefix_sums.push(0.0);
+    let mut total = 0.0;
+    prefix_sums.push(total);
     for l in &lengths {
-        prefix_sums.push(prefix_sums.last().unwrap() + l);
+        total += l;
+        prefix_sums.push(total);
     }
-    let total = *prefix_sums.last().unwrap();
     if total == 0.0 {
         return None;
     }

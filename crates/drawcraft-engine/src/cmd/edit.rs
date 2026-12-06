@@ -112,11 +112,7 @@ fn duplicate(session: &mut Session, p: &Value) -> Result<Value, String> {
         .filter(|e| !(e.is_text() && e.container_id.is_some()))
         .map(|e| e.id.clone())
         .collect();
-    session
-        .ctrl
-        .scene
-        .elements
-        .extend(res.duplicated_elements);
+    session.ctrl.scene.elements.extend(res.duplicated_elements);
     session.ctrl.scene.selected_element_ids = new_ids.iter().cloned().collect();
     session.ctrl.scene.normalize_group_selection();
     session.ctrl.scene.bump_static_revision();

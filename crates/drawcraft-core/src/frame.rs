@@ -11,7 +11,9 @@ use crate::bounds::{
 };
 use crate::element::Element;
 use crate::groups::get_elements_in_group;
-use crate::text::{get_bound_text_element_id, get_container_element, get_line_height_in_px, get_line_width};
+use crate::text::{
+    get_bound_text_element_id, get_container_element, get_line_height_in_px, get_line_width,
+};
 
 pub const FRAME_STROKE_COLOR: &str = "#bbb";
 pub const FRAME_STROKE_WIDTH: f64 = 2.0;
@@ -66,7 +68,11 @@ pub fn get_frame_name_bounds(frame: &Element, zoom: f64) -> Bounds {
     let z = zoom.max(0.01);
     let title = get_frame_like_title(frame);
     let label_h = get_line_height_in_px(FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT) / z;
-    let raw_w = get_line_width(title, crate::text::FONT_FAMILY_HELVETICA, FRAME_NAME_FONT_SIZE) / z;
+    let raw_w = get_line_width(
+        title,
+        crate::text::FONT_FAMILY_HELVETICA,
+        FRAME_NAME_FONT_SIZE,
+    ) / z;
     let w = raw_w.min(frame.width.max(24.0 / z));
     let bottom = frame.y - FRAME_NAME_OFFSET_Y / z;
     [frame.x, bottom - label_h, frame.x + w, bottom]
@@ -89,7 +95,12 @@ pub fn get_frame_child_ids(elements: &[Element], frame_id: &str) -> Vec<String> 
 /// Bounds padded by `PRECISION`, matching TS `getFrameInnerBounds`.
 pub fn get_frame_inner_bounds(frame: &Element) -> Bounds {
     let [x1, y1, x2, y2] = get_element_bounds(frame, false);
-    [x1 - PRECISION, y1 - PRECISION, x2 + PRECISION, y2 + PRECISION]
+    [
+        x1 - PRECISION,
+        y1 - PRECISION,
+        x2 + PRECISION,
+        y2 + PRECISION,
+    ]
 }
 
 pub fn is_element_intersecting_frame(
@@ -99,9 +110,11 @@ pub fn is_element_intersecting_frame(
 ) -> bool {
     let frame_segs = get_element_line_segments(frame, all_elements);
     let elem_segs = get_element_line_segments(element, all_elements);
-    frame_segs
-        .iter()
-        .any(|fs| elem_segs.iter().any(|es| segments_intersect_at(*fs, *es).is_some()))
+    frame_segs.iter().any(|fs| {
+        elem_segs
+            .iter()
+            .any(|es| segments_intersect_at(*fs, *es).is_some())
+    })
 }
 
 pub fn is_element_containing_frame(element: &Element, frame: &Element) -> bool {
@@ -331,7 +344,9 @@ pub fn remove_all_elements_from_frame(
     gen_nonce: &mut dyn FnMut() -> i64,
     updated_ms: i64,
 ) {
-    let child_ids: HashSet<String> = get_frame_child_ids(elements, frame_id).into_iter().collect();
+    let child_ids: HashSet<String> = get_frame_child_ids(elements, frame_id)
+        .into_iter()
+        .collect();
     if !child_ids.is_empty() {
         remove_elements_from_frame(elements, &child_ids, gen_nonce, updated_ms);
     }
@@ -354,10 +369,12 @@ pub fn find_frame_at_point<'a>(
     cursor: Point,
     excluded_ids: &HashSet<String>,
 ) -> Option<&'a Element> {
-    elements
-        .iter()
-        .rev()
-        .find(|el| !el.is_deleted && el.is_frame_like() && !excluded_ids.contains(&el.id) && is_cursor_in_frame(cursor, el))
+    elements.iter().rev().find(|el| {
+        !el.is_deleted
+            && el.is_frame_like()
+            && !excluded_ids.contains(&el.id)
+            && is_cursor_in_frame(cursor, el)
+    })
 }
 
 /// Determines whether `element` should be clipped to `frame` during static or export rendering.

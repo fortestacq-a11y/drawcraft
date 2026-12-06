@@ -110,10 +110,7 @@ pub struct PendingScreenshot {
     pub roots: Option<Arc<Roots>>,
 }
 
-fn with_session<R>(
-    app: &mut DrawCraftDesktopApp,
-    f: impl FnOnce(&mut Session) -> R,
-) -> R {
+fn with_session<R>(app: &mut DrawCraftDesktopApp, f: impl FnOnce(&mut Session) -> R) -> R {
     let prev_rev = app.ctrl.scene.static_revision;
     let prev_path = app.current_file_path.clone();
     let ctrl = std::mem::take(&mut app.ctrl);
@@ -350,7 +347,11 @@ fn dispatch_ui(
                     let tx = to.first().and_then(f64_of).ok_or("bad `to`")?;
                     let ty = to.get(1).and_then(f64_of).ok_or("bad `to`")?;
                     let (tsx, tsy) = app.ctrl.scene.camera.scene_to_screen(tx, ty);
-                    let steps = p.get("steps").and_then(Value::as_u64).unwrap_or(8).clamp(1, 200);
+                    let steps = p
+                        .get("steps")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(8)
+                        .clamp(1, 200);
                     app.ctrl.pointer_down((sx, sy), shift, alt, cmd);
                     for i in 1..=steps {
                         let t = i as f32 / steps as f32;

@@ -130,7 +130,9 @@ pub fn apply_props(session: &mut Session, ids: &[String], props: &Value) -> Resu
                     el.width = f64_of(v).ok_or("`width` must be a finite number")?.max(0.0);
                 }
                 "height" => {
-                    el.height = f64_of(v).ok_or("`height` must be a finite number")?.max(0.0);
+                    el.height = f64_of(v)
+                        .ok_or("`height` must be a finite number")?
+                        .max(0.0);
                 }
                 "angle" => {
                     el.angle = f64_of(v).ok_or("`angle` must be a finite number")?;
@@ -182,7 +184,9 @@ pub fn apply_props(session: &mut Session, ids: &[String], props: &Value) -> Resu
                     text_dirty = true;
                 }
                 "fontSize" => {
-                    let fs = f64_of(v).ok_or("`fontSize` must be a finite number")?.max(4.0);
+                    let fs = f64_of(v)
+                        .ok_or("`fontSize` must be a finite number")?
+                        .max(4.0);
                     el.font_size = Some(fs);
                     text_dirty = true;
                 }
@@ -200,7 +204,9 @@ pub fn apply_props(session: &mut Session, ids: &[String], props: &Value) -> Resu
                     el.vertical_align = Some(s.to_string());
                 }
                 "lineHeight" => {
-                    let lh = f64_of(v).ok_or("`lineHeight` must be a finite number")?.max(0.5);
+                    let lh = f64_of(v)
+                        .ok_or("`lineHeight` must be a finite number")?
+                        .max(0.5);
                     el.line_height = Some(lh);
                     text_dirty = true;
                 }

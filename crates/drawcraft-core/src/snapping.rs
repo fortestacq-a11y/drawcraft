@@ -161,10 +161,7 @@ pub fn get_maximum_groups<'a>(
         }
         entry.push(el);
     }
-    order
-        .into_iter()
-        .filter_map(|k| map.remove(&k))
-        .collect()
+    order.into_iter().filter_map(|k| map.remove(&k)).collect()
 }
 
 /// Filters non-deleted, non-selected elements (optionally within `visible_bounds`).
@@ -215,10 +212,26 @@ pub fn get_elements_corners(
         let half_h = (y2 - y1) / 2.0;
 
         if (element.kind == "diamond" || element.kind == "ellipse") && !bounding_box_corners {
-            result.push(point_rotate_rads([x1, y1 + half_h], [cx, cy], element.angle));
-            result.push(point_rotate_rads([x1 + half_w, y1], [cx, cy], element.angle));
-            result.push(point_rotate_rads([x2, y1 + half_h], [cx, cy], element.angle));
-            result.push(point_rotate_rads([x1 + half_w, y2], [cx, cy], element.angle));
+            result.push(point_rotate_rads(
+                [x1, y1 + half_h],
+                [cx, cy],
+                element.angle,
+            ));
+            result.push(point_rotate_rads(
+                [x1 + half_w, y1],
+                [cx, cy],
+                element.angle,
+            ));
+            result.push(point_rotate_rads(
+                [x2, y1 + half_h],
+                [cx, cy],
+                element.angle,
+            ));
+            result.push(point_rotate_rads(
+                [x1 + half_w, y2],
+                [cx, cy],
+                element.angle,
+            ));
             if !omit_center {
                 result.push([cx, cy]);
             }
@@ -280,8 +293,7 @@ fn compute_visible_gaps(
         .into_iter()
         .filter(|g| !is_standalone_bound_text(g))
         .filter_map(|g| {
-            get_common_bounds(g.into_iter())
-                .map(|b| [round6(b[0]), round6(b[1]), round6(b[2]), round6(b[3])])
+            get_common_bounds(g).map(|b| [round6(b[0]), round6(b[1]), round6(b[2]), round6(b[3])])
         })
         .collect();
 
@@ -798,7 +810,8 @@ pub fn snap_resizing_elements(
 ) -> SnapResult {
     if !snapping_enabled
         || selected_elements.is_empty()
-        || (selected_elements.len() == 1 && !are_roughly_equal(selected_elements[0].angle, 0.0, 0.01))
+        || (selected_elements.len() == 1
+            && !are_roughly_equal(selected_elements[0].angle, 0.0, 0.01))
     {
         return SnapResult::default();
     }

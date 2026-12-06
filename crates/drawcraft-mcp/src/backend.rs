@@ -12,7 +12,12 @@ pub trait Backend {
     fn has_ui(&self) -> bool;
     fn describe(&self) -> String;
 
-    fn render_png(&mut self, scale: f64, background: bool, dark_mode: Option<bool>) -> Result<Vec<u8>, String> {
+    fn render_png(
+        &mut self,
+        scale: f64,
+        background: bool,
+        dark_mode: Option<bool>,
+    ) -> Result<Vec<u8>, String> {
         let mut params = json!({
             "scale": scale,
             "background": background,
@@ -135,7 +140,11 @@ impl Attached {
         writer.write_all(b"\n")?;
         writer.flush()?;
         let mut reply = Vec::new();
-        if reader.take((max_reply + 1) as u64).read_until(b'\n', &mut reply)? == 0 {
+        if reader
+            .take((max_reply + 1) as u64)
+            .read_until(b'\n', &mut reply)?
+            == 0
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "control channel closed",
@@ -188,8 +197,8 @@ impl Backend for Attached {
                 self.addr
             )
         })?;
-        let v: Value =
-            serde_json::from_str(reply.trim()).map_err(|e| format!("bad reply from the app: {e}"))?;
+        let v: Value = serde_json::from_str(reply.trim())
+            .map_err(|e| format!("bad reply from the app: {e}"))?;
         if v.get("ok").and_then(Value::as_bool) == Some(true) {
             Ok(v.get("result").cloned().unwrap_or(Value::Null))
         } else {

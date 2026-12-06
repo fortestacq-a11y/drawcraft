@@ -11,9 +11,7 @@ use drawcraft_core::text::{
     get_line_height, is_valid_text_container, measure_text, normalize_text,
     update_bound_text_for_container, DEFAULT_BOUND_TEXT_LABEL_POSITION,
 };
-use drawcraft_core::{
-    BoundElement, Element, Roundness, RoundnessType, DEFAULT_ADAPTIVE_RADIUS,
-};
+use drawcraft_core::{BoundElement, Element, Roundness, RoundnessType, DEFAULT_ADAPTIVE_RADIUS};
 use drawcraft_render::{decode_raster_bytes, encode_data_url};
 use serde_json::{json, Value};
 
@@ -86,7 +84,9 @@ fn new_base_element(session: &mut Session, kind: &str) -> Element {
         created: Some(now_ms()),
         ..Default::default()
     };
-    if matches!(kind, "rectangle" | "diamond" | "line" | "arrow") && !session.ctrl.current_roundness_sharp {
+    if matches!(kind, "rectangle" | "diamond" | "line" | "arrow")
+        && !session.ctrl.current_roundness_sharp
+    {
         el.roundness = Some(Roundness {
             kind: RoundnessType::AdaptiveRadius,
             value: Some(DEFAULT_ADAPTIVE_RADIUS),
@@ -171,7 +171,10 @@ fn create_element(session: &mut Session, p: &Value) -> Result<Value, String> {
                 max_x = max_x.max(pt[0]);
                 max_y = max_y.max(pt[1]);
             }
-            let norm_pts: Vec<[f64; 2]> = pts.iter().map(|pt| [pt[0] - min_x, pt[1] - min_y]).collect();
+            let norm_pts: Vec<[f64; 2]> = pts
+                .iter()
+                .map(|pt| [pt[0] - min_x, pt[1] - min_y])
+                .collect();
             el.x += min_x;
             el.y += min_y;
             el.width = (max_x - min_x).abs();
@@ -463,10 +466,20 @@ fn connect_arrow(session: &mut Session, p: &Value) -> Result<Value, String> {
         &mut gen,
         now,
     );
-    update_bound_elements(&mut session.ctrl.scene.elements, &[from_id, to_id], &mut gen, now);
+    update_bound_elements(
+        &mut session.ctrl.scene.elements,
+        &[from_id, to_id],
+        &mut gen,
+        now,
+    );
     if session.ctrl.scene.elements[arrow_idx].is_elbow_arrow() {
         let copy = session.ctrl.scene.elements.clone();
-        update_elbow_arrow_route(&mut session.ctrl.scene.elements[arrow_idx], &copy, false, zoom);
+        update_elbow_arrow_route(
+            &mut session.ctrl.scene.elements[arrow_idx],
+            &copy,
+            false,
+            zoom,
+        );
     }
 
     let mut label_id: Option<String> = None;
@@ -500,12 +513,7 @@ fn connect_arrow(session: &mut Session, p: &Value) -> Result<Value, String> {
                     kind: "text".to_string(),
                 });
         }
-        update_bound_text_for_container(
-            &mut session.ctrl.scene.elements,
-            &arrow_id,
-            &mut gen,
-            now,
-        );
+        update_bound_text_for_container(&mut session.ctrl.scene.elements, &arrow_id, &mut gen, now);
         label_id = Some(lid);
     }
 

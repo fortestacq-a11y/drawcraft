@@ -4,9 +4,7 @@ use crate::point::{
     point_center, point_distance, point_from, point_from_vector, point_rotate_rads, Point,
 };
 use crate::utils::PRECISION;
-use crate::vector::{
-    vector_add, vector_cross, vector_from_point, vector_scale, vector_subtract,
-};
+use crate::vector::{vector_add, vector_cross, vector_from_point, vector_scale, vector_subtract};
 
 pub type LineSegment = [Point; 2];
 
@@ -15,13 +13,12 @@ pub fn line_segment(a: Point, b: Point) -> LineSegment {
     [a, b]
 }
 
-pub fn line_segment_rotate(
-    l: LineSegment,
-    angle: Radians,
-    origin: Option<Point>,
-) -> LineSegment {
+pub fn line_segment_rotate(l: LineSegment, angle: Radians, origin: Option<Point>) -> LineSegment {
     let o = origin.unwrap_or_else(|| point_center(l[0], l[1]));
-    [point_rotate_rads(l[0], o, angle), point_rotate_rads(l[1], o, angle)]
+    [
+        point_rotate_rads(l[0], o, angle),
+        point_rotate_rads(l[1], o, angle),
+    ]
 }
 
 pub fn segments_intersect_at(a: LineSegment, b: LineSegment) -> Option<Point> {

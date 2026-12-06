@@ -16,9 +16,10 @@ use drawcraft_core::duplicate::{
 use drawcraft_core::elbow::update_elbow_arrow_route;
 use drawcraft_core::eraser::EraserState;
 use drawcraft_core::frame::{
-    add_elements_to_frame, element_overlaps_with_frame, find_frame_at_point, get_frame_child_ids,
-    get_frame_like_title, get_frame_name_bounds, get_elements_in_new_frame_ids,
-    remove_elements_from_frame, replace_all_elements_in_frame, FRAME_STROKE_COLOR,
+    add_elements_to_frame, element_overlaps_with_frame, find_frame_at_point,
+    get_elements_in_new_frame_ids, get_frame_child_ids, get_frame_like_title,
+    get_frame_name_bounds, remove_elements_from_frame, replace_all_elements_in_frame,
+    FRAME_STROKE_COLOR,
 };
 use drawcraft_core::groups::{get_elements_in_group, get_selected_group_for_element};
 use drawcraft_core::history::{History, HistoryEntry};
@@ -43,8 +44,8 @@ use drawcraft_core::zindex::ZOrderAction;
 use drawcraft_core::{
     get_line_height, measure_text, BinaryFileData, BoundElement, Element, FillStyle, Roundness,
     RoundnessType, Scene, StrokeStyle, COLOR_CHARCOAL_BLACK, DEFAULT_ADAPTIVE_RADIUS,
-    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_TRANSFORM_HANDLE_SPACING,
-    ERASER_SIZE, LASER_SIZE,
+    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_TRANSFORM_HANDLE_SPACING, ERASER_SIZE,
+    LASER_SIZE,
 };
 use drawcraft_math::{is_point_within_bounds, point_rotate_rads, Point};
 use drawcraft_render::{decode_raster_bytes, encode_data_url};
@@ -135,8 +136,7 @@ pub fn random_id() -> String {
     let mut bytes = [0u8; 16];
     let _ = getrandom::getrandom(&mut bytes);
     let mut out = String::with_capacity(21);
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
     for b in bytes {
         out.push(ALPHABET[(b & 63) as usize] as char);
     }
@@ -314,7 +314,12 @@ impl EditorController {
         }
     }
 
-    pub fn load_scene_str(&mut self, json: &str, viewport_w: f32, viewport_h: f32) -> Result<(), String> {
+    pub fn load_scene_str(
+        &mut self,
+        json: &str,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Result<(), String> {
         let loaded = drawcraft_core::parse_scene(json).map_err(|e| e.to_string())?;
         self.scene.elements = loaded.elements;
         self.scene.view_background_color = loaded.view_background_color;
@@ -339,7 +344,9 @@ impl EditorController {
         self.interaction = Interaction::None;
         self.scene.clear_selection();
         if let Some(bounds) = self.scene.content_bounds() {
-            self.scene.camera.zoom_to_rect(bounds, viewport_w, viewport_h);
+            self.scene
+                .camera
+                .zoom_to_rect(bounds, viewport_w, viewport_h);
         }
         self.scene.bump_static_revision();
         Ok(())
@@ -551,7 +558,11 @@ impl EditorController {
         if res.duplicated_elements.is_empty() {
             return false;
         }
-        let dup_ids: Vec<String> = res.duplicated_elements.iter().map(|d| d.id.clone()).collect();
+        let dup_ids: Vec<String> = res
+            .duplicated_elements
+            .iter()
+            .map(|d| d.id.clone())
+            .collect();
         self.scene.elements = res.elements_with_duplicates;
         let grid_sz = if self.scene.grid_mode_enabled && self.scene.grid_size > 0 {
             Some(self.scene.grid_size)
@@ -641,7 +652,7 @@ impl EditorController {
             let mut pasted = res.duplicated_elements;
             let paste_ids: Vec<String> = pasted.iter().map(|e| e.id.clone()).collect();
             let refs: Vec<&Element> = pasted.iter().collect();
-            let (dx, dy) = match (target_center, get_common_bounds(refs.into_iter())) {
+            let (dx, dy) = match (target_center, get_common_bounds(refs)) {
                 (Some([tx, ty]), Some([min_x, min_y, max_x, max_y])) => {
                     (tx - (min_x + max_x) / 2.0, ty - (min_y + max_y) / 2.0)
                 }
@@ -788,7 +799,9 @@ impl EditorController {
                 .cloned()
         {
             self.scene.clear_selection();
-            self.scene.selected_element_ids.insert(container_id.to_string());
+            self.scene
+                .selected_element_ids
+                .insert(container_id.to_string());
             self.editing_text = Some(EditingTextState {
                 element_id: existing.id,
                 buffer: existing.original_text.or(existing.text).unwrap_or_default(),
@@ -842,7 +855,9 @@ impl EditorController {
         };
         update_bound_text_for_container(&mut self.scene.elements, container_id, &mut gen, now);
         self.scene.clear_selection();
-        self.scene.selected_element_ids.insert(container_id.to_string());
+        self.scene
+            .selected_element_ids
+            .insert(container_id.to_string());
         self.scene.bump_static_revision();
         self.editing_text = Some(EditingTextState {
             element_id: text_id,
@@ -1103,7 +1118,7 @@ impl EditorController {
         let nat_h = pixmap.height() as f64;
         let max_w = (viewport_w as f64 * 0.6) / self.scene.camera.zoom.max(0.1);
         let max_h = (viewport_h as f64 * 0.6) / self.scene.camera.zoom.max(0.1);
-        let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0).max(0.05);
+        let scale = (max_w / nat_w).min(max_h / nat_h).clamp(0.05, 1.0);
         let w = nat_w * scale;
         let h = nat_h * scale;
         let center = self
@@ -1402,7 +1417,12 @@ impl EditorController {
             nonce = nonce.wrapping_mul(48271).max(1);
             nonce & 0x7FFF_FFFF
         };
-        drawcraft_core::remove_all_elements_from_frame(&mut self.scene.elements, &fid, &mut gen, now_ms());
+        drawcraft_core::remove_all_elements_from_frame(
+            &mut self.scene.elements,
+            &fid,
+            &mut gen,
+            now_ms(),
+        );
         self.scene.bump_static_revision();
         self.history
             .record_if_changed(before, &HistoryEntry::capture(&self.scene));
@@ -1418,11 +1438,7 @@ impl EditorController {
         let now = now_ms();
         if let Some(frame) = self.scene.elements.iter_mut().find(|e| e.id == fid) {
             let trimmed = buf.trim();
-            frame.name = if trimmed.is_empty() {
-                None
-            } else {
-                Some(buf)
-            };
+            frame.name = if trimmed.is_empty() { None } else { Some(buf) };
             frame.bump_version(nonce, now);
             self.scene.bump_static_revision();
         }
@@ -1654,7 +1670,11 @@ impl EditorController {
                         .checked_sub(2)
                         .and_then(|i| pts.get(i).copied())
                         .unwrap_or([0.0, 0.0]);
-                    let snapped = if shift { snap_angle_point(prev, rel) } else { rel };
+                    let snapped = if shift {
+                        snap_angle_point(prev, rel)
+                    } else {
+                        rel
+                    };
                     if let Some(last) = pts.last_mut() {
                         *last = snapped;
                     }
@@ -1681,23 +1701,32 @@ impl EditorController {
 
                 if let Some(handle) = self.hit_transform_handle(scene_pt) {
                     self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
-                    let selected_ids: Vec<String> =
-                        self.scene.selected_elements().iter().map(|e| e.id.clone()).collect();
+                    let selected_ids: Vec<String> = self
+                        .scene
+                        .selected_elements()
+                        .iter()
+                        .map(|e| e.id.clone())
+                        .collect();
                     let original: OriginalElements = self
                         .scene
                         .elements
                         .iter()
-                        .filter(|e| !e.is_deleted && self.scene.selected_element_ids.contains(&e.id))
+                        .filter(|e| {
+                            !e.is_deleted && self.scene.selected_element_ids.contains(&e.id)
+                        })
                         .map(|e| (e.id.clone(), e.clone()))
                         .collect();
                     match handle {
                         TransformHandleType::Rotation => {
                             let center = if selected_ids.len() == 1 {
-                                let el = &original[&selected_ids[0]];
-                                element_center_point(el)
-                            } else {
-                                let cb = self.scene.selection_bounds().unwrap();
+                                original
+                                    .get(&selected_ids[0])
+                                    .map(element_center_point)
+                                    .unwrap_or(scene_pt)
+                            } else if let Some(cb) = self.scene.selection_bounds() {
                                 [(cb[0] + cb[2]) / 2.0, (cb[1] + cb[3]) / 2.0]
+                            } else {
+                                return;
                             };
                             self.interaction = Interaction::Rotating {
                                 center,
@@ -1756,7 +1785,9 @@ impl EditorController {
                         .scene
                         .elements
                         .iter()
-                        .filter(|e| !e.is_deleted && self.scene.selected_element_ids.contains(&e.id))
+                        .filter(|e| {
+                            !e.is_deleted && self.scene.selected_element_ids.contains(&e.id)
+                        })
                         .map(|e| (e.id.clone(), (e.x, e.y)))
                         .collect();
                     let selected_frames: Vec<String> = self
@@ -1798,10 +1829,9 @@ impl EditorController {
             Tool::Rectangle | Tool::Diamond | Tool::Ellipse => {
                 self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                 let kind = match self.active_tool {
-                    Tool::Rectangle => "rectangle",
                     Tool::Diamond => "diamond",
                     Tool::Ellipse => "ellipse",
-                    _ => unreachable!(),
+                    _ => "rectangle",
                 };
                 let origin = self.snap_creation_origin(scene_pt, ctrl);
                 let now = now_ms();
@@ -2008,7 +2038,8 @@ impl EditorController {
                 let now = now_ms();
                 let id = random_id();
                 let lh = get_line_height(self.current_font_family);
-                let (mw, mh) = measure_text(" ", self.current_font_family, self.current_font_size, lh);
+                let (mw, mh) =
+                    measure_text(" ", self.current_font_family, self.current_font_size, lh);
                 let mut el = Element {
                     id: id.clone(),
                     kind: "text".to_string(),
@@ -2075,7 +2106,11 @@ impl EditorController {
                 });
             } else if el.is_frame_like() {
                 let nb = get_frame_name_bounds(&el, self.scene.camera.zoom);
-                if is_point_within_bounds([nb[0] - 6.0, nb[1] - 6.0], scene_pt, [nb[2] + 6.0, nb[3] + 6.0]) {
+                if is_point_within_bounds(
+                    [nb[0] - 6.0, nb[1] - 6.0],
+                    scene_pt,
+                    [nb[2] + 6.0, nb[3] + 6.0],
+                ) {
                     let before_snapshot = HistoryEntry::capture(&self.scene);
                     self.scene.clear_selection();
                     self.scene.selected_element_ids.insert(el.id.clone());
@@ -2159,7 +2194,8 @@ impl EditorController {
                         Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Text
                     )
                 {
-                    let res = get_snap_lines_at_pointer(&self.scene.elements, scene_pt, zoom, true, None);
+                    let res =
+                        get_snap_lines_at_pointer(&self.scene.elements, scene_pt, zoom, true, None);
                     self.snap_lines = res.snap_lines;
                 } else {
                     self.snap_lines.clear();
@@ -2224,7 +2260,11 @@ impl EditorController {
                         true,
                         None,
                     );
-                    (dx + snap.snap_offset[0], dy + snap.snap_offset[1], snap.snap_lines)
+                    (
+                        dx + snap.snap_offset[0],
+                        dy + snap.snap_offset[1],
+                        snap.snap_lines,
+                    )
                 } else if let (Some(gs), Some((ox0, oy0))) = (grid_sz, primary_orig) {
                     let g = get_grid_point(ox0 + dx, oy0 + dy, Some(gs));
                     (g[0] - ox0, g[1] - oy0, Vec::new())
@@ -2252,7 +2292,12 @@ impl EditorController {
                         nonce & 0x7FFF_FFFF
                     };
                     for cid in &moved_ids {
-                        update_bound_text_for_container(&mut self.scene.elements, cid, &mut gen, now);
+                        update_bound_text_for_container(
+                            &mut self.scene.elements,
+                            cid,
+                            &mut gen,
+                            now,
+                        );
                     }
                     update_bound_elements(&mut self.scene.elements, &moved_ids, &mut gen, now);
                 }
@@ -2274,13 +2319,15 @@ impl EditorController {
                 let dir_val = *dir;
                 let orig_clone = original.clone();
                 let sel_ids = selected_ids.clone();
-                let base_ptr = get_grid_point(scene_pt[0], scene_pt[1], if obj_snap { None } else { grid_sz });
+                let base_ptr = get_grid_point(
+                    scene_pt[0],
+                    scene_pt[1],
+                    if obj_snap { None } else { grid_sz },
+                );
 
                 let (snap_off, drag_off) = if obj_snap {
-                    let orig_refs: Vec<&Element> = sel_ids
-                        .iter()
-                        .filter_map(|id| orig_clone.get(id))
-                        .collect();
+                    let orig_refs: Vec<&Element> =
+                        sel_ids.iter().filter_map(|id| orig_clone.get(id)).collect();
                     let cur_refs: Vec<&Element> = self
                         .scene
                         .elements
@@ -2359,10 +2406,8 @@ impl EditorController {
                 update_bound_elements(&mut self.scene.elements, &sel_ids, &mut gen, now);
 
                 if obj_snap {
-                    let orig_refs: Vec<&Element> = sel_ids
-                        .iter()
-                        .filter_map(|id| orig_clone.get(id))
-                        .collect();
+                    let orig_refs: Vec<&Element> =
+                        sel_ids.iter().filter_map(|id| orig_clone.get(id)).collect();
                     let cur_refs: Vec<&Element> = self
                         .scene
                         .elements
@@ -2399,14 +2444,7 @@ impl EditorController {
                 if selected_ids.len() == 1 {
                     let id = &selected_ids[0];
                     if let Some(el) = self.scene.elements.iter_mut().find(|e| &e.id == id) {
-                        rotate_single_element(
-                            el,
-                            scene_pt[0],
-                            scene_pt[1],
-                            shift,
-                            &mut gen,
-                            now,
-                        );
+                        rotate_single_element(el, scene_pt[0], scene_pt[1], shift, &mut gen, now);
                     }
                 } else {
                     rotate_multiple_elements(
@@ -2432,7 +2470,11 @@ impl EditorController {
             Interaction::Creating { index, origin } => {
                 let idx = *index;
                 let orig = *origin;
-                let base_pt = get_grid_point(scene_pt[0], scene_pt[1], if obj_snap { None } else { grid_sz });
+                let base_pt = get_grid_point(
+                    scene_pt[0],
+                    scene_pt[1],
+                    if obj_snap { None } else { grid_sz },
+                );
                 let mut target_pt = base_pt;
                 if obj_snap {
                     if let Some(el_clone) = self.scene.elements.get(idx).cloned() {
@@ -2511,7 +2553,11 @@ impl EditorController {
                             .checked_sub(2)
                             .and_then(|i| pts.get(i).copied())
                             .unwrap_or([0.0, 0.0]);
-                        let snapped = if shift { snap_angle_point(prev, rel) } else { rel };
+                        let snapped = if shift {
+                            snap_angle_point(prev, rel)
+                        } else {
+                            rel
+                        };
                         if let Some(last) = pts.last_mut() {
                             *last = snapped;
                         }
@@ -2652,7 +2698,13 @@ impl EditorController {
                         );
                         self.suggested_binding_target_ids.push(tid);
                     } else {
-                        unbind_arrow_endpoint(&mut self.scene.elements, idx, is_start, &mut gen, now);
+                        unbind_arrow_endpoint(
+                            &mut self.scene.elements,
+                            idx,
+                            is_start,
+                            &mut gen,
+                            now,
+                        );
                     }
                     if self.scene.elements[idx].is_elbow_arrow() {
                         let snapshot = self.scene.elements.clone();
@@ -2745,14 +2797,11 @@ impl EditorController {
                 }
                 if !removed {
                     if let Some(fid) = created_frame_id {
-                        let frame_snapshot = self
-                            .scene
-                            .elements
-                            .iter()
-                            .find(|e| e.id == fid)
-                            .cloned();
+                        let frame_snapshot =
+                            self.scene.elements.iter().find(|e| e.id == fid).cloned();
                         if let Some(frame) = frame_snapshot {
-                            let child_ids = get_elements_in_new_frame_ids(&self.scene.elements, &frame);
+                            let child_ids =
+                                get_elements_in_new_frame_ids(&self.scene.elements, &frame);
                             if !child_ids.is_empty() {
                                 let now = now_ms();
                                 let mut nonce = self.scene.next_nonce();
@@ -2895,7 +2944,8 @@ impl EditorController {
                         nonce & 0x7FFF_FFFF
                     };
                     for fid in frame_ids {
-                        if let Some(frame) = self.scene.elements.iter().find(|e| e.id == fid).cloned()
+                        if let Some(frame) =
+                            self.scene.elements.iter().find(|e| e.id == fid).cloned()
                         {
                             let mut next_children =
                                 get_elements_in_new_frame_ids(&self.scene.elements, &frame);
@@ -3065,7 +3115,10 @@ mod tests {
             ctrl.scene.elements[0].x + ctrl.scene.elements[0].width / 2.0,
             ctrl.scene.elements[0].y + ctrl.scene.elements[0].height / 2.0,
         ];
-        let s_el0 = ctrl.scene.camera.scene_to_screen(el0_center[0], el0_center[1]);
+        let s_el0 = ctrl
+            .scene
+            .camera
+            .scene_to_screen(el0_center[0], el0_center[1]);
         ctrl.pointer_down(s_el0, false, false, false);
         assert_eq!(ctrl.scene.selected_element_ids.len(), 2);
         assert!(ctrl.scene.selected_group_ids.contains("grp-1"));
@@ -3131,7 +3184,10 @@ mod tests {
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements.len(), 1);
         assert_eq!(ctrl.scene.elements[0].kind, "arrow");
-        assert_eq!(ctrl.scene.elements[0].end_arrowhead.as_deref(), Some("arrow"));
+        assert_eq!(
+            ctrl.scene.elements[0].end_arrowhead.as_deref(),
+            Some("arrow")
+        );
 
         // 2. Multi-point line creation
         ctrl.active_tool = Tool::Line;
@@ -3253,7 +3309,10 @@ mod tests {
             (arr.y + (p0[1] + p1[1]) / 2.0) as f32,
         );
         ctrl.pointer_double_click(mid_arrow);
-        assert!(ctrl.editing_text.is_some(), "double clicking arrow opens label edit");
+        assert!(
+            ctrl.editing_text.is_some(),
+            "double clicking arrow opens label edit"
+        );
         ctrl.update_text_edit("Flow".to_string());
         ctrl.commit_text_edit();
         assert_eq!(ctrl.scene.elements.len(), 4);
@@ -3265,14 +3324,25 @@ mod tests {
 
         // 3. Double click Rect A -> creates container-bound text
         ctrl.pointer_double_click((110.0, 140.0));
-        assert!(ctrl.editing_text.is_some(), "double clicking rect opens bound text");
+        assert!(
+            ctrl.editing_text.is_some(),
+            "double clicking rect opens bound text"
+        );
         ctrl.update_text_edit("Source Box".to_string());
         ctrl.commit_text_edit();
         assert_eq!(ctrl.scene.elements.len(), 5);
-        assert_eq!(ctrl.scene.elements[1].container_id.as_deref(), Some(id_a.as_str()));
+        assert_eq!(
+            ctrl.scene.elements[1].container_id.as_deref(),
+            Some(id_a.as_str())
+        );
 
         // Find current indices cleanly
-        let b_idx = ctrl.scene.elements.iter().position(|e| e.id == id_b).unwrap();
+        let b_idx = ctrl
+            .scene
+            .elements
+            .iter()
+            .position(|e| e.id == id_b)
+            .unwrap();
         let arr_x_before = ctrl
             .scene
             .elements
@@ -3375,7 +3445,10 @@ mod tests {
         ctrl.active_tool = Tool::Rectangle;
         ctrl.pointer_down((143.0, 260.0), false, false, false); // snaps origin x=140
         ctrl.pointer_moved((262.0, 340.0), false, false); // snaps right x=260 (140 + 120)
-        assert!(!ctrl.snap_lines.is_empty(), "creation should emit alignment snap_lines");
+        assert!(
+            !ctrl.snap_lines.is_empty(),
+            "creation should emit alignment snap_lines"
+        );
         ctrl.pointer_up();
         assert!(ctrl.snap_lines.is_empty());
         assert_eq!(ctrl.scene.elements.len(), 2);
@@ -3396,7 +3469,10 @@ mod tests {
         // Drag second rect horizontally near x=140 while keeping gap/alignment
         ctrl.pointer_down((140.0, 300.0), false, false, false);
         ctrl.pointer_moved((144.0, 300.0), false, false);
-        assert!(!ctrl.snap_lines.is_empty(), "dragging near x=140 should show alignment guides");
+        assert!(
+            !ctrl.snap_lines.is_empty(),
+            "dragging near x=140 should show alignment guides"
+        );
         assert_eq!(ctrl.scene.elements[1].x, 140.0);
         ctrl.pointer_up();
         assert!(ctrl.snap_lines.is_empty());
@@ -3527,24 +3603,12 @@ mod tests {
             Some(frame_id.as_str())
         );
         // Dragging frame moves child rectangle too
-        let rx_before = ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .x;
+        let rx_before = ctrl.scene.elements.iter().find(|e| e.id == r_id).unwrap().x;
         let f_edge = ctrl.scene.camera.scene_to_screen(60.0, 140.0);
         ctrl.pointer_down(f_edge, false, false, false);
         ctrl.pointer_moved((f_edge.0 + 30.0, f_edge.1 + 20.0), false, false);
         ctrl.pointer_up();
-        let rx_after = ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .x;
+        let rx_after = ctrl.scene.elements.iter().find(|e| e.id == r_id).unwrap().x;
         assert!((rx_after - rx_before - 30.0).abs() < 1e-6);
 
         // 3. Laser tool creates transient decaying trail and never modifies scene elements
@@ -3575,38 +3639,34 @@ mod tests {
 
         // 5. Eraser marks on swipe and erases on pointer_up with undo support
         ctrl.active_tool = Tool::Eraser;
-        let rx_curr = ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .x;
-        let ry_curr = ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .y;
-        ctrl.pointer_down((rx_curr as f32 - 15.0, ry_curr as f32 + 20.0), false, false, false);
+        let rx_curr = ctrl.scene.elements.iter().find(|e| e.id == r_id).unwrap().x;
+        let ry_curr = ctrl.scene.elements.iter().find(|e| e.id == r_id).unwrap().y;
+        ctrl.pointer_down(
+            (rx_curr as f32 - 15.0, ry_curr as f32 + 20.0),
+            false,
+            false,
+            false,
+        );
         ctrl.pointer_moved((rx_curr as f32 + 15.0, ry_curr as f32 + 20.0), false, false);
         assert!(ctrl.eraser_state.elements_to_erase.contains(&r_id));
         ctrl.pointer_up();
-        assert!(ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .is_deleted);
+        assert!(
+            ctrl.scene
+                .elements
+                .iter()
+                .find(|e| e.id == r_id)
+                .unwrap()
+                .is_deleted
+        );
         assert!(ctrl.undo());
-        assert!(!ctrl
-            .scene
-            .elements
-            .iter()
-            .find(|e| e.id == r_id)
-            .unwrap()
-            .is_deleted);
+        assert!(
+            !ctrl
+                .scene
+                .elements
+                .iter()
+                .find(|e| e.id == r_id)
+                .unwrap()
+                .is_deleted
+        );
     }
 }

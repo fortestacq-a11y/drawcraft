@@ -3,8 +3,7 @@ use drawcraft_math::{
     ellipse_distance_from_point, ellipse_segment_intercept_points, is_point_within_bounds,
     line_segment, line_segment_intersection_points, point_from_vector, point_rotate_rads,
     points_equal_default, polygon_includes_point, polygon_includes_point_non_zero,
-    vector_from_point,
-    vector_normalize, vector_scale, Curve, LineSegment, Point,
+    vector_from_point, vector_normalize, vector_scale, Curve, LineSegment, Point,
 };
 use drawcraft_rough::Op;
 
@@ -45,9 +44,7 @@ pub fn should_test_inside(element: &Element) -> bool {
 
 /// Deconstructs rotated collision `Op`s of a `line`, `arrow`, or `freedraw` into global-space
 /// `LineSegment`s and `Curve`s (`deconstructLinearOrFreeDrawElement`).
-pub fn deconstruct_linear_or_freedraw_element(
-    element: &Element,
-) -> (Vec<LineSegment>, Vec<Curve>) {
+pub fn deconstruct_linear_or_freedraw_element(element: &Element) -> (Vec<LineSegment>, Vec<Curve>) {
     let center = element_center_point(element);
     let ops = generate_linear_collision_ops(element, center);
     let mut lines = Vec::new();
@@ -107,7 +104,11 @@ pub fn distance_to_element(element: &Element, p: Point) -> f64 {
             if lines.is_empty() && curves.is_empty() {
                 if let Some(p0) = element.points.as_deref().and_then(|pts| pts.first()) {
                     let center = element_center_point(element);
-                    let rp = point_rotate_rads([element.x + p0[0], element.y + p0[1]], center, element.angle);
+                    let rp = point_rotate_rads(
+                        [element.x + p0[0], element.y + p0[1]],
+                        center,
+                        element.angle,
+                    );
                     return (p[0] - rp[0]).hypot(p[1] - rp[1]);
                 }
                 return f64::INFINITY;
@@ -182,11 +183,7 @@ pub fn is_point_in_element(point: Point, element: &Element) -> bool {
 
     if element.is_freedraw() {
         let [x1, y1, x2, y2] = get_element_bounds(element, true);
-        let [px, py] = point_rotate_rads(
-            point,
-            [(x1 + x2) / 2.0, (y1 + y2) / 2.0],
-            -element.angle,
-        );
+        let [px, py] = point_rotate_rads(point, [(x1 + x2) / 2.0, (y1 + y2) / 2.0], -element.angle);
         let poly = get_freedraw_fill_polygon(element);
         return polygon_includes_point([px - element.x, py - element.y], &poly);
     }
@@ -309,8 +306,7 @@ pub fn hit_element_itself(
         return false;
     }
     if override_should_test_inside || should_test_inside(element) {
-        is_point_in_element(point, element)
-            || distance_to_element(element, point) <= threshold
+        is_point_in_element(point, element) || distance_to_element(element, point) <= threshold
     } else {
         distance_to_element(element, point) <= threshold
     }

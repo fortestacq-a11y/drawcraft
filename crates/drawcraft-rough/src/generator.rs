@@ -21,14 +21,7 @@ impl RoughGenerator {
         }
     }
 
-    pub fn rectangle(
-        &self,
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
-        o: &RoughOptions,
-    ) -> Drawable {
+    pub fn rectangle(&self, x: f64, y: f64, width: f64, height: f64, o: &RoughOptions) -> Drawable {
         let mut ctx = RoughContext::new(o.clone());
         let mut sets = Vec::new();
         let outline = ctx.rectangle(x, y, width, height);
@@ -54,14 +47,7 @@ impl RoughGenerator {
         }
     }
 
-    pub fn ellipse(
-        &self,
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
-        o: &RoughOptions,
-    ) -> Drawable {
+    pub fn ellipse(&self, x: f64, y: f64, width: f64, height: f64, o: &RoughOptions) -> Drawable {
         let mut ctx = RoughContext::new(o.clone());
         let mut sets = Vec::new();
         let (increment, rx, ry) = ctx.generate_ellipse_params(width, height);

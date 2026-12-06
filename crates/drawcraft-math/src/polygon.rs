@@ -106,7 +106,8 @@ pub fn convex_hull(points: &[Point]) -> Vec<Point> {
     let half = |pts: &[Point]| -> Vec<Point> {
         let mut chain: Vec<Point> = Vec::new();
         for &p in pts {
-            while chain.len() >= 2 && cross(chain[chain.len() - 2], chain[chain.len() - 1], p) <= 0.0
+            while chain.len() >= 2
+                && cross(chain[chain.len() - 2], chain[chain.len() - 1], p) <= 0.0
             {
                 chain.pop();
             }

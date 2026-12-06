@@ -104,8 +104,10 @@ pub fn restore_element(mut el: Element) -> Element {
                     min_x = min_x.min(p[0]);
                     min_y = min_y.min(p[1]);
                 }
-                let normalized: Vec<[f64; 2]> =
-                    points.iter().map(|p| [p[0] - min_x, p[1] - min_y]).collect();
+                let normalized: Vec<[f64; 2]> = points
+                    .iter()
+                    .map(|p| [p[0] - min_x, p[1] - min_y])
+                    .collect();
                 let mut max_x = 0.0f64;
                 let mut max_y = 0.0f64;
                 for p in &normalized {

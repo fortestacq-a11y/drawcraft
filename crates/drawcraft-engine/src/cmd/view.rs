@@ -17,13 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             false,
             zoom
         ),
-        spec!(
-            "view.pan",
-            "Pan camera by dx, dy",
-            "{dx?, dy?}",
-            false,
-            pan
-        ),
+        spec!("view.pan", "Pan camera by dx, dy", "{dx?, dy?}", false, pan),
         spec!(
             "view.scroll",
             "Set camera scrollX, scrollY",
@@ -71,11 +65,7 @@ fn zoom(session: &mut Session, p: &Value) -> Result<Value, String> {
     } else if boolean(p, "reset") == Some(true) {
         session.ctrl.scene.camera.zoom = 1.0;
     } else if boolean(p, "in") == Some(true) {
-        session
-            .ctrl
-            .scene
-            .camera
-            .zoom_at(1.2, (vw / 2.0, vh / 2.0));
+        session.ctrl.scene.camera.zoom_at(1.2, (vw / 2.0, vh / 2.0));
     } else if boolean(p, "out") == Some(true) {
         session
             .ctrl

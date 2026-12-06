@@ -77,14 +77,22 @@ pub struct TransformHandles {
 impl TransformHandles {
     pub fn iter(&self) -> impl Iterator<Item = (TransformHandleType, TransformHandle)> {
         [
-            self.n.map(|h| (TransformHandleType::Dir(TransformHandleDirection::N), h)),
-            self.s.map(|h| (TransformHandleType::Dir(TransformHandleDirection::S), h)),
-            self.w.map(|h| (TransformHandleType::Dir(TransformHandleDirection::W), h)),
-            self.e.map(|h| (TransformHandleType::Dir(TransformHandleDirection::E), h)),
-            self.nw.map(|h| (TransformHandleType::Dir(TransformHandleDirection::Nw), h)),
-            self.ne.map(|h| (TransformHandleType::Dir(TransformHandleDirection::Ne), h)),
-            self.sw.map(|h| (TransformHandleType::Dir(TransformHandleDirection::Sw), h)),
-            self.se.map(|h| (TransformHandleType::Dir(TransformHandleDirection::Se), h)),
+            self.n
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::N), h)),
+            self.s
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::S), h)),
+            self.w
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::W), h)),
+            self.e
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::E), h)),
+            self.nw
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::Nw), h)),
+            self.ne
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::Ne), h)),
+            self.sw
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::Sw), h)),
+            self.se
+                .map(|h| (TransformHandleType::Dir(TransformHandleDirection::Se), h)),
             self.rotation.map(|h| (TransformHandleType::Rotation, h)),
         ]
         .into_iter()
@@ -102,7 +110,9 @@ pub fn get_diamond_points(element: &Element) -> [f64; 8] {
     let bottom_y = element.height;
     let left_x = 0.0;
     let left_y = right_y;
-    [top_x, top_y, right_x, right_y, bottom_x, bottom_y, left_x, left_y]
+    [
+        top_x, top_y, right_x, right_y, bottom_x, bottom_y, left_x, left_y,
+    ]
 }
 
 fn bezier_value_for_t(t: f64, p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {
@@ -230,8 +240,13 @@ pub fn get_element_absolute_coords(element: &Element) -> AbsoluteCoords {
             if points.len() >= 2 {
                 if let Some(shape) = generate_element_shape(element) {
                     let ops = get_curve_path_ops(&shape);
-                    let [min_x, min_y, max_x, max_y] = get_min_max_xy_from_curve_path_ops(ops, None);
-                    if min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite() {
+                    let [min_x, min_y, max_x, max_y] =
+                        get_min_max_xy_from_curve_path_ops(ops, None);
+                    if min_x.is_finite()
+                        && min_y.is_finite()
+                        && max_x.is_finite()
+                        && max_y.is_finite()
+                    {
                         let x1 = element.x + min_x;
                         let y1 = element.y + min_y;
                         let x2 = element.x + max_x;
@@ -302,7 +317,8 @@ pub fn get_element_bounds(element: &Element, non_rotated: bool) -> Bounds {
             let points = element.points.as_deref().unwrap_or(&[]);
             if points.len() < 2 {
                 if let Some(p0) = points.first() {
-                    let rp = point_rotate_rads([element.x + p0[0], element.y + p0[1]], center, angle);
+                    let rp =
+                        point_rotate_rads([element.x + p0[0], element.y + p0[1]], center, angle);
                     return [rp[0], rp[1], rp[0], rp[1]];
                 }
                 return rotate_rect_corners_bounds(x1, y1, x2, y2, center, angle);
@@ -312,7 +328,8 @@ pub fn get_element_bounds(element: &Element, non_rotated: bool) -> Bounds {
                 let transform = |p: Point| {
                     point_rotate_rads([element.x + p[0], element.y + p[1]], center, angle)
                 };
-                let [lx1, ly1, lx2, ly2] = get_min_max_xy_from_curve_path_ops(ops, Some(&transform));
+                let [lx1, ly1, lx2, ly2] =
+                    get_min_max_xy_from_curve_path_ops(ops, Some(&transform));
                 if lx1.is_finite() && ly1.is_finite() && lx2.is_finite() && ly2.is_finite() {
                     return [lx1, ly1, lx2, ly2];
                 }
@@ -423,7 +440,10 @@ pub fn deconstruct_rectanguloid_element(
     if radius == 0.0 {
         radius = 0.01;
     }
-    let r = [[element.x, element.y], [element.x + element.width, element.y + element.height]];
+    let r = [
+        [element.x, element.y],
+        [element.x + element.width, element.y + element.height],
+    ];
     let top = line_segment([r[0][0] + radius, r[0][1]], [r[1][0] - radius, r[0][1]]);
     let right = line_segment([r[1][0], r[0][1] + radius], [r[1][0], r[1][1] - radius]);
     let bottom = line_segment([r[0][0] + radius, r[1][1]], [r[1][0] - radius, r[1][1]]);
@@ -482,10 +502,22 @@ pub fn deconstruct_rectanguloid_element(
 
     let corners: [Vec<Curve>; 4] = if offset > 0.0 {
         [
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[0], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[1], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[2], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[3], offset, 50), 0.5),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[0], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[1], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[2], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[3], offset, 50),
+                0.5,
+            ),
         ]
     } else {
         [
@@ -496,12 +528,20 @@ pub fn deconstruct_rectanguloid_element(
         ]
     };
 
-    let sides = vec![
-        line_segment(corners[0].last().unwrap()[3], corners[1][0][0]),
-        line_segment(corners[1].last().unwrap()[3], corners[2][0][0]),
-        line_segment(corners[2].last().unwrap()[3], corners[3][0][0]),
-        line_segment(corners[3].last().unwrap()[3], corners[0][0][0]),
-    ];
+    let sides = match (
+        corners[0].last().zip(corners[1].first()),
+        corners[1].last().zip(corners[2].first()),
+        corners[2].last().zip(corners[3].first()),
+        corners[3].last().zip(corners[0].first()),
+    ) {
+        (Some((a0, b1)), Some((a1, b2)), Some((a2, b3)), Some((a3, b0))) => vec![
+            line_segment(a0[3], b1[0]),
+            line_segment(a1[3], b2[0]),
+            line_segment(a2[3], b3[0]),
+            line_segment(a3[3], b0[0]),
+        ],
+        _ => Vec::new(),
+    };
 
     (sides, corners.into_iter().flatten().collect())
 }
@@ -558,10 +598,22 @@ pub fn deconstruct_diamond_element(
 
     let corners: [Vec<Curve>; 4] = if offset > 0.0 {
         [
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[0], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[1], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[2], offset, 50), 0.5),
-            curve_catmull_rom_cubic_approx_points(&curve_offset_points(base_corners[3], offset, 50), 0.5),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[0], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[1], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[2], offset, 50),
+                0.5,
+            ),
+            curve_catmull_rom_cubic_approx_points(
+                &curve_offset_points(base_corners[3], offset, 50),
+                0.5,
+            ),
         ]
     } else {
         [
@@ -572,12 +624,20 @@ pub fn deconstruct_diamond_element(
         ]
     };
 
-    let sides = vec![
-        line_segment(corners[0].last().unwrap()[3], corners[1][0][0]),
-        line_segment(corners[1].last().unwrap()[3], corners[2][0][0]),
-        line_segment(corners[2].last().unwrap()[3], corners[3][0][0]),
-        line_segment(corners[3].last().unwrap()[3], corners[0][0][0]),
-    ];
+    let sides = match (
+        corners[0].last().zip(corners[1].first()),
+        corners[1].last().zip(corners[2].first()),
+        corners[2].last().zip(corners[3].first()),
+        corners[3].last().zip(corners[0].first()),
+    ) {
+        (Some((a0, b1)), Some((a1, b2)), Some((a2, b3)), Some((a3, b0))) => vec![
+            line_segment(a0[3], b1[0]),
+            line_segment(a1[3], b2[0]),
+            line_segment(a2[3], b3[0]),
+            line_segment(a3[3], b0[0]),
+        ],
+        _ => Vec::new(),
+    };
 
     (sides, corners.into_iter().flatten().collect())
 }
@@ -769,7 +829,8 @@ pub fn hit_test_transform_handles(
         }
     }
     for (kind, h) in handles.iter() {
-        if kind != TransformHandleType::Rotation && is_inside_transform_handle(h, scene_x, scene_y) {
+        if kind != TransformHandleType::Rotation && is_inside_transform_handle(h, scene_x, scene_y)
+        {
             return Some(kind);
         }
     }
@@ -918,7 +979,8 @@ pub fn get_element_line_segments(element: &Element, all_elements: &[Element]) ->
                     }
                 })
                 .collect();
-            let mut segs: Vec<LineSegment> = pts.windows(2).map(|w| line_segment(w[0], w[1])).collect();
+            let mut segs: Vec<LineSegment> =
+                pts.windows(2).map(|w| line_segment(w[0], w[1])).collect();
             if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
                 segs.push(line_segment(last, first));
             }

@@ -1,5 +1,5 @@
-use eframe::egui::{self, CornerRadius, FontId, Margin, Sense, Stroke};
 use drawcraft_core::zindex::ZOrderAction;
+use eframe::egui::{self, CornerRadius, FontId, Margin, Sense, Stroke};
 
 use crate::icons::{IconCache, IconId};
 use crate::interaction::Tool;
@@ -656,7 +656,8 @@ pub fn render_command_palette(
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(rect, CornerRadius::ZERO, t.backdrop);
+            ui.painter()
+                .rect_filled(rect, CornerRadius::ZERO, t.backdrop);
             if resp.clicked() {
                 clicked_outside = true;
             }
@@ -787,16 +788,14 @@ pub fn render_command_palette(
                                 }
                                 let active_bg = is_selected || resp.hovered();
                                 if active_bg {
-                                    ui.painter().rect_filled(rect, CornerRadius::same(8), t.btn_bg);
+                                    ui.painter()
+                                        .rect_filled(rect, CornerRadius::same(8), t.btn_bg);
                                 }
-                                if up || down {
-                                    if is_selected {
-                                        resp.scroll_to_me(Some(egui::Align::Center));
-                                    }
+                                if (up || down) && is_selected {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
                                 }
 
-                                let icon_center =
-                                    egui::pos2(rect.left() + 18.0, rect.center().y);
+                                let icon_center = egui::pos2(rect.left() + 18.0, rect.center().y);
                                 icons.draw(ui, cmd.icon, icon_center, 16.0, t.text);
 
                                 ui.painter().text(

@@ -49,7 +49,11 @@ pub fn info(path: &str, as_json: bool, io: &mut Io) -> CliResult<i32> {
             "bounds": bounds.map(|b| [b[0], b[1], b[2], b[3]]),
             "byType": by_type,
         });
-        drop(writeln!(io.out, "{}", serde_json::to_string_pretty(&v).unwrap_or_default()));
+        drop(writeln!(
+            io.out,
+            "{}",
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        ));
     } else {
         drop(writeln!(
             io.out,
@@ -71,7 +75,10 @@ pub fn info(path: &str, as_json: bool, io: &mut Io) -> CliResult<i32> {
 
 fn file_counts(s: &Session) -> BTreeMap<String, usize> {
     let mut c = BTreeMap::new();
-    c.insert("elements".into(), s.ctrl.scene.non_deleted_elements().count());
+    c.insert(
+        "elements".into(),
+        s.ctrl.scene.non_deleted_elements().count(),
+    );
     c.insert("files".into(), s.ctrl.scene.files.len());
     c.insert(
         "bindings".into(),
@@ -111,7 +118,11 @@ pub fn diff(a_path: &str, b_path: &str, as_json: bool, io: &mut Io) -> CliResult
             "b": cb,
             "changed": changed,
         });
-        drop(writeln!(io.out, "{}", serde_json::to_string_pretty(&out).unwrap_or_default()));
+        drop(writeln!(
+            io.out,
+            "{}",
+            serde_json::to_string_pretty(&out).unwrap_or_default()
+        ));
     } else if same {
         drop(writeln!(io.out, "same counts"));
     } else {
@@ -173,7 +184,11 @@ pub fn export(file: &str, out: &str, opts: &ExportOpts, io: &mut Io) -> CliResul
         other => return Err(CliError::Usage(format!("unsupported format `{other}`"))),
     };
     file_access::write(out, &bytes).map_err(CliError::Failed)?;
-    drop(writeln!(io.out, "Exported {fmt} ({} bytes) -> {out}", bytes.len()));
+    drop(writeln!(
+        io.out,
+        "Exported {fmt} ({} bytes) -> {out}",
+        bytes.len()
+    ));
     Ok(0)
 }
 

@@ -35,7 +35,11 @@ fn css_invert(r: u8, g: u8, b: u8, percent: f64) -> (f64, f64, f64) {
         let inverted = (c as f64) * (1.0 - p) + (255.0 - c as f64) * p;
         (inverted.clamp(0.0, 255.0) + 0.5).floor()
     };
-    (invert_component(r), invert_component(g), invert_component(b))
+    (
+        invert_component(r),
+        invert_component(g),
+        invert_component(b),
+    )
 }
 
 fn css_hue_rotate(red: f64, green: f64, blue: f64, degrees: f64) -> (u8, u8, u8) {
@@ -84,9 +88,8 @@ pub fn remove_dark_mode_filter(color: Color) -> Color {
     let (hr, hg, hb) = css_hue_rotate(cu.red() as f64, cu.green() as f64, cu.blue() as f64, 180.0);
     let p = 0.93;
     let denom = 1.0 - 2.0 * p;
-    let restore = |c: u8| -> u8 {
-        (((c as f64 - 255.0 * p) / denom).clamp(0.0, 255.0) + 0.5).floor() as u8
-    };
+    let restore =
+        |c: u8| -> u8 { (((c as f64 - 255.0 * p) / denom).clamp(0.0, 255.0) + 0.5).floor() as u8 };
     Color::from_rgba8(restore(hr), restore(hg), restore(hb), cu.alpha())
 }
 

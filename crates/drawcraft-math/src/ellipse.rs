@@ -70,7 +70,10 @@ pub fn ellipse_distance_from_point(p: Point, e: Ellipse) -> f64 {
     }
     let min_x = a * tx * if translated[0] < 0.0 { -1.0 } else { 1.0 };
     let min_y = b * ty * if translated[1] < 0.0 { -1.0 } else { 1.0 };
-    point_distance(point_from_vector(translated, [0.0, 0.0]), point_from(min_x, min_y))
+    point_distance(
+        point_from_vector(translated, [0.0, 0.0]),
+        point_from(min_x, min_y),
+    )
 }
 
 pub fn ellipse_segment_intercept_points(e: Ellipse, s: LineSegment) -> Vec<Point> {

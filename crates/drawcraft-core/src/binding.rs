@@ -3,8 +3,12 @@ use drawcraft_math::{
     vector_from_point, vector_normalize, vector_scale, LineSegment, Point,
 };
 
-use crate::bounds::{aabb_for_element, element_center_point, get_center_for_bounds, get_element_absolute_coords};
-use crate::collision::{distance_to_element, hit_element_itself, intersect_element_with_line_segment};
+use crate::bounds::{
+    aabb_for_element, element_center_point, get_center_for_bounds, get_element_absolute_coords,
+};
+use crate::collision::{
+    distance_to_element, hit_element_itself, intersect_element_with_line_segment,
+};
 use crate::element::{BoundElement, Element, FixedPointBinding};
 use crate::heading::{
     heading_for_point_from_element, heading_is_horizontal, vector_to_heading, Heading,
@@ -72,7 +76,10 @@ pub fn get_global_fixed_point_for_bindable_element(
 ) -> Point {
     let [fx, fy] = normalize_fixed_point(fixed_point);
     point_rotate_rads(
-        [element.x + element.width * fx, element.y + element.height * fy],
+        [
+            element.x + element.width * fx,
+            element.y + element.height * fy,
+        ],
         element_center_point(element),
         element.angle,
     )
@@ -126,9 +133,17 @@ pub fn avoid_rectangular_corner(bind_target: &Element, p: Point) -> Point {
 
     if np[0] < bind_target.x && np[1] < bind_target.y {
         if np[1] - bind_target.y > -gap {
-            return point_rotate_rads([bind_target.x - gap, bind_target.y], center, bind_target.angle);
+            return point_rotate_rads(
+                [bind_target.x - gap, bind_target.y],
+                center,
+                bind_target.angle,
+            );
         }
-        return point_rotate_rads([bind_target.x, bind_target.y - gap], center, bind_target.angle);
+        return point_rotate_rads(
+            [bind_target.x, bind_target.y - gap],
+            center,
+            bind_target.angle,
+        );
     } else if np[0] < bind_target.x && np[1] > bind_target.y + bind_target.height {
         if np[1] - (bind_target.y + bind_target.height) < gap {
             return point_rotate_rads(
@@ -160,13 +175,19 @@ pub fn avoid_rectangular_corner(bind_target: &Element, p: Point) -> Point {
     {
         if np[1] - (bind_target.y + bind_target.height) < gap {
             return point_rotate_rads(
-                [bind_target.x + bind_target.width + gap, bind_target.y + bind_target.height],
+                [
+                    bind_target.x + bind_target.width + gap,
+                    bind_target.y + bind_target.height,
+                ],
                 center,
                 bind_target.angle,
             );
         }
         return point_rotate_rads(
-            [bind_target.x + bind_target.width, bind_target.y + bind_target.height + gap],
+            [
+                bind_target.x + bind_target.width,
+                bind_target.y + bind_target.height + gap,
+            ],
             center,
             bind_target.angle,
         );
@@ -259,7 +280,10 @@ pub fn bind_point_to_snap_to_element_outline(
         let intersector = custom_intersector.unwrap_or_else(|| {
             let dir = vector_normalize(vector_from_point(resolved, other_point));
             let scale = bindable.width.max(bindable.height) * 2.0 + gap * 2.0 + 10.0;
-            line_segment(other_point, point_from_vector(vector_scale(dir, scale), other_point))
+            line_segment(
+                other_point,
+                point_from_vector(vector_scale(dir, scale), other_point),
+            )
         });
         let mut hits = intersect_element_with_line_segment(bindable, intersector, gap);
         hits.sort_by(|a, b| {
@@ -277,7 +301,10 @@ pub fn bind_point_to_snap_to_element_outline(
             };
             let dir = vector_normalize(vector_from_point(resolved, another_pt));
             let scale = bindable.width.max(bindable.height) * 2.0 + gap * 2.0 + 10.0;
-            let seg = line_segment(another_pt, point_from_vector(vector_scale(dir, scale), another_pt));
+            let seg = line_segment(
+                another_pt,
+                point_from_vector(vector_scale(dir, scale), another_pt),
+            );
             let mut hits2 = intersect_element_with_line_segment(bindable, seg, BASE_BINDING_GAP);
             hits2.sort_by(|a, b| {
                 point_distance_sq(*a, resolved)
@@ -351,7 +378,10 @@ pub fn calculate_fixed_point_for_elbow_arrow_binding(
     } else {
         get_arrow_point_global(arrow, !is_start)
     };
-    let mid = [hovered.x + hovered.width / 2.0, hovered.y + hovered.height / 2.0];
+    let mid = [
+        hovered.x + hovered.width / 2.0,
+        hovered.y + hovered.height / 2.0,
+    ];
     let non_rot = point_rotate_rads(snapped, mid, -hovered.angle);
     let floor = get_binding_gap(hovered);
     normalize_fixed_point([
@@ -387,7 +417,11 @@ pub fn update_bound_point(
 
     let focus_pt = get_global_fixed_point_for_bindable_element(binding.fixed_point, bindable);
     if binding.mode.as_deref() == Some("inside") {
-        return Some(create_local_point_from_global(arrow, focus_pt[0], focus_pt[1]));
+        return Some(create_local_point_from_global(
+            arrow,
+            focus_pt[0],
+            focus_pt[1],
+        ));
     }
 
     let other_binding = if is_start {
@@ -405,7 +439,10 @@ pub fn update_bound_point(
     let other_arrow_local = if is_start { pts[1] } else { pts[pts.len() - 2] };
     let arrow_center = element_center_point(arrow);
     let other_arrow_pt = point_rotate_rads(
-        [arrow.x + other_arrow_local[0], arrow.y + other_arrow_local[1]],
+        [
+            arrow.x + other_arrow_local[0],
+            arrow.y + other_arrow_local[1],
+        ],
         arrow_center,
         arrow.angle,
     );
@@ -487,7 +524,9 @@ pub fn update_bound_point(
     }
 
     let final_p = outline_pt.unwrap_or(focus_pt);
-    Some(create_local_point_from_global(arrow, final_p[0], final_p[1]))
+    Some(create_local_point_from_global(
+        arrow, final_p[0], final_p[1],
+    ))
 }
 
 pub fn find_bindable_target(
@@ -575,12 +614,7 @@ pub fn bind_arrow_endpoint(
     let fixed_point = if arrow_ref.is_elbow_arrow() {
         calculate_fixed_point_for_elbow_arrow_binding(arrow_ref, &target, is_start, zoom, true)
     } else {
-        calculate_fixed_point_for_non_elbow_arrow_binding(
-            arrow_ref,
-            &target,
-            is_start,
-            focus_point,
-        )
+        calculate_fixed_point_for_non_elbow_arrow_binding(arrow_ref, &target, is_start, focus_point)
     };
     let binding = FixedPointBinding {
         element_id: target_id.to_string(),
@@ -612,7 +646,10 @@ pub fn unbind_arrow_endpoint(
 ) {
     let arrow_id = elements[arrow_idx].id.clone();
     let target_id = if is_start {
-        elements[arrow_idx].start_binding.take().map(|b| b.element_id)
+        elements[arrow_idx]
+            .start_binding
+            .take()
+            .map(|b| b.element_id)
     } else {
         elements[arrow_idx].end_binding.take().map(|b| b.element_id)
     };
@@ -722,16 +759,22 @@ pub fn update_bound_elements(
             .as_ref()
             .and_then(|b| find_element(elements, &b.element_id));
 
-        let same_both = start_b.is_some()
-            && end_b.is_some()
-            && start_b.unwrap().id == end_b.unwrap().id
-            && changed_ids.iter().any(|c| c == &start_b.unwrap().id);
+        let same_both = match (start_b, end_b) {
+            (Some(sb), Some(eb)) => sb.id == eb.id && changed_ids.iter().any(|c| c == &sb.id),
+            _ => false,
+        };
 
         let new_start = start_b
-            .filter(|b| changed_ids.iter().any(|c| c == &b.id) || arrow.points.as_deref().map(|p| p.len()).unwrap_or(0) <= 2)
+            .filter(|b| {
+                changed_ids.iter().any(|c| c == &b.id)
+                    || arrow.points.as_deref().map(|p| p.len()).unwrap_or(0) <= 2
+            })
             .and_then(|b| update_bound_point(&arrow, true, b, elements, false));
         let new_end = end_b
-            .filter(|b| changed_ids.iter().any(|c| c == &b.id) || arrow.points.as_deref().map(|p| p.len()).unwrap_or(0) <= 2)
+            .filter(|b| {
+                changed_ids.iter().any(|c| c == &b.id)
+                    || arrow.points.as_deref().map(|p| p.len()).unwrap_or(0) <= 2
+            })
             .and_then(|b| update_bound_point(&arrow, false, b, elements, false));
 
         if let Some(pts) = elements[idx].points.as_mut() {

@@ -14,6 +14,7 @@ impl Random {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f64 {
         // JS: ((2 ** 31 - 1) & (this.seed = Math.imul(48271, this.seed))) / 2 ** 31
         self.seed = self.seed.wrapping_mul(48271);

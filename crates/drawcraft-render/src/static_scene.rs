@@ -129,7 +129,9 @@ fn ops_to_path(ops: &[Op]) -> Option<Path> {
                     pb.move_to(x1 as f32, y1 as f32);
                     started = true;
                 }
-                pb.cubic_to(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32);
+                pb.cubic_to(
+                    x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32,
+                );
             }
         }
     }
@@ -240,7 +242,11 @@ pub fn render_static_scene_with_options(
     let bg = parse_hex_color(&scene.view_background_color)
         .map(|c| apply_dark_mode_filter(c, scene.dark_mode))
         .unwrap_or(fallback_bg);
-    painter.clear_all(if transparent_bg { Color::TRANSPARENT } else { bg });
+    painter.clear_all(if transparent_bg {
+        Color::TRANSPARENT
+    } else {
+        bg
+    });
 
     painter.save();
     painter.scale_by(scene.camera.zoom as f32, scene.camera.zoom as f32);
@@ -292,7 +298,10 @@ fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f3
         let dev_pos = (pos_scene + scroll) * device_pixels;
         let snapped_dev = (dev_pos - center).round() + center;
         let snapped_scene = snapped_dev / device_pixels - scroll;
-        (snapped_scene as f32, (whole_w as f64 / device_pixels) as f32)
+        (
+            snapped_scene as f32,
+            (whole_w as f64 / device_pixels) as f32,
+        )
     };
 
     let space = (1.0 / zoom) as f32;
@@ -431,7 +440,12 @@ fn draw_element(
             let acx = ((ax1 + ax2) / 2.0) as f32;
             let acy = ((ay1 + ay2) / 2.0) as f32;
             painter.push_even_odd_hole_clip(
-                [acx - outer_half, acy - outer_half, outer_half * 2.0, outer_half * 2.0],
+                [
+                    acx - outer_half,
+                    acy - outer_half,
+                    outer_half * 2.0,
+                    outer_half * 2.0,
+                ],
                 [
                     lx as f32 - pad,
                     ly as f32 - pad,
@@ -449,17 +463,17 @@ fn draw_element(
     // Center-origin rotation matching DrawCraft's renderElement.ts:
     let [x1, y1, x2, y2, cx, cy] =
         if element.is_text() && (eff_x != element.x || eff_y != element.y) {
-        [
-            eff_x,
-            eff_y,
-            eff_x + element.width,
-            eff_y + element.height,
-            eff_x + element.width / 2.0,
-            eff_y + element.height / 2.0,
-        ]
-    } else {
-        get_element_absolute_coords(element)
-    };
+            [
+                eff_x,
+                eff_y,
+                eff_x + element.width,
+                eff_y + element.height,
+                eff_x + element.width / 2.0,
+                eff_y + element.height / 2.0,
+            ]
+        } else {
+            get_element_absolute_coords(element)
+        };
     let shift_x = ((x2 - x1) / 2.0 - (eff_x - x1)) as f32;
     let shift_y = ((y2 - y1) / 2.0 - (eff_y - y1)) as f32;
 
@@ -665,13 +679,7 @@ fn draw_image_element(
     }
 }
 
-fn draw_image_placeholder(
-    painter: &mut Painter,
-    w: f32,
-    h: f32,
-    dark_mode: bool,
-    alpha: f32,
-) {
+fn draw_image_placeholder(painter: &mut Painter, w: f32, h: f32, dark_mode: bool, alpha: f32) {
     let bg = if dark_mode {
         Color::from_rgba8(0x2e, 0x2e, 0x2e, 255)
     } else {

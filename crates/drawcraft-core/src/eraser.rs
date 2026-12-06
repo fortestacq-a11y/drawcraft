@@ -10,7 +10,9 @@ use crate::bounds::{
     do_bounds_intersect, element_center_point, get_element_bounds, get_element_line_segments,
     Bounds,
 };
-use crate::collision::{intersect_element_with_line_segment, is_point_in_element, should_test_inside};
+use crate::collision::{
+    intersect_element_with_line_segment, is_point_in_element, should_test_inside,
+};
 use crate::element::Element;
 use crate::groups::get_elements_in_group;
 use crate::shape::get_freedraw_outline_points;
@@ -129,13 +131,7 @@ impl EraserState {
         self.last_point = Some(point);
     }
 
-    pub fn add_point(
-        &mut self,
-        point: Point,
-        all_elements: &[Element],
-        zoom: f64,
-        restore: bool,
-    ) {
+    pub fn add_point(&mut self, point: Point, all_elements: &[Element], zoom: f64, restore: bool) {
         let Some(prev) = self.last_point else {
             self.last_point = Some(point);
             return;
@@ -167,23 +163,24 @@ impl EraserState {
                     }
                     self.elements_to_erase.remove(&element.id);
                 }
-            } else if !restore && !self.elements_to_erase.contains(&element.id) {
-                if eraser_test(seg, element, all_elements, zoom) {
-                    if let Some(shallowest) = element.group_ids.last() {
-                        if self.groups_to_erase.insert(shallowest.clone()) {
-                            for g_el in get_elements_in_group(all_elements, shallowest) {
-                                self.elements_to_erase.insert(g_el.id.clone());
-                            }
+            } else if !restore
+                && !self.elements_to_erase.contains(&element.id)
+                && eraser_test(seg, element, all_elements, zoom)
+            {
+                if let Some(shallowest) = element.group_ids.last() {
+                    if self.groups_to_erase.insert(shallowest.clone()) {
+                        for g_el in get_elements_in_group(all_elements, shallowest) {
+                            self.elements_to_erase.insert(g_el.id.clone());
                         }
                     }
-                    if let Some(bt_id) = get_bound_text_element_id(element) {
-                        self.elements_to_erase.insert(bt_id.to_string());
-                    }
-                    if let Some(cid) = &element.container_id {
-                        self.elements_to_erase.insert(cid.clone());
-                    }
-                    self.elements_to_erase.insert(element.id.clone());
                 }
+                if let Some(bt_id) = get_bound_text_element_id(element) {
+                    self.elements_to_erase.insert(bt_id.to_string());
+                }
+                if let Some(cid) = &element.container_id {
+                    self.elements_to_erase.insert(cid.clone());
+                }
+                self.elements_to_erase.insert(element.id.clone());
             }
         }
     }

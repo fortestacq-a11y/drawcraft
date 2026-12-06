@@ -77,8 +77,5 @@ pub fn apply_zindex_action(
         }
     }
 
-    elements
-        .iter()
-        .map(|e| &e.id)
-        .ne(original_ids.iter())
+    elements.iter().map(|e| &e.id).ne(original_ids.iter())
 }

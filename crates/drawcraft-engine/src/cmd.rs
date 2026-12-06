@@ -80,7 +80,10 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
 
 pub fn param_names(id: &str) -> Option<&'static [&'static str]> {
     let r = registry();
-    r.index.get(id).and_then(|i| r.names.get(*i)).and_then(|n| n.as_deref())
+    r.index
+        .get(id)
+        .and_then(|i| r.names.get(*i))
+        .and_then(|n| n.as_deref())
 }
 
 pub fn refuse_unknown_params(id: &str, params: &Value) -> Result<(), String> {

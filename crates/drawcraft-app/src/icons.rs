@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use drawcraft_rough::path_data::{absolutize, normalize, parse_path};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Rect as SkRect,
     Stroke as SkStroke, Transform,
@@ -180,25 +180,37 @@ struct IconDef {
 const fn icon_def(id: IconId) -> IconDef {
     use IconId::*;
     match id {
-        Menu => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.7,
-            paths: &[PathLayer::stroke_only("M4 6H20 M4 12H20 M4 18H20")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Grid => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.5,
-            paths: &[PathLayer::stroke_only("M3 6H21 M3 12H21 M3 18H21 M6 3V21 M12 3V21 M18 3V21")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Magnet => const { IconDef {
+        Menu => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[PathLayer::stroke_only("M4 6H20 M4 12H20 M4 18H20")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Grid => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.5,
+                    paths: &[PathLayer::stroke_only(
+                        "M3 6H21 M3 12H21 M3 18H21 M6 3V21 M12 3V21 M18 3V21",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Magnet => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.5,
@@ -208,8 +220,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Lock => const { IconDef {
+        }
+            }
+        }
+        Lock => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.4,
@@ -221,8 +237,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Unlock => const { IconDef {
+        }
+            }
+        }
+        Unlock => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.4,
@@ -234,8 +254,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Hand => const { IconDef {
+        }
+            }
+        }
+        Hand => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -248,8 +272,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Select => const { IconDef {
+        }
+            }
+        }
+        Select => {
+            const {
+                IconDef {
             view_box: 22.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -260,8 +288,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Rect => const { IconDef {
+        }
+            }
+        }
+        Rect => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.6,
@@ -269,8 +301,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Diamond => const { IconDef {
+        }
+            }
+        }
+        Diamond => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.6,
@@ -278,35 +314,53 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Ellipse => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.6,
-            paths: &[PathLayer::stroke_only("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Arrow => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.65,
-            paths: &[PathLayer::stroke_only("M5 12H19 M15 16L19 12L15 8")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Line => const { IconDef {
-            view_box: 20.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[PathLayer::stroke_only("M4.167 10H15.833")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Draw => const { IconDef {
+        }
+            }
+        }
+        Ellipse => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.6,
+                    paths: &[PathLayer::stroke_only(
+                        "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Arrow => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.65,
+                    paths: &[PathLayer::stroke_only("M5 12H19 M15 16L19 12L15 8")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Line => {
+            const {
+                IconDef {
+                    view_box: 20.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[PathLayer::stroke_only("M4.167 10H15.833")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Draw => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -317,17 +371,27 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Text => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[PathLayer::stroke_only("M4 20H7 M14 20H21 M6.9 15H13.8 M10.2 6.3L16 20 M5 20L11 4H13L20 20")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Image => const { IconDef {
+        }
+            }
+        }
+        Text => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[PathLayer::stroke_only(
+                        "M4 20H7 M14 20H21 M6.9 15H13.8 M10.2 6.3L16 20 M5 20L11 4H13L20 20",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Image => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -340,17 +404,25 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Frame => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[PathLayer::stroke_only("M4 7H20 M4 17H20 M7 4V20 M17 4V20")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Eraser => const { IconDef {
+        }
+            }
+        }
+        Frame => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[PathLayer::stroke_only("M4 7H20 M4 17H20 M7 4V20 M17 4V20")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Eraser => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.55,
@@ -361,8 +433,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Laser => const { IconDef {
+        }
+            }
+        }
+        Laser => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 90.0,
             default_weight: 1.3,
@@ -373,32 +449,48 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        ExportImage => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[
-                PathLayer::stroke_weighted("M15 8h.01", 1.9),
-                PathLayer::stroke_only("M12 20h-5a3 3 0 0 1 -3 -3v-10a3 3 0 0 1 3 -3h10a3 3 0 0 1 3 3v5"),
-                PathLayer::stroke_only("M4 15l4 -4c.928 -.893 2.072 -.893 3 0l4 4"),
-                PathLayer::stroke_only("M14 14l1 -1c.617 -.593 1.328 -.793 2.009 -.598"),
-                PathLayer::stroke_only("M19 16v6 M22 19l-3 3l-3 -3"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Moon => const { IconDef {
-            view_box: 20.0,
-            rotate_deg: 0.0,
-            default_weight: 1.4,
-            paths: &[PathLayer::stroke_only("M10 2.5h.328a6.25 6.25 0 0 0 6.6 10.372A7.5 7.5 0 1 1 10 2.493V2.5Z")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Sun => const { IconDef {
+        }
+            }
+        }
+        ExportImage => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[
+                        PathLayer::stroke_weighted("M15 8h.01", 1.9),
+                        PathLayer::stroke_only(
+                            "M12 20h-5a3 3 0 0 1 -3 -3v-10a3 3 0 0 1 3 -3h10a3 3 0 0 1 3 3v5",
+                        ),
+                        PathLayer::stroke_only("M4 15l4 -4c.928 -.893 2.072 -.893 3 0l4 4"),
+                        PathLayer::stroke_only("M14 14l1 -1c.617 -.593 1.328 -.793 2.009 -.598"),
+                        PathLayer::stroke_only("M19 16v6 M22 19l-3 3l-3 -3"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Moon => {
+            const {
+                IconDef {
+                    view_box: 20.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.4,
+                    paths: &[PathLayer::stroke_only(
+                        "M10 2.5h.328a6.25 6.25 0 0 0 6.6 10.372A7.5 7.5 0 1 1 10 2.493V2.5Z",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Sun => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -406,21 +498,29 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Library => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.45,
-            paths: &[
-                PathLayer::stroke_only("M3 19a9 9 0 0 1 9 0a9 9 0 0 1 9 0"),
-                PathLayer::stroke_only("M3 6a9 9 0 0 1 9 0a9 9 0 0 1 9 0"),
-                PathLayer::stroke_only("M3 6V19 M12 6V19 M21 6V19"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Hachure => const { IconDef {
+        }
+            }
+        }
+        Library => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.45,
+                    paths: &[
+                        PathLayer::stroke_only("M3 19a9 9 0 0 1 9 0a9 9 0 0 1 9 0"),
+                        PathLayer::stroke_only("M3 6a9 9 0 0 1 9 0a9 9 0 0 1 9 0"),
+                        PathLayer::stroke_only("M3 6V19 M12 6V19 M21 6V19"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Hachure => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.25,
@@ -428,8 +528,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
             clip_paths: &["M2.258 15.156 15.156 2.258M7.324 20.222 20.222 7.325m-20.444 5.35L12.675-.222m-8.157 18.34L17.416 5.22"],
             extra_rects: &[],
-        } },
-        CrossHatch => const { IconDef {
+        }
+            }
+        }
+        CrossHatch => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.25,
@@ -437,8 +541,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
             clip_paths: &["M2.426 15.044 15.044 2.426M7.383 20 20 7.383M0 12.617 12.617 0m-7.98 17.941L17.256 5.324m-2.211 12.25L2.426 4.956M20 12.617 7.383 0m5.234 20L0 7.383m17.941 7.98L5.324 2.745"],
             extra_rects: &[],
-        } },
-        SolidFill => const { IconDef {
+        }
+            }
+        }
+        SolidFill => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.25,
@@ -446,35 +554,53 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        StrokeSolid => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.85,
-            paths: &[PathLayer::stroke_only("M4 12H20")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        StrokeDashed => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 2.0,
-            paths: &[PathLayer::stroke_only("M5 12H7 M11 12H13 M17 12H19")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        StrokeDotted => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 2.2,
-            paths: &[PathLayer::stroke_only("M4 12v.01 M8 12v.01 M12 12v.01 M16 12v.01 M20 12v.01")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        SloppinessArch => const { IconDef {
+        }
+            }
+        }
+        StrokeSolid => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.85,
+                    paths: &[PathLayer::stroke_only("M4 12H20")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        StrokeDashed => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 2.0,
+                    paths: &[PathLayer::stroke_only("M5 12H7 M11 12H13 M17 12H19")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        StrokeDotted => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 2.2,
+                    paths: &[PathLayer::stroke_only(
+                        "M4 12v.01 M8 12v.01 M12 12v.01 M16 12v.01 M20 12v.01",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        SloppinessArch => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -482,8 +608,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        SloppinessArtist => const { IconDef {
+        }
+            }
+        }
+        SloppinessArtist => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -491,8 +621,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        SloppinessComic => const { IconDef {
+        }
+            }
+        }
+        SloppinessComic => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -500,8 +634,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        EdgeSharp => const { IconDef {
+        }
+            }
+        }
+        EdgeSharp => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.5,
@@ -512,8 +650,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        EdgeRound => const { IconDef {
+        }
+            }
+        }
+        EdgeRound => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.6,
@@ -524,44 +666,68 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        SendToBack => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 180.0,
-            default_weight: 1.65,
-            paths: &[PathLayer::stroke_only("M12 10l0 10 M12 10l4 4 M12 10l-4 4 M4 4l16 0")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        SendBackward => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 180.0,
-            default_weight: 1.65,
-            paths: &[PathLayer::stroke_only("M12 5l0 14 M16 9l-4 -4 M8 9l4 -4")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        BringForward => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.65,
-            paths: &[PathLayer::stroke_only("M12 5l0 14 M16 9l-4 -4 M8 9l4 -4")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        BringToFront => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.65,
-            paths: &[PathLayer::stroke_only("M12 10l0 10 M12 10l4 4 M12 10l-4 4 M4 4l16 0")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Duplicate => const { IconDef {
+        }
+            }
+        }
+        SendToBack => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 180.0,
+                    default_weight: 1.65,
+                    paths: &[PathLayer::stroke_only(
+                        "M12 10l0 10 M12 10l4 4 M12 10l-4 4 M4 4l16 0",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        SendBackward => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 180.0,
+                    default_weight: 1.65,
+                    paths: &[PathLayer::stroke_only("M12 5l0 14 M16 9l-4 -4 M8 9l4 -4")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        BringForward => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.65,
+                    paths: &[PathLayer::stroke_only("M12 5l0 14 M16 9l-4 -4 M8 9l4 -4")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        BringToFront => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.65,
+                    paths: &[PathLayer::stroke_only(
+                        "M12 10l0 10 M12 10l4 4 M12 10l-4 4 M4 4l16 0",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Duplicate => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.4,
@@ -572,40 +738,57 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Group => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.45,
-            paths: &[
-                PathLayer::stroke_only("M4 4h11v11h-11z"),
-                PathLayer::stroke_only("M11 11h9v9h-9z"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[(2.4, 2.4, 3.2, 3.2), (18.4, 2.4, 3.2, 3.2), (2.4, 18.4, 3.2, 3.2), (18.4, 18.4, 3.2, 3.2)],
-        } },
-        Ungroup => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.45,
-            paths: &[
-                PathLayer::stroke_only("M4 4h11v11h-11z"),
-                PathLayer::stroke_only("M11 11h9v9h-9z"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[
-                (2.4, 2.4, 3.0, 3.0),
-                (13.5, 2.4, 3.0, 3.0),
-                (2.4, 13.5, 3.0, 3.0),
-                (9.5, 9.5, 3.0, 3.0),
-                (18.5, 9.5, 3.0, 3.0),
-                (9.5, 18.5, 3.0, 3.0),
-                (18.5, 18.5, 3.0, 3.0),
-            ],
-        } },
-        Trash => const { IconDef {
+        }
+            }
+        }
+        Group => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.45,
+                    paths: &[
+                        PathLayer::stroke_only("M4 4h11v11h-11z"),
+                        PathLayer::stroke_only("M11 11h9v9h-9z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[
+                        (2.4, 2.4, 3.2, 3.2),
+                        (18.4, 2.4, 3.2, 3.2),
+                        (2.4, 18.4, 3.2, 3.2),
+                        (18.4, 18.4, 3.2, 3.2),
+                    ],
+                }
+            }
+        }
+        Ungroup => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.45,
+                    paths: &[
+                        PathLayer::stroke_only("M4 4h11v11h-11z"),
+                        PathLayer::stroke_only("M11 11h9v9h-9z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[
+                        (2.4, 2.4, 3.0, 3.0),
+                        (13.5, 2.4, 3.0, 3.0),
+                        (2.4, 13.5, 3.0, 3.0),
+                        (9.5, 9.5, 3.0, 3.0),
+                        (18.5, 9.5, 3.0, 3.0),
+                        (9.5, 18.5, 3.0, 3.0),
+                        (18.5, 18.5, 3.0, 3.0),
+                    ],
+                }
+            }
+        }
+        Trash => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -615,26 +798,38 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        ZoomOut => const { IconDef {
-            view_box: 20.0,
-            rotate_deg: 0.0,
-            default_weight: 1.5,
-            paths: &[PathLayer::stroke_only("M5 10H15")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        ZoomIn => const { IconDef {
-            view_box: 20.0,
-            rotate_deg: 0.0,
-            default_weight: 1.5,
-            paths: &[PathLayer::stroke_only("M10 4.167V15.833M4.167 10H15.833")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        ZoomReset => const { IconDef {
+        }
+            }
+        }
+        ZoomOut => {
+            const {
+                IconDef {
+                    view_box: 20.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.5,
+                    paths: &[PathLayer::stroke_only("M5 10H15")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ZoomIn => {
+            const {
+                IconDef {
+                    view_box: 20.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.5,
+                    paths: &[PathLayer::stroke_only("M10 4.167V15.833M4.167 10H15.833")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ZoomReset => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.55,
@@ -646,8 +841,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Undo => const { IconDef {
+        }
+            }
+        }
+        Undo => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -655,8 +854,12 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Redo => const { IconDef {
+        }
+            }
+        }
+        Redo => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -664,21 +867,29 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        Help => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[
-                PathLayer::stroke_only("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"),
-                PathLayer::stroke_weighted("M12 17v.01", 1.9),
-                PathLayer::stroke_only("M12 13.5a1.5 1.5 0 0 1 1 -1.5a2.6 2.6 0 1 0 -3 -4"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        LoadFolder => const { IconDef {
+        }
+            }
+        }
+        Help => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[
+                        PathLayer::stroke_only("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"),
+                        PathLayer::stroke_weighted("M12 17v.01", 1.9),
+                        PathLayer::stroke_only("M12 13.5a1.5 1.5 0 0 1 1 -1.5a2.6 2.6 0 1 0 -3 -4"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        LoadFolder => {
+            const {
+                IconDef {
             view_box: 20.0,
             rotate_deg: 0.0,
             default_weight: 1.35,
@@ -688,76 +899,108 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        SaveFloppy => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.5,
-            paths: &[
-                PathLayer::stroke_only("M6 4h10l4 4v10a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2"),
-                PathLayer::stroke_only("M12 14m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"),
-                PathLayer::stroke_only("M14 4l0 4l-6 0l0 -4"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Download => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.6,
-            paths: &[
-                PathLayer::stroke_only("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"),
-                PathLayer::stroke_only("M7 11l5 5l5 -5 M12 4V16"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Check => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 2.3,
-            paths: &[PathLayer::stroke_only("M5 12l5 5l10 -10")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Search => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[
-                PathLayer::stroke_only("M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"),
-                PathLayer::stroke_only("M21 21l-6 -6"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        HistoryCommand => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.55,
-            paths: &[
-                PathLayer::stroke_only("M20.984 12.53a9 9 0 1 0 -7.552 8.355"),
-                PathLayer::stroke_only("M12 7v5l3 3"),
-                PathLayer::stroke_only("M19 16l-2 3h4l-2 3"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Bolt => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.45,
-            paths: &[PathLayer::stroke_only("M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11")],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        Eyedropper => const { IconDef {
+        }
+            }
+        }
+        SaveFloppy => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.5,
+                    paths: &[
+                        PathLayer::stroke_only(
+                            "M6 4h10l4 4v10a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2",
+                        ),
+                        PathLayer::stroke_only("M12 14m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"),
+                        PathLayer::stroke_only("M14 4l0 4l-6 0l0 -4"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Download => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.6,
+                    paths: &[
+                        PathLayer::stroke_only("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"),
+                        PathLayer::stroke_only("M7 11l5 5l5 -5 M12 4V16"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Check => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 2.3,
+                    paths: &[PathLayer::stroke_only("M5 12l5 5l10 -10")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Search => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[
+                        PathLayer::stroke_only("M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"),
+                        PathLayer::stroke_only("M21 21l-6 -6"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HistoryCommand => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.55,
+                    paths: &[
+                        PathLayer::stroke_only("M20.984 12.53a9 9 0 1 0 -7.552 8.355"),
+                        PathLayer::stroke_only("M12 7v5l3 3"),
+                        PathLayer::stroke_only("M19 16l-2 3h4l-2 3"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Bolt => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.45,
+                    paths: &[PathLayer::stroke_only(
+                        "M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11",
+                    )],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        Eyedropper => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.65,
@@ -768,23 +1011,31 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
-        PngFile => const { IconDef {
-            view_box: 24.0,
-            rotate_deg: 0.0,
-            default_weight: 1.45,
-            paths: &[
-                PathLayer::stroke_only("M14 3v4a1 1 0 0 0 1 1h4"),
-                PathLayer::stroke_only("M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"),
-                PathLayer::stroke_only("M20 15h-1a2 2 0 0 0 -2 2v2a2 2 0 0 0 2 2h1v-3"),
-                PathLayer::stroke_only("M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"),
-                PathLayer::stroke_only("M11 21v-6l3 6v-6"),
-            ],
-            clip_rect: None,
-            clip_paths: &[],
-            extra_rects: &[],
-        } },
-        SvgFile => const { IconDef {
+        }
+            }
+        }
+        PngFile => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.45,
+                    paths: &[
+                        PathLayer::stroke_only("M14 3v4a1 1 0 0 0 1 1h4"),
+                        PathLayer::stroke_only("M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"),
+                        PathLayer::stroke_only("M20 15h-1a2 2 0 0 0 -2 2v2a2 2 0 0 0 2 2h1v-3"),
+                        PathLayer::stroke_only("M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"),
+                        PathLayer::stroke_only("M11 21v-6l3 6v-6"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        SvgFile => {
+            const {
+                IconDef {
             view_box: 24.0,
             rotate_deg: 0.0,
             default_weight: 1.45,
@@ -798,7 +1049,9 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_rect: None,
             clip_paths: &[],
             extra_rects: &[],
-        } },
+        }
+            }
+        }
     }
 }
 
@@ -826,7 +1079,7 @@ fn build_skia_path(d: &str) -> Option<Path> {
 
 fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     let r = r.min(w * 0.5).min(h * 0.5);
-    let k = r * 0.55228475;
+    let k = r * 0.552_284_8;
     let mut pb = PathBuilder::new();
     pb.move_to(x + r, y);
     pb.line_to(x + w - r, y);
@@ -844,7 +1097,9 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 pub fn rasterize_icon(id: IconId, color: Color32, px_size: u32) -> egui::ColorImage {
     let px = px_size.max(8);
     let def = icon_def(id);
-    let mut pixmap = Pixmap::new(px, px).expect("valid icon dimensions");
+    let Some(mut pixmap) = Pixmap::new(px, px) else {
+        return egui::ColorImage::new([px as usize, px as usize], egui::Color32::TRANSPARENT);
+    };
     let scale = px as f32 / def.view_box;
     let half = def.view_box * 0.5;
     let xf = if def.rotate_deg != 0.0 {
@@ -932,14 +1187,21 @@ impl IconCache {
     ) -> &egui::TextureHandle {
         let dpr = ctx.pixels_per_point().max(1.0);
         let px_size = (logical_size * dpr).round().max(12.0) as u32;
-        self.textures.entry((id, color, px_size)).or_insert_with(|| {
-            let img = rasterize_icon(id, color, px_size);
-            ctx.load_texture(
-                format!("icon_{id:?}_{px_size}_{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
-                img,
-                egui::TextureOptions::LINEAR,
-            )
-        })
+        self.textures
+            .entry((id, color, px_size))
+            .or_insert_with(|| {
+                let img = rasterize_icon(id, color, px_size);
+                ctx.load_texture(
+                    format!(
+                        "icon_{id:?}_{px_size}_{:02x}{:02x}{:02x}",
+                        color.r(),
+                        color.g(),
+                        color.b()
+                    ),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                )
+            })
     }
 
     pub fn draw(
@@ -1039,16 +1301,7 @@ pub fn tool_dock_button(
     hint_size: f32,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(btn_size, btn_size), Sense::click());
-    let fg = paint_chip_chrome(
-        ui,
-        rect,
-        &resp,
-        t,
-        CHIP_CORNER_RADIUS,
-        active,
-        false,
-        false,
-    );
+    let fg = paint_chip_chrome(ui, rect, &resp, t, CHIP_CORNER_RADIUS, active, false, false);
     let hint_col = if ui.is_enabled() {
         t.hint_text
     } else {
@@ -1111,13 +1364,19 @@ pub fn seg_button(
             fg,
         );
         painter.galley(
-            egui::pos2(start_x + icon_w + gap, rect.center().y - galley.size().y * 0.5),
+            egui::pos2(
+                start_x + icon_w + gap,
+                rect.center().y - galley.size().y * 0.5,
+            ),
             galley,
             fg,
         );
     } else {
         painter.galley(
-            egui::pos2(rect.center().x - text_w * 0.5, rect.center().y - galley.size().y * 0.5),
+            egui::pos2(
+                rect.center().x - text_w * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
             galley,
             fg,
         );

@@ -46,10 +46,8 @@ pub fn duplicate_single_element(
         copy.seed = seed_gen();
     }
     copy.bump_version(nonce_gen(), now_ms);
-    copy.group_ids = get_new_group_ids_for_duplication(
-        &copy.group_ids,
-        editing_group_id,
-        &mut |gid| {
+    copy.group_ids =
+        get_new_group_ids_for_duplication(&copy.group_ids, editing_group_id, &mut |gid| {
             if let Some(mapped) = group_id_map.get(gid) {
                 mapped.clone()
             } else {
@@ -57,8 +55,7 @@ pub fn duplicate_single_element(
                 group_id_map.insert(gid.to_string(), next.clone());
                 next
             }
-        },
-    );
+        });
     copy
 }
 
@@ -153,10 +150,10 @@ pub fn duplicate_elements(
     let mut elements_with_duplicates: Vec<Element> = elements.to_vec();
 
     let mut copy_batch = |batch: &[&Element],
-                      processed: &mut HashSet<String>,
-                      group_id_map: &mut HashMap<String, String>,
-                      duplicated_elements: &mut Vec<Element>,
-                      orig_id_to_dup_id: &mut HashMap<String, String>|
+                          processed: &mut HashSet<String>,
+                          group_id_map: &mut HashMap<String, String>,
+                          duplicated_elements: &mut Vec<Element>,
+                          orig_id_to_dup_id: &mut HashMap<String, String>|
      -> Vec<Element> {
         let mut out = Vec::new();
         for &el in batch {
@@ -243,9 +240,9 @@ pub fn duplicate_elements(
         }
 
         if let Some(bt) = get_bound_text_element(el, elements) {
-            let last_idx = elements_with_duplicates.iter().rposition(|e| {
-                e.id == el.id || e.container_id.as_deref() == Some(el.id.as_str())
-            });
+            let last_idx = elements_with_duplicates
+                .iter()
+                .rposition(|e| e.id == el.id || e.container_id.as_deref() == Some(el.id.as_str()));
             let copied = copy_batch(
                 &[el, bt],
                 &mut processed,
@@ -407,7 +404,7 @@ pub fn translate_elements(
         .iter()
         .filter(|e| !e.is_deleted && target_set.contains(e.id.as_str()))
         .collect();
-    let (adj_dx, adj_dy) = match (grid_size, get_common_bounds(targets.into_iter())) {
+    let (adj_dx, adj_dy) = match (grid_size, get_common_bounds(targets)) {
         (Some(gs), Some([min_x, min_y, _, _])) if gs > 0 => {
             let snapped = get_grid_point(min_x + dx, min_y + dy, Some(gs));
             (snapped[0] - min_x, snapped[1] - min_y)

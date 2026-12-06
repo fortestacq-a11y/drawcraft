@@ -118,7 +118,9 @@ fn dispatch(cli: Cli, io: &mut Io) -> CliResult<i32> {
         }
         Command::Render(a) => {
             check_not_same_file(&a.file, &a.out, false)?;
-            with_roots(&a.roots, || files::render(&a.file, &a.out, a.scale, a.dark, io))
+            with_roots(&a.roots, || {
+                files::render(&a.file, &a.out, a.scale, a.dark, io)
+            })
         }
         Command::Run(a) => {
             if let (Some(inp), Some(out)) = (a.input.as_deref(), a.out.as_deref()) {
@@ -163,7 +165,11 @@ fn commands(as_json: bool, filter: Option<&str>, io: &mut Io) {
                 })
             })
             .collect();
-        let _ = writeln!(io.out, "{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        let _ = writeln!(
+            io.out,
+            "{}",
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        );
     } else {
         for c in list {
             let undo = if c.history { "*" } else { "" };
@@ -177,7 +183,8 @@ pub fn default_control_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(d));
     }
     #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
+    let base =
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -252,7 +259,11 @@ fn mcp(a: McpArgs, io: &mut Io) -> CliResult<i32> {
         (Box::new(Headless::new()), roots)
     };
 
-    let _ = writeln!(io.err, "drawcraft MCP server ({}) on stdio", backend.describe());
+    let _ = writeln!(
+        io.err,
+        "drawcraft MCP server ({}) on stdio",
+        backend.describe()
+    );
     if let Some(r) = &roots {
         let _ = writeln!(io.err, "file access confined to {}", r.to_json());
     }

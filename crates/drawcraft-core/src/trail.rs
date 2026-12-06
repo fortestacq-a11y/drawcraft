@@ -233,7 +233,7 @@ impl LaserPointerTrail {
     }
 
     fn stabilize_tail(&mut self) {
-        self.stable_points.extend(self.tail_points.drain(..));
+        self.stable_points.append(&mut self.tail_points);
     }
 
     fn size_at(
@@ -349,11 +349,25 @@ impl LaserPointerTrail {
 
             let pa_pc = add(
                 c,
-                smul(if mag(ftdir) == 0.0 { dir_pc } else { norm(ftdir) }, c_size),
+                smul(
+                    if mag(ftdir) == 0.0 {
+                        dir_pc
+                    } else {
+                        norm(ftdir)
+                    },
+                    c_size,
+                ),
             );
             let pa_nc = add(
                 c,
-                smul(if mag(btdir) == 0.0 { dir_nc } else { norm(btdir) }, c_size),
+                smul(
+                    if mag(btdir) == 0.0 {
+                        dir_nc
+                    } else {
+                        norm(btdir)
+                    },
+                    c_size,
+                ),
             );
 
             let c_angle = norm_angle(angle(c, p, n));
@@ -408,57 +422,57 @@ impl LaserPointerTrail {
                 let c = points[len - 1];
                 let head_size = size_override.unwrap_or(self.config.size);
                 let mut ps = Vec::new();
+                let mut theta = 0.0;
+                while theta <= PI * 2.0 {
+                    ps.push(add(c, smul(rot([1.0, 0.0, 0.0], theta), head_size)));
+                    theta += PI / 16.0;
+                }
+                ps.push(add(c, smul([1.0, 0.0, 0.0], head_size)));
+                return ps;
+            }
+            return Vec::new();
+        }
+
+        let first = points[visible_start_index];
+        let second = points[visible_start_index + 1];
+        let penultimate = points[len - 2];
+        let ultimate = points[len - 1];
+
+        let raw_fs = sub(second, first);
+        let raw_pu = sub(penultimate, ultimate);
+        if mag(raw_fs) < 1e-9 || mag(raw_pu) < 1e-9 {
+            return Vec::new();
+        }
+        let dir_fs = norm(raw_fs);
+        let dir_pu = norm(raw_pu);
+        let ppdir_fs = rot(dir_fs, -PI / 2.0);
+        let ppdir_pu = rot(dir_pu, PI / 2.0);
+
+        let start_cap_size = self.size_at(size_override, first[2], 0, len, now_ms);
+        let mut start_cap = Vec::new();
+        let end_cap_size = if self.config.keep_head {
+            size_override.unwrap_or(self.config.size)
+        } else {
+            self.size_at(size_override, penultimate[2], len - 2, len, now_ms)
+        };
+        let mut end_cap = Vec::new();
+
+        if start_cap_size > 0.1 {
             let mut theta = 0.0;
-            while theta <= PI * 2.0 {
-                ps.push(add(c, smul(rot([1.0, 0.0, 0.0], theta), head_size)));
+            while theta <= PI {
+                start_cap.insert(0, add(first, rot(smul(ppdir_fs, start_cap_size), -theta)));
                 theta += PI / 16.0;
             }
-            ps.push(add(c, smul([1.0, 0.0, 0.0], head_size)));
-            return ps;
+            start_cap.insert(0, add(first, smul(ppdir_fs, -start_cap_size)));
+        } else {
+            start_cap.push(first);
         }
-        return Vec::new();
-    }
 
-    let first = points[visible_start_index];
-    let second = points[visible_start_index + 1];
-    let penultimate = points[len - 2];
-    let ultimate = points[len - 1];
-
-    let raw_fs = sub(second, first);
-    let raw_pu = sub(penultimate, ultimate);
-    if mag(raw_fs) < 1e-9 || mag(raw_pu) < 1e-9 {
-        return Vec::new();
-    }
-    let dir_fs = norm(raw_fs);
-    let dir_pu = norm(raw_pu);
-    let ppdir_fs = rot(dir_fs, -PI / 2.0);
-    let ppdir_pu = rot(dir_pu, PI / 2.0);
-
-    let start_cap_size = self.size_at(size_override, first[2], 0, len, now_ms);
-    let mut start_cap = Vec::new();
-    let end_cap_size = if self.config.keep_head {
-        size_override.unwrap_or(self.config.size)
-    } else {
-        self.size_at(size_override, penultimate[2], len - 2, len, now_ms)
-    };
-    let mut end_cap = Vec::new();
-
-    if start_cap_size > 0.1 {
         let mut theta = 0.0;
-        while theta <= PI {
-            start_cap.insert(0, add(first, rot(smul(ppdir_fs, start_cap_size), -theta)));
+        while theta <= PI * 3.0 {
+            end_cap.push(add(ultimate, rot(smul(ppdir_pu, -end_cap_size), -theta)));
             theta += PI / 16.0;
         }
-        start_cap.insert(0, add(first, smul(ppdir_fs, -start_cap_size)));
-    } else {
-        start_cap.push(first);
-    }
-
-    let mut theta = 0.0;
-    while theta <= PI * 3.0 {
-        end_cap.push(add(ultimate, rot(smul(ppdir_pu, -end_cap_size), -theta)));
-        theta += PI / 16.0;
-    }
         end_cap.reverse();
         backward_points.reverse();
 

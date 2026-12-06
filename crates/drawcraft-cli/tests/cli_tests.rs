@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+
 use std::ffi::OsString;
 
 use drawcraft_cli::run;
@@ -89,10 +91,18 @@ fn cli_help_commands_run_info_export_convert_diff() {
     assert!(out_svg.exists());
 
     // Refuses overwrite without --in-place
-    let (code, _, err) = exec_cli(&["convert", scene_a.to_str().unwrap(), scene_a.to_str().unwrap()]);
+    let (code, _, err) = exec_cli(&[
+        "convert",
+        scene_a.to_str().unwrap(),
+        scene_a.to_str().unwrap(),
+    ]);
     assert_eq!(code, 2, "{err}");
 
-    let (code, _, _) = exec_cli(&["convert", scene_a.to_str().unwrap(), scene_b.to_str().unwrap()]);
+    let (code, _, _) = exec_cli(&[
+        "convert",
+        scene_a.to_str().unwrap(),
+        scene_b.to_str().unwrap(),
+    ]);
     assert_eq!(code, 0);
 
     let (code, out, _) = exec_cli(&["diff", scene_a.to_str().unwrap(), scene_b.to_str().unwrap()]);
@@ -113,7 +123,10 @@ fn cli_help_commands_run_info_export_convert_diff() {
         "--scale",
         "-1",
     ]);
-    assert_eq!(code, 2, "expected exit code 2 for negative --scale, got: {err}");
+    assert_eq!(
+        code, 2,
+        "expected exit code 2 for negative --scale, got: {err}"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -162,7 +162,12 @@ fn swatch_hint_text_color(hex: &str) -> Color32 {
     }
 }
 
-fn paint_transparent_checker(painter: &egui::Painter, rect: egui::Rect, radius: CornerRadius, t: &ThemePalette) {
+fn paint_transparent_checker(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: CornerRadius,
+    t: &ThemePalette,
+) {
     painter.rect_filled(rect, radius, t.island);
     let cells = 3;
     let step_x = rect.width() / cells as f32;
@@ -176,7 +181,10 @@ fn paint_transparent_checker(painter: &egui::Painter, rect: egui::Rect, radius: 
         for c in 0..cells {
             if (r + c) % 2 == 0 {
                 let cell = egui::Rect::from_min_max(
-                    egui::pos2(rect.left() + c as f32 * step_x + 1.0, rect.top() + r as f32 * step_y + 1.0),
+                    egui::pos2(
+                        rect.left() + c as f32 * step_x + 1.0,
+                        rect.top() + r as f32 * step_y + 1.0,
+                    ),
                     egui::pos2(
                         (rect.left() + (c + 1) as f32 * step_x - 0.5).min(rect.right() - 1.0),
                         (rect.top() + (r + 1) as f32 * step_y - 0.5).min(rect.bottom() - 1.0),
@@ -235,7 +243,12 @@ fn vertical_divider(ui: &mut egui::Ui, t: &ThemePalette, h: f32) {
 }
 
 fn section_label_sized(ui: &mut egui::Ui, t: &ThemePalette, label: &str, size: f32) {
-    ui.label(egui::RichText::new(label).size(size).strong().color(t.muted));
+    ui.label(
+        egui::RichText::new(label)
+            .size(size)
+            .strong()
+            .color(t.muted),
+    );
 }
 
 fn normalize_hex_input(raw: &str) -> Option<String> {
@@ -288,15 +301,8 @@ fn color_picker_row(
             }
         }
         vertical_divider(ui, t, (swatch_size - 4.0).max(14.0));
-        let trigger_resp = color_swatch_button(
-            ui,
-            t,
-            current,
-            is_open,
-            swatch_size,
-            None,
-        )
-        .on_hover_text("More colors");
+        let trigger_resp = color_swatch_button(ui, t, current, is_open, swatch_size, None)
+            .on_hover_text("More colors");
         if trigger_resp.clicked() {
             if is_open {
                 picker.open_target = None;
@@ -381,7 +387,9 @@ fn render_color_popover(
                             let is_selected = hex.eq_ignore_ascii_case(current)
                                 || (fam == fam_idx
                                     && fam_idx > 0
-                                    && active_shades.iter().any(|s| s.eq_ignore_ascii_case(current)));
+                                    && active_shades
+                                        .iter()
+                                        .any(|s| s.eq_ignore_ascii_case(current)));
                             if color_swatch_button(ui, t, hex, is_selected, 36.0, Some(key_hint))
                                 .clicked()
                             {
@@ -438,12 +446,7 @@ fn render_color_popover(
                     ui.set_width(194.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(
-                            egui::RichText::new("#")
-                                .size(14.5)
-                                .strong()
-                                .color(t.muted),
-                        );
+                        ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
                         let edit_resp = ui.add(
                             egui::TextEdit::singleline(&mut picker.hex_input)
                                 .frame(false)
@@ -493,7 +496,9 @@ fn render_color_popover(
                         })
                     });
                     if let Some(ch) = typed {
-                        if let Some(&(hex, _, fam)) = POPOVER_GRID.iter().find(|&&(_, k, _)| k == ch) {
+                        if let Some(&(hex, _, fam)) =
+                            POPOVER_GRID.iter().find(|&&(_, k, _)| k == ch)
+                        {
                             picker.active_family_idx = fam;
                             on_pick(hex);
                             picker.record_custom_color(hex);
@@ -608,7 +613,9 @@ pub fn render_properties_panel(
     let eff_bg = first
         .map(|e| e.background_color.clone())
         .unwrap_or_else(|| ctrl.current_background_color.clone());
-    let eff_fill = first.map(|e| e.fill_style).unwrap_or(ctrl.current_fill_style);
+    let eff_fill = first
+        .map(|e| e.fill_style)
+        .unwrap_or(ctrl.current_fill_style);
     let eff_sw = first
         .map(|e| e.stroke_width)
         .unwrap_or(ctrl.current_stroke_width);
@@ -925,7 +932,8 @@ pub fn render_properties_panel(
                     if show_text {
                         section_label_sized(ui, t, "Font family", lbl_sz);
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(gap_x, (gap_y * 0.8).max(2.0));
+                            ui.spacing_mut().item_spacing =
+                                egui::vec2(gap_x, (gap_y * 0.8).max(2.0));
                             for (ff, lbl) in [
                                 (FONT_FAMILY_EXCALIFONT, "Excalifont"),
                                 (FONT_FAMILY_NUNITO, "Nunito"),
@@ -998,10 +1006,26 @@ pub fn render_properties_panel(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap_x;
                             for (act, icon, tip) in [
-                                (ZOrderAction::SendToBack, IconId::SendToBack, "Send to back (Ctrl+Shift+[)"),
-                                (ZOrderAction::SendBackward, IconId::SendBackward, "Send backward (Ctrl+[)"),
-                                (ZOrderAction::BringForward, IconId::BringForward, "Bring forward (Ctrl+])"),
-                                (ZOrderAction::BringToFront, IconId::BringToFront, "Bring to front (Ctrl+Shift+])"),
+                                (
+                                    ZOrderAction::SendToBack,
+                                    IconId::SendToBack,
+                                    "Send to back (Ctrl+Shift+[)",
+                                ),
+                                (
+                                    ZOrderAction::SendBackward,
+                                    IconId::SendBackward,
+                                    "Send backward (Ctrl+[)",
+                                ),
+                                (
+                                    ZOrderAction::BringForward,
+                                    IconId::BringForward,
+                                    "Bring forward (Ctrl+])",
+                                ),
+                                (
+                                    ZOrderAction::BringToFront,
+                                    IconId::BringToFront,
+                                    "Bring to front (Ctrl+Shift+])",
+                                ),
                             ] {
                                 if icon_tile_button(
                                     ui,
@@ -1406,8 +1430,7 @@ fn render_library_top_bar(
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        let (search_rect, _) =
-            ui.allocate_exact_size(egui::vec2(search_w, top_h), Sense::hover());
+        let (search_rect, _) = ui.allocate_exact_size(egui::vec2(search_w, top_h), Sense::hover());
         let icon_sz = (14.0 * eff_s).clamp(11.0, 15.0);
         let pad_x = (10.0 * eff_s).round();
         let edit_id = ui.id().with("library_search_input");
@@ -1423,13 +1446,20 @@ fn render_library_top_bar(
         icons.draw(
             ui,
             IconId::Search,
-            egui::pos2(search_rect.left() + pad_x + icon_sz * 0.5, search_rect.center().y),
+            egui::pos2(
+                search_rect.left() + pad_x + icon_sz * 0.5,
+                search_rect.center().y,
+            ),
             icon_sz,
             t.muted,
         );
 
         let has_query = !state.search_query.is_empty();
-        let clear_w = if has_query { (20.0 * eff_s).round() } else { 0.0 };
+        let clear_w = if has_query {
+            (20.0 * eff_s).round()
+        } else {
+            0.0
+        };
         let edit_left = search_rect.left() + pad_x + icon_sz + (7.0 * eff_s);
         let edit_right = (search_rect.right() - pad_x * 0.6 - clear_w).max(edit_left + 20.0);
         let font_sz = (12.5 * eff_s).clamp(10.5, 13.5);
@@ -1454,15 +1484,31 @@ fn render_library_top_bar(
 
         if has_query {
             let clear_rect = egui::Rect::from_center_size(
-                egui::pos2(search_rect.right() - pad_x * 0.6 - clear_w * 0.4, search_rect.center().y),
+                egui::pos2(
+                    search_rect.right() - pad_x * 0.6 - clear_w * 0.4,
+                    search_rect.center().y,
+                ),
                 egui::vec2(clear_w, clear_w),
             );
             let clear_resp = ui
-                .interact(clear_rect, ui.id().with("library_search_clear"), Sense::click())
+                .interact(
+                    clear_rect,
+                    ui.id().with("library_search_clear"),
+                    Sense::click(),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Clear search");
-            let col = if clear_resp.hovered() { t.text } else { t.muted };
-            paint_close_glyph(ui.painter(), clear_rect.center(), 3.6 * eff_s, Stroke::new(1.4_f32, col));
+            let col = if clear_resp.hovered() {
+                t.text
+            } else {
+                t.muted
+            };
+            paint_close_glyph(
+                ui.painter(),
+                clear_rect.center(),
+                3.6 * eff_s,
+                Stroke::new(1.4_f32, col),
+            );
             if clear_resp.clicked() {
                 state.search_query.clear();
             }
@@ -1520,7 +1566,10 @@ fn render_selection_save_strip(
         FontId::proportional((12.0 * eff_s).clamp(10.0, 13.0)),
         t.primary,
     );
-    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+    if resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
         act.add_selection = true;
     }
 }
@@ -1699,7 +1748,12 @@ fn paint_empty_tile_vignette(
         Stroke::new(1.0_f32, t.border),
         egui::StrokeKind::Inside,
     );
-    paint_tile_dot_grid(&painter.with_clip_rect(rect), rect, dot_col, (14.0 * eff_s).clamp(10.0, 16.0));
+    paint_tile_dot_grid(
+        &painter.with_clip_rect(rect),
+        rect,
+        dot_col,
+        (14.0 * eff_s).clamp(10.0, 16.0),
+    );
 
     // Tiny neutral wireframe diagram silhouettes inside the dotted vignette
     let wire_stroke = Stroke::new(1.3_f32, t.muted.gamma_multiply(0.55));
@@ -1708,7 +1762,12 @@ fn paint_empty_tile_vignette(
         egui::vec2(30.0 * eff_s, 18.0 * eff_s),
     );
     painter.rect_filled(rect_a, CornerRadius::same(4), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(rect_a, CornerRadius::same(4), wire_stroke, egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect_a,
+        CornerRadius::same(4),
+        wire_stroke,
+        egui::StrokeKind::Inside,
+    );
 
     let p1 = egui::pos2(rect_a.right(), rect_a.center().y);
     let p2 = egui::pos2(rect_a.right() + 14.0 * eff_s, rect_a.center().y);
@@ -1723,7 +1782,12 @@ fn paint_empty_tile_vignette(
         egui::vec2(30.0 * eff_s, 18.0 * eff_s),
     );
     painter.rect_filled(pill, CornerRadius::same(9), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(pill, CornerRadius::same(9), wire_stroke, egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        pill,
+        CornerRadius::same(9),
+        wire_stroke,
+        egui::StrokeKind::Inside,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1794,9 +1858,9 @@ fn render_library_tile(
     act: &mut LibraryUiAction,
 ) {
     let key = (item.id.clone(), dark_mode);
-    let tex = thumb_cache.entry(key).or_insert_with(|| {
-        render_library_thumbnail(ctx, &item.elements, dark_mode, &item.id)
-    });
+    let tex = thumb_cache
+        .entry(key)
+        .or_insert_with(|| render_library_thumbnail(ctx, &item.elements, dark_mode, &item.id));
 
     let display_name = library_item_display_name(item, orig_idx);
     let title_h = (20.0 * eff_s).round().clamp(16.0, 22.0);
@@ -1827,7 +1891,11 @@ fn render_library_tile(
             Color32::from_rgb(0xdc, 0xdd, 0xe8)
         };
 
-        let tile_bg = if pointer_in_tile { hover_fill } else { idle_fill };
+        let tile_bg = if pointer_in_tile {
+            hover_fill
+        } else {
+            idle_fill
+        };
         ui.painter()
             .rect_filled(tile_rect, CornerRadius::same(10), tile_bg);
         paint_tile_dot_grid(
@@ -2010,23 +2078,40 @@ fn paint_tile_dot_grid(painter: &egui::Painter, rect: egui::Rect, col: Color32, 
 }
 
 fn paint_plus_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
-    painter.line_segment([egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)], stroke);
-    painter.line_segment([egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)], stroke);
+    painter.line_segment(
+        [egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)],
+        stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)],
+        stroke,
+    );
 }
 
 fn paint_close_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
     painter.line_segment(
-        [egui::pos2(c.x - arm, c.y - arm), egui::pos2(c.x + arm, c.y + arm)],
+        [
+            egui::pos2(c.x - arm, c.y - arm),
+            egui::pos2(c.x + arm, c.y + arm),
+        ],
         stroke,
     );
     painter.line_segment(
-        [egui::pos2(c.x + arm, c.y - arm), egui::pos2(c.x - arm, c.y + arm)],
+        [
+            egui::pos2(c.x + arm, c.y - arm),
+            egui::pos2(c.x - arm, c.y + arm),
+        ],
         stroke,
     );
 }
 
 fn library_item_display_name(item: &drawcraft_core::library::LibraryItem, index: usize) -> String {
-    if let Some(name) = item.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(name) = item
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return name.to_string();
     }
     for el in &item.elements {
@@ -2104,8 +2189,12 @@ fn render_library_thumbnail(
             }
         }
         let mut renderer = Renderer::new();
-        if let Some(pm) = renderer.render(&mini, &InteractiveOverlay::default(), TEX_W, TEX_H, 1.0) {
-            egui::ColorImage::from_rgba_unmultiplied([pm.width() as usize, pm.height() as usize], pm.data())
+        if let Some(pm) = renderer.render(&mini, &InteractiveOverlay::default(), TEX_W, TEX_H, 1.0)
+        {
+            egui::ColorImage::from_rgba_unmultiplied(
+                [pm.width() as usize, pm.height() as usize],
+                pm.data(),
+            )
         } else {
             egui::ColorImage::new([1, 1], Color32::TRANSPARENT)
         }
@@ -2126,7 +2215,10 @@ mod tests {
     fn color_picker_hex_and_recent_history() {
         assert_eq!(normalize_hex_input("3bc9db").as_deref(), Some("#3bc9db"));
         assert_eq!(normalize_hex_input("#ABC").as_deref(), Some("#aabbcc"));
-        assert_eq!(normalize_hex_input("transparent").as_deref(), Some("transparent"));
+        assert_eq!(
+            normalize_hex_input("transparent").as_deref(),
+            Some("transparent")
+        );
         assert_eq!(normalize_hex_input("xyz"), None);
 
         let mut state = ColorPickerState::default();
@@ -2138,8 +2230,10 @@ mod tests {
 
     #[test]
     fn library_item_display_names() {
-        let mut rect = drawcraft_core::Element::default();
-        rect.kind = "rectangle".to_string();
+        let rect = drawcraft_core::Element {
+            kind: "rectangle".to_string(),
+            ..Default::default()
+        };
         let single = drawcraft_core::library::LibraryItem {
             id: "1".into(),
             status: "unpublished".into(),

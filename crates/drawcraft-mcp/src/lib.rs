@@ -10,7 +10,7 @@ pub mod tools;
 pub use backend::{decode_data, Attached, Backend};
 pub use headless::Headless;
 pub use prompts::{PromptArg, PromptDef, PROMPTS};
-pub use resources::{COMMAND_TEMPLATE, COMMANDS_URI, ELEMENT_TEMPLATE, SCENE_URI};
+pub use resources::{COMMANDS_URI, COMMAND_TEMPLATE, ELEMENT_TEMPLATE, SCENE_URI};
 pub use server::{Server, INSTRUCTIONS, PROTOCOL_VERSION, SUPPORTED_VERSIONS};
 pub use tools::{call_tool, tool_definitions, ToolResult, TOOL_NAMES};
 

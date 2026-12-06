@@ -107,29 +107,34 @@ fn straight_hachure_lines(
     }
     let mut pending: VecDeque<Edge> = edges.into_iter().collect();
     let mut active_edges: Vec<Edge> = Vec::new();
-    let mut y = pending.front().unwrap().ymin;
+    let Some(first_pending) = pending.front() else {
+        return lines;
+    };
+    let mut y = first_pending.ymin;
     let mut iteration = 0usize;
     while !active_edges.is_empty() || !pending.is_empty() {
         while let Some(front) = pending.front() {
             if front.ymin > y {
                 break;
             }
-            active_edges.push(pending.pop_front().unwrap());
+            if let Some(edge) = pending.pop_front() {
+                active_edges.push(edge);
+            }
         }
         active_edges.retain(|ae| ae.ymax > y);
         active_edges.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(Ordering::Equal));
-        if (hachure_step_offset != 1.0) || ((iteration as f64) % gap == 0.0) {
-            if active_edges.len() > 1 {
-                let mut i = 0;
-                while i + 1 < active_edges.len() {
-                    let ce = &active_edges[i];
-                    let ne = &active_edges[i + 1];
-                    // JS Math.round(x) rounds half towards +inf; for typical coords round() matches,
-                    // wait: JS Math.round(-0.5) is -0, Rust (-0.5).round() is -1.0.
-                    // Match JS Math.round(x) = (x + 0.5).floor()!
-                    lines.push([[(ce.x + 0.5).floor(), y], [(ne.x + 0.5).floor(), y]]);
-                    i += 2;
-                }
+        if ((hachure_step_offset != 1.0) || ((iteration as f64) % gap == 0.0))
+            && active_edges.len() > 1
+        {
+            let mut i = 0;
+            while i + 1 < active_edges.len() {
+                let ce = &active_edges[i];
+                let ne = &active_edges[i + 1];
+                // JS Math.round(x) rounds half towards +inf; for typical coords round() matches,
+                // wait: JS Math.round(-0.5) is -0, Rust (-0.5).round() is -1.0.
+                // Match JS Math.round(x) = (x + 0.5).floor()!
+                lines.push([[(ce.x + 0.5).floor(), y], [(ne.x + 0.5).floor(), y]]);
+                i += 2;
             }
         }
         y += hachure_step_offset;
