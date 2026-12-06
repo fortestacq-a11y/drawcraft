@@ -3218,6 +3218,22 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(2);
             });
             write_roots.push(dir.clone());
+        } else if a == "--help" || a == "-h" {
+            println!("DrawCraft v{}", env!("CARGO_PKG_VERSION"));
+            println!("Usage: drawcraft [OPTIONS] [FILE.drawcraft|.excalidraw]");
+            println!(
+                "  --export-png <IN> <OUT> [--scale N] [--dark] [--no-background] [--embed-scene]"
+            );
+            println!("  --export-svg <IN> <OUT> [--dark] [--no-background] [--embed-scene]");
+            println!("  --render <IN> <OUT>");
+            println!("  --control <PORT>");
+            println!("  --automation-read-root <DIR>");
+            println!("  --automation-write-root <DIR>");
+            println!("  --version, -V");
+            return Ok(());
+        } else if a == "--version" || a == "-V" {
+            println!("drawcraft {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
         } else if a.starts_with("--") {
             eprintln!("error: unknown option `{a}`");
             std::process::exit(2);
@@ -3299,16 +3315,15 @@ fn main() -> eframe::Result<()> {
         ),
     );
 
-    let initial_file = Arc::new(std::sync::Mutex::new(initial_file));
-    let control_queue = Arc::new(std::sync::Mutex::new(control_queue));
-    let control_running = Arc::new(std::sync::Mutex::new(control_running));
+    let _keep_control_running = control_running;
+    let initial_file_arc = initial_file;
+    let control_queue_arc = control_queue;
     let banner_slot = Arc::new(std::sync::Mutex::new(startup_banner.take()));
 
     let run_with_renderer = |renderer: eframe::Renderer| -> eframe::Result<()> {
         start_guard::begin(&state_dir);
-        let initial_file = Arc::clone(&initial_file);
-        let control_queue = Arc::clone(&control_queue);
-        let control_running = Arc::clone(&control_running);
+        let initial_file = initial_file_arc.clone();
+        let control_queue = control_queue_arc.clone();
         let ctx_slot = Arc::clone(&ctx_slot);
         let banner_slot = Arc::clone(&banner_slot);
         let res = eframe::run_native(
@@ -3318,20 +3333,7 @@ fn main() -> eframe::Result<()> {
                 *ctx_slot
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cc.egui_ctx.clone());
-                let mut app = DrawCraftDesktopApp::new(
-                    initial_file
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take(),
-                    control_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take(),
-                    control_running
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take(),
-                );
+                let mut app = DrawCraftDesktopApp::new(initial_file, control_queue, None);
                 app.crash_banner = banner_slot
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3339,7 +3341,11 @@ fn main() -> eframe::Result<()> {
                 Ok(Box::new(app))
             }),
         );
-        start_guard::opened(&state_dir);
+        if res.is_ok() {
+            start_guard::opened(&state_dir);
+        } else {
+            start_guard::release();
+        }
         res
     };
 
@@ -3351,7 +3357,6 @@ fn main() -> eframe::Result<()> {
         Err(err) if initial_renderer == eframe::Renderer::Wgpu => {
             let msg = format!("wgpu renderer initialization failed: {err}; retrying with Glow");
             crash::record(&msg);
-            start_guard::release();
             *banner_slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(

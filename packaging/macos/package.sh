@@ -40,7 +40,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 DIST="${DIST:-$ROOT/dist}"
 WORK="$TARGET_DIR/macos-package-$ARCH"
 APP="$WORK/DrawCraft.app"
-DMG="$DIST/DrawCraft-$VERSION-macos-$ARCH.dmg"
+DMG="$DIST/drawcraft-$VERSION-macos-$ARCH.dmg"
 CLI_ZIP="$DIST/drawcraft-cli-$VERSION-macos-$ARCH.zip"
 
 mkdir -p "$DIST"

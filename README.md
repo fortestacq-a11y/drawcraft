@@ -5,9 +5,9 @@
 <h1 align="center">DrawCraft</h1>
 
 <p align="center">
-  <b>Hand-drawn diagramming; an open-source, clean-room Rust studio compatible with Excalidraw scenes.</b><br>
+  <b>Hand-drawn diagramming; an open-source, clean-room Rust whiteboard studio compatible with Excalidraw.</b><br>
   Procedural Rough.js shapes, arrow bindings, elbow routing, frames, bundled fonts, a headless CLI,<br>
-  and an embedded MCP server — in one fast native binary. Open source, offline, and yours.
+  and an embedded MCP server — in a native app written in safe Rust. Open source, offline, and yours.
 </p>
 
 <p align="center">
@@ -15,14 +15,23 @@
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-native-2f7bf5?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
   <a href="https://github.com/fortestacq-a11y/drawcraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/fortestacq-a11y/drawcraft/actions/workflows/ci.yml/badge.svg?style=flat-square"></a>
+  <a href="https://github.com/fortestacq-a11y/drawcraft/releases"><img alt="Releases" src="https://img.shields.io/github/v/release/fortestacq-a11y/drawcraft?include_prereleases&style=flat-square"></a>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/images/bindings-and-labels.png" alt="Dark-mode DrawCraft diagram showing bound text labels inside hachure-filled shapes, rotated dashed diamonds, cross-hatched ellipses, an async connector, and an orthogonal elbow arrow" width="100%">
+  <br>
+  <sub>Dark-mode canvas rendered directly via <code>drawcraft-cli export --dark --scale 2</code>: bound container labels, elbow routing, and multi-style connectors.</sub>
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> ·
   <a href="#showcase">Showcase</a> ·
-  <a href="#built-for-agents">CLI &amp; Agents</a> ·
-  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#everything-in-the-box">Everything in the box</a> ·
+  <a href="#built-for-agents">Agents</a> ·
   <a href="#crash-diagnostics--recovery">Crash Logs</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="#downloads">Downloads</a>
 </p>
@@ -33,19 +42,19 @@
   <tr>
     <td width="25%" valign="top">
       <h3>✏️ Hand-drawn by design</h3>
-      Authentic Rough.js sketchy strokes, hachure/cross-hatch fills, <code>perfect-freehand</code> ink curves, elbow arrows, and bundled Excalifont typography.
+      Authentic Rough.js sketchy geometry, hachure and cross-hatch fills, <code>perfect-freehand</code> ink curves, elbow arrows, and bundled Excalifont typography.
     </td>
     <td width="25%" valign="top">
-      <h3>⚡ Native and crash-hardened</h3>
-      Pure-Rust desktop shell (<code>wgpu</code> with automatic <code>Glow</code> OpenGL fallback), zero <code>unsafe</code> code, panic-guarded frames, and recovery autosave.
+      <h3>⚡ Native and crash-safe</h3>
+      Pure-Rust desktop shell (<code>wgpu</code> with automatic <code>Glow</code> OpenGL fallback), zero <code>unsafe</code> code, panic-guarded frames, and emergency recovery autosave.
     </td>
     <td width="25%" valign="top">
       <h3>🗂️ Excalidraw compatible</h3>
-      Reads and writes both <code>.drawcraft</code> and legacy <code>.excalidraw</code> files, plus embedded-scene PNG and SVG exports.
+      Opens and saves both native <code>.drawcraft</code> and legacy <code>.excalidraw</code> files, plus PNG and SVG exports with embedded scene metadata.
     </td>
     <td width="25%" valign="top">
       <h3>🤖 Agent-ready</h3>
-      Every edit lives in <code>drawcraft-engine</code>, so the GUI, <code>drawcraft-cli</code>, authenticated <code>--control</code> TCP protocol, and MCP server stay 100% in sync.
+      Every edit lives in <code>drawcraft-engine</code>, so the GUI, <code>drawcraft-cli</code>, authenticated <code>--control</code> TCP server, and MCP server stay 100% in sync.
     </td>
   </tr>
 </table>
@@ -54,130 +63,169 @@
 
 ## Showcase
 
-Every image below is rendered directly by DrawCraft's pure-Rust `tiny-skia` rasterizer via `drawcraft-cli export`.
-
-<p align="center">
-  <img src="docs/images/bindings-and-labels.png" alt="Dark-mode DrawCraft diagram showing bound text labels, hachure and cross-hatch fills, dashed diamonds, async arrow, and elbow fallback connector" width="100%">
-  <br>
-  <sub>Dark-mode canvas rendered with <code>drawcraft-cli export --dark --scale 2</code>: bound container labels, elbow routing, and multi-style arrows.</sub>
-</p>
-
-<br>
+Every screenshot here is rendered offscreen directly by DrawCraft's pure-Rust `tiny-skia` rasterizer.
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/sample-scene.png" alt="Light-mode DrawCraft hachure rectangle, cross-hatched ellipse, solid diamond, and dashed box" width="100%">
+      <img src="docs/images/sample-scene.png" alt="Light-mode DrawCraft shapes showing hachure rectangle, cross-hatched rotated ellipse, solid diamond, and dashed outline box" width="100%">
       <br>
-      <sub>Rough.js fill styles (hachure, cross-hatch, solid) and dashed stroke styles in light mode.</sub>
+      <sub>Rough.js fills (hachure, cross-hatch, solid) and dashed stroke styles in light mode.</sub>
+      <h3>Sketch cleanly, edit effortlessly</h3>
+      Rectangles, diamonds, rotated ellipses, sharp/curved arrows, freehand strokes, and dashed outlines are generated deterministically from per-element seeds so every redraw stays sharp at any zoom level.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/hand-drawn-shapes.png" alt="Excalifont and Cascadia text, curved arrow bindings, freehand stroke, and clipped rounded raster image" width="100%">
+      <img src="docs/images/hand-drawn-shapes.png" alt="DrawCraft canvas showing Excalifont bound label, Cascadia Code text block, freehand ink stroke, curved arrow binding, and clipped rounded raster image" width="100%">
       <br>
-      <sub>Bundled fonts (Excalifont + Cascadia Code), smooth freedraw ribbons, curved connectors, and rounded image crops.</sub>
+      <sub>Bundled typography (Excalifont &amp; Cascadia Code), pressure-curved freehand strokes, and rounded image crops.</sub>
+      <h3>Live bindings, fonts &amp; media</h3>
+      Labels bind automatically inside containers or along arrow shafts, reflowing cleanly as shapes move or resize. Bundled WOFF2 fonts ensure identical text metrics across Windows, macOS, and Linux without external font installs.
     </td>
   </tr>
 </table>
 
----
+<br>
 
-## Features
+## Everything in the box
 
-- **Shapes & Tools**: Rectangle, diamond, ellipse, line, arrow (sharp, curved, elbow-routed), freehand ink (`perfect-freehand`), text containers with live reflow, frames, laser pointer, eraser, and image embeds.
-- **Snapping & Alignment**: Object gap/edge snap guides, grid snapping, grouping, z-order actions (`Ctrl+[`, `Ctrl+]`), rotation, and multi-select transforms.
-- **Desktop Studio**: Frameless native chrome with light & dark themes, command palette (`Ctrl+/`), quick shape properties panel, color popover, shape libraries (`.drawcraftlib` / `.excalidrawlib`), and keyboard shortcuts matching Excalidraw conventions.
-- **Headless Export & Round-Trip Metadata**: High-DPI PNG (`--scale`, `--dark`, `--no-background`) and vector SVG export with optional embedded scene JSON (`--embed-scene`) for lossless re-opening.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>🧰 Drawing tools</h4>
+      Select &amp; Marquee · Pan/Hand · Rectangle · Diamond · Ellipse · Arrow (sharp, curved, orthogonal elbow) · Line · Freedraw Ink · Text · Frame · Image · Eraser · Laser Pointer
+    </td>
+    <td width="33%" valign="top">
+      <h4>✍️ Rough.js &amp; Freehand ink</h4>
+      Deterministic <code>RoughGenerator</code> ported cleanly to Rust with hachure, cross-hatch, solid, dashed, dotted, zigzag, and <code>perfect-freehand</code> variable-width ribbon strokes.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🔗 Bindings &amp; Containers</h4>
+      Fixed-point and edge arrow bindings that track moving/rotated targets, orthogonal elbow pathfinding, bound container text wrapping, and arrow label masks.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>📐 Layout, Snap &amp; Frames</h4>
+      Smart alignment and equal-gap snap guides, configurable grid snapping, grouping, z-index ordering, multi-element rotation/resizing, and clipped presentation frames.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🗂️ Formats &amp; Libraries</h4>
+      Native <code>.drawcraft</code> and <code>.excalidraw</code> (v1/v2 with bounded hostile-input validation), <code>.drawcraftlib</code> / <code>.excalidrawlib</code> shape snippets, plus PNG &amp; SVG export with embedded lossless scenes.
+    </td>
+    <td width="33%" valign="top">
+      <h4>⌨️ Workflow &amp; Command Palette</h4>
+      Frameless light &amp; dark studio themes, Excalidraw keyboard shortcuts, property popover, quick palette (<code>Ctrl+/</code>), undo/redo history, and clipboard copy/paste JSON.
+    </td>
+  </tr>
+</table>
 
----
+<br>
 
-## Built for Agents
+## Built for agents
 
-All canvas mutations execute through named commands in `drawcraft-engine`, exposed across three automation interfaces:
+Every tool, shortcut, and panel action executes a named command from `drawcraft-engine`. The desktop app, CLI, TCP `--control` channel, and MCP server share the exact same command registry and scene state:
 
-```bash
-# 1. Inspect or convert scenes headlessly
+```sh
+# Inspect, convert, and render headlessly via drawcraft-cli
 drawcraft-cli info scene.drawcraft
 drawcraft-cli export scene.drawcraft -o diagram.png --scale 2 --dark --embed-scene
-drawcraft-cli convert legacy.excalidraw -o modern.drawcraft
+drawcraft-cli convert legacy.excalidraw -o diagram.drawcraft
 
-# 2. Batch-run deterministic commands with atomic undo grouping
-drawcraft-cli run commands.json --out diagram.drawcraft
+# Run a batch script with atomic undo grouping
+drawcraft-cli run script.json --out architecture.drawcraft
 
-# 3. Start the MCP server over stdio (headless or attached to a live window)
+# Expose the MCP server over stdio (headless or attached to a live window)
 drawcraft-cli mcp
 drawcraft --control 9487
 drawcraft-cli mcp --control 127.0.0.1:9487
 ```
 
-See [`docs/mcp.md`](docs/mcp.md) and [`docs/control-protocol.md`](docs/control-protocol.md) for schemas and `--automation-read-root` / `--automation-write-root` filesystem confinement.
+Automated agents can confine disk reads and writes to approved folders via `--automation-read-root` and `--automation-write-root`. See [`docs/mcp.md`](docs/mcp.md) and [`docs/control-protocol.md`](docs/control-protocol.md).
 
 ---
 
 ## Crash Diagnostics & Recovery
 
-DrawCraft enforces strict workspace lints (`unsafe_code = "forbid"`, no `.unwrap()`, `.expect()`, `panic!()`, or `unreachable!()` in shipped crates) and adds three layers of runtime protection:
+DrawCraft enforces strict workspace lints (`unsafe_code = "forbid"`, zero `.unwrap()`, `.expect()`, `panic!()`, or `unreachable!()` in shipped crates) alongside multi-layer runtime protection:
 
-1. **Per-command & per-frame panic guards**: Engine commands (`run_guarded`) and desktop UI frames (`frame_guard`) catch unexpected unwinds, reset transient UI modals, save an atomic backup to `recovery.drawcraft`, and surface a dismissible recovery banner.
-2. **Pre-window GPU startup sentinel & OpenGL fallback**: A `starting` lockfile detects if a graphics driver crashes before the window opens; subsequent launches (or immediate `Wgpu` init errors) automatically fall back to `Glow` (OpenGL). Override manually with `DRAWCRAFT_RENDERER=glow`.
-3. **Persistent crash & lifecycle logs**: Written automatically before window creation to:
-   - **Linux**: `~/.local/state/DrawCraft/logs/` (`$XDG_STATE_HOME/DrawCraft/logs`)
-   - **macOS**: `~/Library/Application Support/DrawCraft/logs/`
-   - **Windows**: `%LOCALAPPDATA%\DrawCraft\logs\`
-   - Override with `DRAWCRAFT_LOG_DIR=/custom/path`. See [`docs/crash-logs.md`](docs/crash-logs.md) for details.
+1. **Per-command & per-frame unwind isolation**: Engine commands (`run_guarded`) and desktop UI frames (`frame_guard`) run inside `catch_unwind`. If any widget or gesture faults, transient modals reset, unsaved canvas work is written atomically to `recovery.drawcraft`, and an in-app recovery banner points directly to the log file.
+2. **Pre-window GPU startup sentinel & OpenGL fallback**: `start_guard` locks a `starting` sentinel before creating the native window and clears it once frames present cleanly. If a GPU driver crashes or `wgpu` fails to initialize, DrawCraft automatically steps down to `Glow` (OpenGL). Override manually with `DRAWCRAFT_RENDERER=glow`.
+3. **Persistent logs (`crash-<day>.log` & `desktop.log`)**: Written automatically before window startup:
+   - **Linux**: `$XDG_STATE_HOME/DrawCraft/logs` (default `~/.local/state/DrawCraft/logs`)
+   - **macOS**: `~/Library/Application Support/DrawCraft/logs`
+   - **Windows**: `%LOCALAPPDATA%\DrawCraft\logs`
+   - Set `DRAWCRAFT_LOG_DIR=/custom/path` to redirect logs anywhere. See [`docs/crash-logs.md`](docs/crash-logs.md).
 
 ---
 
-## Under the Hood
+## Under the hood
 
-Dependencies flow strictly downward across 8 focused crates, enforced automatically by `cargo xtask layers`:
+Dependencies flow strictly downward across 8 crates, verified automatically in CI by `cargo xtask layers`:
 
 | Crate | Layer | Responsibility |
 | :--- | :---: | :--- |
 | `drawcraft-math` | 0 | 2D points/vectors, transforms, Bezier lengths, ellipse/segment math |
 | `drawcraft-rough` | 0 | Rough.js procedural geometry, hachure scanlines, `perfect-freehand` outlines |
-| `drawcraft-core` | 1 | Scene model, `.drawcraft`/`.excalidraw` serialization, bindings, elbow router, bundled fonts |
-| `drawcraft-render` | 2 | `tiny-skia` software rasterizer, static layer cache, PNG/SVG exporters |
-| `drawcraft-engine` | 3 | Command registry, `Session`, undo/redo history, pointer tools, `run_guarded`, confinement |
-| `drawcraft-mcp` | 4 | JSON-RPC 2.0 MCP server (headless and `--control` live bridge) |
-| `drawcraft-cli` | 5 | Standalone headless binary (`drawcraft-cli`) |
-| `drawcraft-app` | 5 | Native `eframe` GUI (`drawcraft`), crash logger, `start_guard`, `frame_guard` |
+| `drawcraft-core` | 1 | Scene schema, bounded `.drawcraft`/`.excalidraw` I/O, bindings, elbow router, bundled fonts |
+| `drawcraft-render` | 2 | `tiny-skia` software oracle, static cache, PNG/SVG export with scene metadata |
+| `drawcraft-engine` | 3 | Command registry, `Session`, undo/redo history, pointer tools, `run_guarded`, `Roots` |
+| `drawcraft-mcp` | 4 | JSON-RPC 2.0 MCP stdio server (headless and `--control` live bridge) |
+| `drawcraft-cli` | 5 | Standalone headless CLI (`drawcraft-cli`) |
+| `drawcraft-app` | 5 | Native `eframe` desktop app (`drawcraft`), crash logger, `start_guard`, `frame_guard` |
+
+- **Clean-room implementation**: Ported from public specs and documented Excalidraw/Rough.js behaviors under MIT.
+- **Tested end-to-end**: Golden geometry/rough parity tests, hostile-input parser/renderer fuzzing, `panic_hunt` sweep across every engine command, and `ui.injectPanic` frame recovery tests.
 
 ---
 
-## Get Started
+## Get started
 
-### Run from source
+### Build & verify from source
 
-```bash
-# Build & verify everything (fmt, strict clippy, workspace tests, crate layers, asset attribution)
-cargo xtask ci
-
-# Launch the desktop studio
-cargo run -p drawcraft-app
-
-# Launch the CLI
-cargo run -p drawcraft-cli -- --help
+```sh
+git clone https://github.com/fortestacq-a11y/drawcraft
+cd drawcraft
+cargo xtask ci                    # fmt, strict clippy (-D warnings), all tests, layers, assets, parity
+cargo run -p drawcraft-app        # launch the desktop whiteboard
+cargo run -p drawcraft-cli -- -h  # inspect CLI commands
 ```
 
-See [`docs/development.md`](docs/development.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) for Linux system libraries and architecture rules.
+See [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and [`docs/development.md`](docs/development.md) for contributor setup and Linux system dependencies.
 
 ---
 
 ## Downloads
 
-Pre-built binaries and installers for **Windows**, **macOS**, and **Linux** are published on [GitHub Releases](https://github.com/fortestacq-a11y/drawcraft/releases) with `SHA256SUMS.txt` verification:
+Pre-built binaries, installers, and `SHA256SUMS.txt` checksums for **Windows**, **macOS**, and **Linux** are attached to [GitHub Releases](https://github.com/fortestacq-a11y/drawcraft/releases). (`<ver>` matches the release tag without `v`, e.g. `0.1.0`.)
 
-| Platform | Package / Archive | Architectures |
+### Windows
+
+| Build | Installer | Portable |
 | :--- | :--- | :--- |
-| **Windows** | `.msi` Installer & portable `.zip` | `x86_64`, `arm64` |
-| **macOS** | Universal `.dmg` (`.app` bundle) & CLI `.zip` | `x86_64` + `arm64` (Universal) |
-| **Linux** | `.deb`, `.rpm`, `.AppImage`, portable `.tar.gz` | `x86_64`, `aarch64` |
+| x64 (64-bit Intel/AMD) | `drawcraft-<ver>-windows-x64.msi` | `drawcraft-<ver>-windows-x64-portable.zip` |
+| arm64 (ARM64 PCs) | `drawcraft-<ver>-windows-arm64.msi` | `drawcraft-<ver>-windows-arm64-portable.zip` |
 
-See [`docs/releasing.md`](docs/releasing.md) for packaging internals.
+### macOS
+
+| Build | File | Notes |
+| :--- | :--- | :--- |
+| App, universal (Apple Silicon + Intel) | `drawcraft-<ver>-macos-universal.dmg` | Contains `DrawCraft.app` + bundled `drawcraft-cli` |
+| Command-line tool, universal | `drawcraft-cli-<ver>-macos-universal.zip` | Standalone CLI & MCP server |
+
+### Linux
+
+| Format | File (`x86_64`) | Notes |
+| :--- | :--- | :--- |
+| AppImage | `drawcraft-<ver>-linux-x86_64.AppImage` | Single-file executable (`chmod +x` and run; `--cli` launches CLI) |
+| Debian / Ubuntu | `drawcraft-<ver>-linux-x86_64.deb` | `sudo apt install ./drawcraft-<ver>-linux-x86_64.deb` |
+| Fedora / RHEL / openSUSE | `drawcraft-<ver>-linux-x86_64.rpm` | `sudo dnf install ./drawcraft-<ver>-linux-x86_64.rpm` |
+| Tarball | `drawcraft-<ver>-linux-x86_64.tar.gz` | Contains `drawcraft` and `drawcraft-cli` |
+
+---
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
+- [Architecture](docs/architecture.md) · [Parity Checklist](docs/parity-checklist.md) · [Feature Gap Specs](docs/gaps.d)
 - [Crash Logs & GPU Fallback](docs/crash-logs.md)
 - [Development & `xtask` Gates](docs/development.md)
 - [MCP Server](docs/mcp.md) · [Live `--control` Protocol](docs/control-protocol.md)

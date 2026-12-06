@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package DrawCraft for Linux (.tar.gz, and .deb/.rpm/.AppImage when tools are available).
+# Package DrawCraft for Linux (.deb, .rpm, .tar.gz, and .AppImage when appimagetool is available).
 #
 # Usage: packaging/linux/package.sh [--arch x86_64|aarch64] [--skip-build]
 set -euo pipefail
@@ -106,17 +106,58 @@ if command -v nfpm >/dev/null 2>&1; then
   NFPM_CONF="$WORK/nfpm.yaml"
   sed "s|\${STAGE}|$STAGE|g" "$ROOT/packaging/linux/nfpm.yaml" >"$NFPM_CONF"
 
-  echo "==> Building .deb ($DEB_ARCH)"
+  echo "==> Building .deb ($ARCH via nfpm)"
   VERSION="$VERSION" NFPM_ARCH="$DEB_ARCH" \
     nfpm package -f "$NFPM_CONF" -p deb \
-    -t "$DIST/drawcraft-$VERSION-linux-$DEB_ARCH.deb"
+    -t "$DIST/drawcraft-$VERSION-linux-$ARCH.deb"
 
-  echo "==> Building .rpm ($ARCH)"
+  echo "==> Building .rpm ($ARCH via nfpm)"
   VERSION="$VERSION" NFPM_ARCH="$ARCH" \
     nfpm package -f "$NFPM_CONF" -p rpm \
     -t "$DIST/drawcraft-$VERSION-linux-$ARCH.rpm"
 else
-  echo "warn: nfpm not found; skipping .deb and .rpm" >&2
+  if command -v dpkg-deb >/dev/null 2>&1; then
+    echo "==> Building .deb ($ARCH via dpkg-deb)"
+    DEB_ROOT="$WORK/deb-root"
+    cp -a "$STAGE" "$DEB_ROOT"
+    mkdir -p "$DEB_ROOT/DEBIAN"
+    cat >"$DEB_ROOT/DEBIAN/control" <<EOF
+Package: drawcraft
+Version: $VERSION
+Section: graphics
+Priority: optional
+Architecture: $DEB_ARCH
+Maintainer: N. Achyuth <dev@drawcraft.local>
+Depends: libc6 (>= 2.31), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libvulkan1 | libgl1 | libegl1
+Description: Pure-Rust DrawCraft whiteboard and diagramming studio
+ Hand-drawn whiteboard and diagramming application compatible with .drawcraft
+ and .excalidraw scenes, bundled with drawcraft-cli and an MCP server.
+EOF
+    install -m755 "$ROOT/packaging/linux/postinst.sh" "$DEB_ROOT/DEBIAN/postinst"
+    install -m755 "$ROOT/packaging/linux/postinst.sh" "$DEB_ROOT/DEBIAN/postrm"
+    dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DIST/drawcraft-$VERSION-linux-$ARCH.deb"
+  else
+    echo "warn: neither nfpm nor dpkg-deb found; skipping .deb" >&2
+  fi
+
+  if command -v rpmbuild >/dev/null 2>&1; then
+    echo "==> Building .rpm ($ARCH via rpmbuild)"
+    RPM_TOP="$WORK/rpmbuild"
+    mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+    DRAWCRAFT_BIN="$STAGE/usr/bin/drawcraft" \
+    DRAWCRAFT_CLI_BIN="$STAGE/usr/bin/drawcraft-cli" \
+    DRAWCRAFT_ROOT="$ROOT" \
+    DRAWCRAFT_ASSETS="$ROOT/crates/drawcraft-app/assets" \
+      rpmbuild -bb "$ROOT/packaging/drawcraft.spec" \
+        --define "_topdir $RPM_TOP" \
+        --define "_rpmdir $RPM_TOP/RPMS"
+    built_rpm="$(find "$RPM_TOP/RPMS" -name '*.rpm' -print -quit)"
+    if [[ -n "$built_rpm" ]]; then
+      cp "$built_rpm" "$DIST/drawcraft-$VERSION-linux-$ARCH.rpm"
+    fi
+  else
+    echo "warn: neither nfpm nor rpmbuild found; skipping .rpm" >&2
+  fi
 fi
 
 if command -v appimagetool >/dev/null 2>&1; then
@@ -128,7 +169,7 @@ if command -v appimagetool >/dev/null 2>&1; then
   cp "$STAGE/usr/share/icons/hicolor/256x256/apps/drawcraft.png" "$APPDIR/.DirIcon"
   chmod +x "$APPDIR/AppRun"
   ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 appimagetool "$APPDIR" \
-    "$DIST/DrawCraft-$VERSION-$ARCH.AppImage"
+    "$DIST/drawcraft-$VERSION-linux-$ARCH.AppImage"
 else
   echo "warn: appimagetool not found; skipping .AppImage" >&2
 fi

@@ -2,7 +2,7 @@
 
 Name:           drawcraft
 Version:        0.1.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Pure-Rust DrawCraft whiteboard and diagramming application
 License:        MIT
 BuildArch:      x86_64
@@ -29,6 +29,7 @@ install -Dm644 "%{getenv:DRAWCRAFT_ASSETS}/app_icon.svg" "%{buildroot}%{_datadir
 install -Dm644 "%{getenv:DRAWCRAFT_ROOT}/LICENSE" "%{buildroot}%{_licensedir}/%{name}/LICENSE"
 install -Dm644 "%{getenv:DRAWCRAFT_ROOT}/README.md" "%{buildroot}%{_docdir}/%{name}/README.md"
 install -Dm644 "%{getenv:DRAWCRAFT_ROOT}/THIRD_PARTY_NOTICES" "%{buildroot}%{_docdir}/%{name}/THIRD_PARTY_NOTICES"
+install -Dm644 "%{getenv:DRAWCRAFT_ROOT}/ATTRIBUTION.md" "%{buildroot}%{_docdir}/%{name}/ATTRIBUTION.md"
 
 %post
 if [ -x /usr/bin/gtk-update-icon-cache ]; then
@@ -65,8 +66,12 @@ fi
 %license %{_licensedir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}/README.md
 %doc %{_docdir}/%{name}/THIRD_PARTY_NOTICES
+%doc %{_docdir}/%{name}/ATTRIBUTION.md
 
 %changelog
+* Sun Dec 06 2026 DrawCraft <dev@drawcraft.local> - 0.1.0-3
+- Add panic-free workspace lints, engine/UI unwind guards, GPU fallback sentinel, and persistent crash logging
+
 * Sat Dec 05 2026 DrawCraft <dev@drawcraft.local> - 0.1.0-2
 - Bundle drawcraft-cli with headless engine, MCP server, and --control protocol support
 
