@@ -14,7 +14,13 @@ use crate::text::{
 pub const FILE_TYPE: &str = "excalidraw";
 pub const DRAWCRAFT_FILE_TYPE: &str = "drawcraft";
 pub const FORMAT_VERSION: i64 = 2;
+pub const MIN_FORMAT_VERSION: i64 = 1;
 pub const EXPORT_SOURCE: &str = "drawcraft";
+
+/// Hostile-input safety limits for untrusted `.drawcraft` / `.excalidraw` payloads.
+pub const MAX_SCENE_JSON_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_SCENE_ELEMENTS: usize = 100_000;
+pub const MAX_POINTS_PER_ELEMENT: usize = 250_000;
 
 #[derive(Error, Debug)]
 pub enum IoError {
@@ -22,6 +28,10 @@ pub enum IoError {
     Json(#[from] serde_json::Error),
     #[error("unsupported file type: {0}")]
     UnsupportedType(String),
+    #[error("unsupported scene version: {0}")]
+    UnsupportedVersion(i64),
+    #[error("input exceeds safety limit: {0}")]
+    InputTooLarge(String),
     #[error("missing or invalid elements array")]
     InvalidElements,
 }
@@ -72,8 +82,23 @@ pub struct LoadedScene {
     pub files: HashMap<String, BinaryFileData>,
 }
 
-/// Apply `restore_element` normalization defaults.
+fn finite_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        fallback
+    }
+}
+
+/// Apply `restore_element` normalization defaults and sanitize non-finite numbers.
 pub fn restore_element(mut el: Element) -> Element {
+    el.x = finite_or(el.x, 0.0);
+    el.y = finite_or(el.y, 0.0);
+    el.width = finite_or(el.width, 0.0).max(0.0);
+    el.height = finite_or(el.height, 0.0).max(0.0);
+    el.angle = finite_or(el.angle, 0.0);
+    el.opacity = el.opacity.min(100);
+    el.stroke_width = finite_or(el.stroke_width, 2.0);
     if el.version == 0 {
         el.version = 1;
     }
@@ -89,7 +114,7 @@ pub fn restore_element(mut el: Element) -> Element {
     if el.opacity == 0 {
         el.opacity = 100;
     }
-    if el.stroke_width == 0.0 {
+    if el.stroke_width <= 0.0 {
         el.stroke_width = 2.0;
     }
     if el.kind == "draw" {
@@ -97,14 +122,19 @@ pub fn restore_element(mut el: Element) -> Element {
     }
     if el.is_linear() || el.is_freedraw() {
         if let Some(points) = &el.points {
-            if !points.is_empty() {
+            let clean_points: Vec<[f64; 2]> = points
+                .iter()
+                .take(MAX_POINTS_PER_ELEMENT)
+                .map(|p| [finite_or(p[0], 0.0), finite_or(p[1], 0.0)])
+                .collect();
+            if !clean_points.is_empty() {
                 let mut min_x = f64::INFINITY;
                 let mut min_y = f64::INFINITY;
-                for p in points {
+                for p in &clean_points {
                     min_x = min_x.min(p[0]);
                     min_y = min_y.min(p[1]);
                 }
-                let normalized: Vec<[f64; 2]> = points
+                let normalized: Vec<[f64; 2]> = clean_points
                     .iter()
                     .map(|p| [p[0] - min_x, p[1] - min_y])
                     .collect();
@@ -143,8 +173,15 @@ pub fn restore_element(mut el: Element) -> Element {
     el
 }
 
-/// Parse `.drawcraft` or legacy `.excalidraw` JSON v2 (or a bare elements JSON array).
+/// Parse `.drawcraft` or legacy `.excalidraw` JSON v1/v2 (or a bare elements JSON array)
+/// with bounded allocation and version checks for hostile inputs.
 pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
+    if json.len() > MAX_SCENE_JSON_BYTES {
+        return Err(IoError::InputTooLarge(format!(
+            "scene payload exceeds {} bytes",
+            MAX_SCENE_JSON_BYTES
+        )));
+    }
     let value: serde_json::Value = serde_json::from_str(json)?;
     let (elements_val, app_state_val, files_val) = if value.is_array() {
         (value, None, None)
@@ -152,6 +189,11 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
         if let Some(kind) = value.get("type").and_then(|v| v.as_str()) {
             if !kind.is_empty() && kind != FILE_TYPE && kind != DRAWCRAFT_FILE_TYPE {
                 return Err(IoError::UnsupportedType(kind.to_string()));
+            }
+        }
+        if let Some(ver) = value.get("version").and_then(|v| v.as_i64()) {
+            if !(MIN_FORMAT_VERSION..=FORMAT_VERSION).contains(&ver) {
+                return Err(IoError::UnsupportedVersion(ver));
             }
         }
         (
@@ -168,6 +210,12 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
         return Err(IoError::InvalidElements);
     }
     let raw_items = elements_val.as_array().ok_or(IoError::InvalidElements)?;
+    if raw_items.len() > MAX_SCENE_ELEMENTS {
+        return Err(IoError::InputTooLarge(format!(
+            "scene exceeds {} elements",
+            MAX_SCENE_ELEMENTS
+        )));
+    }
     let mut elements = Vec::with_capacity(raw_items.len());
     for raw_val in raw_items {
         let missing_end_arrowhead = raw_val
@@ -261,5 +309,28 @@ mod tests {
 
         let legacy_excalidraw = r#"{"type":"excalidraw","version":2,"elements":[]}"#;
         assert!(parse_scene(legacy_excalidraw).is_ok());
+    }
+
+    #[test]
+    fn migrates_v1_scene_rejects_future_version_and_bounds_inputs() {
+        let v1 = r##"{"type":"excalidraw","version":1,"elements":[{"id":"e1","type":"draw","x":10,"y":20,"width":0,"height":0,"strokeWidth":0,"points":[[5,5],[15,25]]}]}"##;
+        let loaded = parse_scene(v1).expect("v1 scene migrates cleanly");
+        assert_eq!(loaded.elements.len(), 1);
+        assert_eq!(loaded.elements[0].kind, "freedraw");
+        assert_eq!(loaded.elements[0].stroke_width, 2.0);
+        assert_eq!(loaded.elements[0].x, 15.0);
+        assert_eq!(loaded.elements[0].y, 25.0);
+
+        let future = r#"{"type":"drawcraft","version":999,"elements":[]}"#;
+        assert!(matches!(
+            parse_scene(future),
+            Err(IoError::UnsupportedVersion(999))
+        ));
+
+        let wrong_type = r#"{"type":"unknown_app","version":2,"elements":[]}"#;
+        assert!(matches!(
+            parse_scene(wrong_type),
+            Err(IoError::UnsupportedType(_))
+        ));
     }
 }

@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 use crate::bounds::get_common_bounds;
 use crate::duplicate::{duplicate_elements, translate_elements};
 use crate::element::Element;
-use crate::io::IoError;
+use crate::io::{restore_element, IoError, MAX_SCENE_JSON_BYTES};
 
 pub const DRAWCRAFT_LIBRARY_TYPE: &str = "drawcraftlib";
 pub const LEGACY_LIBRARY_TYPE: &str = "excalidrawlib";
 pub const DRAWCRAFT_LIBRARY_VERSION: i64 = 2;
+pub const MAX_LIBRARY_ITEMS: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +63,12 @@ struct SerializedLibraryDoc<'a> {
 }
 
 pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
+    if json.len() > MAX_SCENE_JSON_BYTES {
+        return Err(IoError::InputTooLarge(format!(
+            "library payload exceeds {} bytes",
+            MAX_SCENE_JSON_BYTES
+        )));
+    }
     let doc: RawLibraryDoc = serde_json::from_str(json)?;
     if doc.kind != DRAWCRAFT_LIBRARY_TYPE && doc.kind != LEGACY_LIBRARY_TYPE {
         return Err(IoError::UnsupportedType(doc.kind));
@@ -69,8 +76,19 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
     let mut items = Vec::new();
     match doc.version {
         1 => {
-            for (idx, group) in doc.library.unwrap_or_default().into_iter().enumerate() {
-                let elements: Vec<Element> = group.into_iter().filter(|e| !e.is_deleted).collect();
+            let groups = doc.library.unwrap_or_default();
+            if groups.len() > MAX_LIBRARY_ITEMS {
+                return Err(IoError::InputTooLarge(format!(
+                    "library exceeds {} items",
+                    MAX_LIBRARY_ITEMS
+                )));
+            }
+            for (idx, group) in groups.into_iter().enumerate() {
+                let elements: Vec<Element> = group
+                    .into_iter()
+                    .filter(|e| !e.is_deleted)
+                    .map(restore_element)
+                    .collect();
                 if !elements.is_empty() {
                     items.push(LibraryItem {
                         id: format!("lib-v1-{idx}-{}", elements[0].id),
@@ -83,15 +101,22 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
             }
         }
         2 => {
-            for (idx, entry) in doc
-                .library_items
-                .unwrap_or_default()
-                .into_iter()
-                .enumerate()
-            {
+            let raw_entries = doc.library_items.unwrap_or_default();
+            if raw_entries.len() > MAX_LIBRARY_ITEMS {
+                return Err(IoError::InputTooLarge(format!(
+                    "library exceeds {} items",
+                    MAX_LIBRARY_ITEMS
+                )));
+            }
+            for (idx, entry) in raw_entries.into_iter().enumerate() {
                 match entry {
                     RawLibraryItemEntry::V2(mut item) => {
-                        item.elements.retain(|e| !e.is_deleted);
+                        item.elements = item
+                            .elements
+                            .into_iter()
+                            .filter(|e| !e.is_deleted)
+                            .map(restore_element)
+                            .collect();
                         if !item.elements.is_empty() {
                             if item.id.is_empty() {
                                 item.id = format!("lib-v2-{idx}-{}", item.elements[0].id);
@@ -100,8 +125,11 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
                         }
                     }
                     RawLibraryItemEntry::V1Elements(els) => {
-                        let elements: Vec<Element> =
-                            els.into_iter().filter(|e| !e.is_deleted).collect();
+                        let elements: Vec<Element> = els
+                            .into_iter()
+                            .filter(|e| !e.is_deleted)
+                            .map(restore_element)
+                            .collect();
                         if !elements.is_empty() {
                             items.push(LibraryItem {
                                 id: format!("lib-v2-{idx}-{}", elements[0].id),
@@ -115,7 +143,7 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
                 }
             }
         }
-        v => return Err(IoError::UnsupportedType(format!("drawcraftlib v{v}"))),
+        v => return Err(IoError::UnsupportedVersion(v)),
     }
     Ok(items)
 }
