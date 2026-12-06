@@ -16,7 +16,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
 
 use crate::icons::{icon_tile_button, seg_button, IconCache, IconId};
 use crate::interaction::{EditorController, Tool};
-use crate::theme::{ThemePalette, UiMetrics};
+use crate::theme::{CHIP_CORNER_RADIUS, RADIUS_PANEL, ThemePalette, UiMetrics};
 
 pub struct LibraryUiAction {
     pub open_library: bool,
@@ -435,13 +435,7 @@ fn render_color_popover(
                         .strong()
                         .color(t.text),
                 );
-                egui::Frame {
-                    inner_margin: Margin::symmetric(10, 6),
-                    corner_radius: CornerRadius::same(8),
-                    fill: t.island_alt,
-                    stroke: Stroke::new(1.0_f32, t.border),
-                    ..Default::default()
-                }
+                t.input_frame(Margin::symmetric(10, 6), t.island_alt)
                 .show(ui, |ui| {
                     ui.set_width(194.0);
                     ui.horizontal(|ui| {
@@ -565,18 +559,18 @@ fn stroke_width_tile(
     };
     let fg = if active { t.primary } else { t.btn_text };
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(7), bg);
+    painter.rect_filled(rect, CornerRadius::same(CHIP_CORNER_RADIUS), bg);
     if active {
         painter.rect_stroke(
             rect,
-            CornerRadius::same(7),
+            CornerRadius::same(CHIP_CORNER_RADIUS),
             Stroke::new(1.0_f32, t.selected_outline),
             egui::StrokeKind::Inside,
         );
     } else if resp.hovered() {
         painter.rect_stroke(
             rect,
-            CornerRadius::same(7),
+            CornerRadius::same(CHIP_CORNER_RADIUS),
             Stroke::new(1.0_f32, t.hover_outline),
             egui::StrokeKind::Inside,
         );
@@ -717,7 +711,7 @@ pub fn render_properties_panel(
         .fixed_pos([16.0, panel_y])
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
-            t.island_frame(10, Margin::symmetric(pad_x, pad_y))
+            t.island_frame(RADIUS_PANEL, Margin::symmetric(pad_x, pad_y))
                 .show(ui, |ui| {
                     ui.set_width(panel_w);
                     ui.spacing_mut().item_spacing.y = gap_y;

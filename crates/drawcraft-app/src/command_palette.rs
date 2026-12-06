@@ -591,7 +591,7 @@ fn matches_query(cmd: &PaletteCommand, q: &str) -> bool {
 fn draw_keycap_pill(ui: &mut egui::Ui, t: &ThemePalette, text: &str) {
     egui::Frame {
         inner_margin: Margin::symmetric(6, 2),
-        corner_radius: CornerRadius::same(4),
+        corner_radius: CornerRadius::same(crate::theme::RADIUS_KEYCAP),
         fill: t.primary_soft,
         ..Default::default()
     }

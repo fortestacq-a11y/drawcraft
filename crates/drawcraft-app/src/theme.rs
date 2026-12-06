@@ -228,7 +228,7 @@ impl ThemePalette {
     pub fn modal_frame(&self, margin: Margin) -> egui::Frame {
         egui::Frame {
             inner_margin: margin,
-            corner_radius: CornerRadius::same(12),
+            corner_radius: CornerRadius::same(RADIUS_MODAL),
             fill: self.island,
             stroke: Stroke::new(1.0_f32, self.border),
             shadow: Shadow {
@@ -237,6 +237,19 @@ impl ThemePalette {
                 spread: 0,
                 color: self.shadow_color,
             },
+            ..Default::default()
+        }
+    }
+
+    /// Shared text-input surface (hex field, preview well, palette search):
+    /// `island_alt` fill (or caller-supplied), 1px `border`, radius 8.
+    /// Extracted verbatim from the existing hand-built input frames.
+    pub fn input_frame(&self, margin: Margin, fill: Color32) -> egui::Frame {
+        egui::Frame {
+            inner_margin: margin,
+            corner_radius: CornerRadius::same(RADIUS_INPUT),
+            fill,
+            stroke: Stroke::new(1.0_f32, self.border),
             ..Default::default()
         }
     }
@@ -253,7 +266,7 @@ impl ThemePalette {
         visuals.extreme_bg_color = self.island_alt;
         visuals.faint_bg_color = self.btn_bg;
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
-        visuals.window_corner_radius = CornerRadius::same(10);
+        visuals.window_corner_radius = CornerRadius::same(RADIUS_PANEL);
         visuals.window_shadow = self.island_shadow();
         visuals.popup_shadow = self.island_shadow();
         visuals.selection.bg_fill = self.primary;
@@ -263,25 +276,25 @@ impl ThemePalette {
         visuals.widgets.noninteractive.bg_fill = self.island;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text);
-        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
+        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(RADIUS_WIDGET_FLAT);
 
         visuals.widgets.inactive.bg_fill = self.btn_bg;
         visuals.widgets.inactive.weak_bg_fill = self.btn_bg;
         visuals.widgets.inactive.bg_stroke = Stroke::NONE;
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.btn_text);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(RADIUS_WIDGET);
 
         visuals.widgets.hovered.bg_fill = self.btn_hover;
         visuals.widgets.hovered.weak_bg_fill = self.btn_hover;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.hover_outline);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, self.text);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(RADIUS_WIDGET);
 
         visuals.widgets.active.bg_fill = self.primary_soft;
         visuals.widgets.active.weak_bg_fill = self.primary_soft;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.selected_outline);
         visuals.widgets.active.fg_stroke = Stroke::new(1.2_f32, self.primary);
-        visuals.widgets.active.corner_radius = CornerRadius::same(7);
+        visuals.widgets.active.corner_radius = CornerRadius::same(RADIUS_WIDGET);
 
         ctx.set_visuals(visuals);
     }
@@ -292,6 +305,14 @@ pub const UI_SCALE: f32 = 1.40;
 pub const TITLE_BAR_HEIGHT: f32 = 36.0;
 pub const CLUSTER_CORNER_RADIUS: u8 = 10;
 pub const CHIP_CORNER_RADIUS: u8 = 7;
+/// Radius tokens (see DESIGN_SYSTEM.md §4). Values extracted verbatim from
+/// existing call sites; referencing them does not change any visuals.
+pub const RADIUS_PANEL: u8 = CLUSTER_CORNER_RADIUS;
+pub const RADIUS_MODAL: u8 = 12;
+pub const RADIUS_INPUT: u8 = 8;
+pub const RADIUS_KEYCAP: u8 = 4;
+pub const RADIUS_WIDGET: u8 = 7;
+pub const RADIUS_WIDGET_FLAT: u8 = 6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct UiMetrics {

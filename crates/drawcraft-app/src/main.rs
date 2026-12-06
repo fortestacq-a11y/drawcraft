@@ -28,7 +28,9 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
 use icons::{icon_tile_button, seg_button, tool_dock_button, IconCache, IconId};
 use interaction::{now_ms, EditorController, Interaction, Tool};
 use panels::{ColorPickerState, ColorTarget, LibraryPanelState};
-use theme::{ThemePalette, UiMetrics, TITLE_BAR_HEIGHT};
+use theme::{
+    ThemePalette, UiMetrics, RADIUS_KEYCAP, RADIUS_PANEL, TITLE_BAR_HEIGHT,
+};
 
 const SAMPLE_SCENE_JSON: &str = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
 const APP_ICON_256_PNG: &[u8] = include_bytes!("../assets/app_icon_256.png");
@@ -2292,7 +2294,7 @@ impl DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette.island_frame(10, Margin::same(5)).show(ui, |ui| {
+                palette.island_frame(RADIUS_PANEL, Margin::same(5)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         if icon_tile_button(
@@ -2376,7 +2378,7 @@ impl DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [history_x, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette.island_frame(10, Margin::same(5)).show(ui, |ui| {
+                palette.island_frame(RADIUS_PANEL, Margin::same(5)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         ui.add_enabled_ui(self.ctrl.history.can_undo(), |ui| {
@@ -2423,7 +2425,7 @@ impl DrawCraftDesktopApp {
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 palette
-                    .island_frame(10, Margin::symmetric(12, 6))
+                    .island_frame(RADIUS_PANEL, Margin::symmetric(12, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
@@ -2569,7 +2571,7 @@ impl DrawCraftDesktopApp {
                     ])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
-                        palette.island_frame(4, Margin::same(2)).show(ui, |ui| {
+                        palette.island_frame(RADIUS_KEYCAP, Margin::same(2)).show(ui, |ui| {
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut buf).desired_width(
                                     (frame.width as f32 * self.ctrl.scene.camera.zoom as f32)
@@ -2691,13 +2693,7 @@ impl DrawCraftDesktopApp {
                                 );
                             });
 
-                            egui::Frame {
-                                inner_margin: Margin::same(4),
-                                corner_radius: CornerRadius::same(8),
-                                fill: palette.island_alt,
-                                stroke: Stroke::new(1.0_f32, palette.border),
-                                ..Default::default()
-                            }
+                            palette.input_frame(Margin::same(4), palette.island_alt)
                             .show(ui, |ui| {
                                 let (pr, _) = ui
                                     .allocate_exact_size(egui::vec2(370.0, 120.0), Sense::hover());
@@ -2895,7 +2891,7 @@ impl DrawCraftDesktopApp {
                                         |ui| {
                                             egui::Frame {
                                                 inner_margin: Margin::symmetric(6, 2),
-                                                corner_radius: CornerRadius::same(4),
+                                                corner_radius: CornerRadius::same(RADIUS_KEYCAP),
                                                 fill: palette.primary_soft,
                                                 ..Default::default()
                                             }
