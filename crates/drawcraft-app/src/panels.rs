@@ -18,7 +18,7 @@ use crate::icons::{icon_tile_button, paint_chip_chrome, seg_button, IconCache, I
 use crate::interaction::{EditorController, Tool};
 use crate::theme::{
     ThemePalette, UiMetrics, BORDER_WIDTH, CHIP_CORNER_RADIUS, FONT_BODY, FONT_CAPTION,
-    FONT_HEADING, RADIUS_INPUT, RADIUS_PANEL, RADIUS_WIDGET,
+    FONT_HEADING, FONT_KEYCAP, RADIUS_INPUT, RADIUS_KEYCAP, RADIUS_PANEL, RADIUS_WIDGET,
 };
 
 pub type LibraryThumbCache = HashMap<(String, bool, u32), Option<egui::TextureHandle>>;
@@ -670,12 +670,56 @@ pub fn render_properties_panel(
         None
     };
 
+    let selected_linear: Vec<&drawcraft_core::Element> = sel_snapshot
+        .iter()
+        .filter(|e| e.is_linear())
+        .collect();
+    let show_linear = ctrl.active_tool == Tool::Arrow
+        || ctrl.active_tool == Tool::Line
+        || !selected_linear.is_empty();
+    let linear_has_arrow = ctrl.active_tool == Tool::Arrow
+        || selected_linear.iter().any(|e| e.is_arrow());
+    let single_arrow_label_id = if sel_snapshot.len() == 1
+        && sel_snapshot[0].is_arrow()
+        && drawcraft_core::is_valid_text_container(&sel_snapshot[0])
+    {
+        Some(sel_snapshot[0].id.clone())
+    } else {
+        None
+    };
+    let eff_linear_style = if let Some(el) = selected_linear.first() {
+        if el.is_elbow_arrow() {
+            "elbow"
+        } else if el.roundness.is_some() {
+            "curved"
+        } else {
+            "sharp"
+        }
+    } else if ctrl.active_tool == Tool::Arrow && ctrl.default_arrow_elbowed {
+        "elbow"
+    } else if !ctrl.current_roundness_sharp {
+        "curved"
+    } else {
+        "sharp"
+    };
+    let eff_start_ah = selected_linear
+        .first()
+        .map(|e| e.start_arrowhead.clone())
+        .unwrap_or_else(|| ctrl.default_start_arrowhead.clone());
+    let eff_end_ah = selected_linear
+        .first()
+        .map(|e| e.end_arrowhead.clone())
+        .unwrap_or_else(|| ctrl.default_end_arrowhead.clone());
+
     // Scale Props cleanly ~1.4x on spacious screens while fitting vertically on smaller windows with zero scrollbar
     let panel_y = metrics.panel_top;
     let avail_h = (ctx.available_rect().bottom() - panel_y - 72.0).max(200.0);
     let mut base_est_h = 450.0_f32;
     if selected_frame.is_some() {
         base_est_h += 76.0;
+    }
+    if show_linear {
+        base_est_h += if linear_has_arrow { 170.0 } else { 52.0 };
     }
     if show_text {
         base_est_h += 148.0;
@@ -704,6 +748,7 @@ pub fn render_properties_panel(
     let col3_w = ((panel_w - gap_x * 2.0) / 3.0).floor();
     let col2_w = ((panel_w - gap_x) / 2.0).floor();
     let col4_w = ((panel_w - gap_x * 3.0) / 4.0).floor();
+    let col6_w = ((panel_w - gap_x * 5.0) / 6.0).floor();
 
     let mut stroke_row_y = panel_y;
     let mut bg_row_y = panel_y + 62.0;
@@ -922,6 +967,181 @@ pub fn render_properties_panel(
                         .changed()
                     {
                         ctrl.update_selected_opacity(op as i64);
+                    }
+
+                    if show_linear {
+                        section_label_sized(
+                            ui,
+                            t,
+                            if linear_has_arrow {
+                                "Arrow type"
+                            } else {
+                                "Line type"
+                            },
+                            lbl_sz,
+                        );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap_x;
+                            let type_w = if linear_has_arrow { col3_w } else { col2_w };
+                            for (style_id, icon, tip) in [
+                                ("sharp", IconId::ArrowSharp, "Sharp"),
+                                ("curved", IconId::ArrowCurved, "Curved"),
+                            ] {
+                                if icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    icon,
+                                    eff_linear_style == style_id,
+                                    egui::vec2(type_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text(tip)
+                                .clicked()
+                                {
+                                    ctrl.set_linear_style(style_id);
+                                }
+                            }
+                            if linear_has_arrow
+                                && icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    IconId::ArrowElbow,
+                                    eff_linear_style == "elbow",
+                                    egui::vec2(type_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text("Elbow")
+                                .clicked()
+                            {
+                                ctrl.set_linear_style("elbow");
+                            }
+                        });
+
+                        if linear_has_arrow {
+                            section_label_sized(ui, t, "Start arrowhead", lbl_sz);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap_x;
+                                for (head, icon, tip) in [
+                                    (None, IconId::HeadNone, "None"),
+                                    (Some("arrow"), IconId::HeadArrowStart, "Arrow"),
+                                    (Some("triangle"), IconId::HeadTriangleStart, "Triangle"),
+                                    (Some("bar"), IconId::HeadBarStart, "Bar"),
+                                    (Some("circle"), IconId::HeadCircleStart, "Circle"),
+                                    (Some("diamond"), IconId::HeadDiamondStart, "Diamond"),
+                                ] {
+                                    if icon_tile_button(
+                                        ui,
+                                        icons,
+                                        t,
+                                        icon,
+                                        eff_start_ah.as_deref() == head,
+                                        egui::vec2(col6_w, small_btn_h),
+                                        (icon_sz * 0.9).clamp(11.0, 18.0),
+                                        false,
+                                    )
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                    {
+                                        ctrl.set_arrowhead(true, head);
+                                    }
+                                }
+                            });
+
+                            section_label_sized(ui, t, "End arrowhead", lbl_sz);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap_x;
+                                for (head, icon, tip) in [
+                                    (None, IconId::HeadNone, "None"),
+                                    (Some("arrow"), IconId::HeadArrowEnd, "Arrow"),
+                                    (Some("triangle"), IconId::HeadTriangleEnd, "Triangle"),
+                                    (Some("bar"), IconId::HeadBarEnd, "Bar"),
+                                    (Some("circle"), IconId::HeadCircleEnd, "Circle"),
+                                    (Some("diamond"), IconId::HeadDiamondEnd, "Diamond"),
+                                ] {
+                                    if icon_tile_button(
+                                        ui,
+                                        icons,
+                                        t,
+                                        icon,
+                                        eff_end_ah.as_deref() == head,
+                                        egui::vec2(col6_w, small_btn_h),
+                                        (icon_sz * 0.9).clamp(11.0, 18.0),
+                                        false,
+                                    )
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                    {
+                                        ctrl.set_arrowhead(false, head);
+                                    }
+                                }
+                            });
+                        }
+
+                        if let Some(cid) = &single_arrow_label_id {
+                            let (lbl_rect, lbl_resp) =
+                                ui.allocate_exact_size(egui::vec2(panel_w, small_btn_h), Sense::click());
+                            let fg = paint_chip_chrome(
+                                ui,
+                                lbl_rect,
+                                &lbl_resp,
+                                t,
+                                RADIUS_WIDGET,
+                                false,
+                                false,
+                                false,
+                            );
+                            let btn_font = (small_btn_h * 0.38).clamp(10.5, FONT_BODY);
+                            ui.painter().text(
+                                egui::pos2(lbl_rect.left() + 10.0, lbl_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Label",
+                                FontId::proportional(btn_font),
+                                fg,
+                            );
+                            let hint_galley = ui.painter().layout_no_wrap(
+                                "Enter".to_string(),
+                                FontId::proportional((FONT_KEYCAP * scale).clamp(8.5, FONT_KEYCAP)),
+                                t.muted,
+                            );
+                            let chip_w = hint_galley.size().x + 10.0;
+                            let chip_h = (small_btn_h * 0.68).clamp(14.0, 19.0);
+                            let chip_rect = egui::Rect::from_min_size(
+                                egui::pos2(
+                                    lbl_rect.right() - 6.0 - chip_w,
+                                    lbl_rect.center().y - chip_h * 0.5,
+                                ),
+                                egui::vec2(chip_w, chip_h),
+                            );
+                            ui.painter().rect_filled(
+                                chip_rect,
+                                CornerRadius::same(RADIUS_KEYCAP),
+                                t.island,
+                            );
+                            ui.painter().rect_stroke(
+                                chip_rect,
+                                CornerRadius::same(RADIUS_KEYCAP),
+                                Stroke::new(BORDER_WIDTH, t.border),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().galley(
+                                egui::pos2(
+                                    chip_rect.center().x - hint_galley.size().x * 0.5,
+                                    chip_rect.center().y - hint_galley.size().y * 0.5,
+                                ),
+                                hint_galley,
+                                t.muted,
+                            );
+                            if lbl_resp
+                                .on_hover_text("Add or edit label (Enter)")
+                                .clicked()
+                            {
+                                ctrl.open_bound_text_editor_for_container(cid);
+                            }
+                        }
                     }
 
                     if show_text {

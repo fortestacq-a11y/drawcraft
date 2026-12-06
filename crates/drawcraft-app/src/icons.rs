@@ -70,6 +70,20 @@ pub enum IconId {
     Eyedropper,
     ArrowUp,
     ArrowDown,
+    ArrowSharp,
+    ArrowCurved,
+    ArrowElbow,
+    HeadNone,
+    HeadArrowStart,
+    HeadArrowEnd,
+    HeadTriangleStart,
+    HeadTriangleEnd,
+    HeadBarStart,
+    HeadBarEnd,
+    HeadCircleStart,
+    HeadCircleEnd,
+    HeadDiamondStart,
+    HeadDiamondEnd,
 }
 
 #[allow(dead_code)]
@@ -133,6 +147,20 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::Eyedropper,
     IconId::ArrowUp,
     IconId::ArrowDown,
+    IconId::ArrowSharp,
+    IconId::ArrowCurved,
+    IconId::ArrowElbow,
+    IconId::HeadNone,
+    IconId::HeadArrowStart,
+    IconId::HeadArrowEnd,
+    IconId::HeadTriangleStart,
+    IconId::HeadTriangleEnd,
+    IconId::HeadBarStart,
+    IconId::HeadBarEnd,
+    IconId::HeadCircleStart,
+    IconId::HeadCircleEnd,
+    IconId::HeadDiamondStart,
+    IconId::HeadDiamondEnd,
 ];
 
 struct PathLayer {
@@ -1038,6 +1066,227 @@ const fn icon_def(id: IconId) -> IconDef {
                     rotate_deg: 0.0,
                     default_weight: 1.8,
                     paths: &[PathLayer::stroke_only("M12 5V19 M6 13L12 19L18 13")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ArrowSharp => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.75,
+                    paths: &[
+                        PathLayer::stroke_only("M4 18L11 11L13 13L20 6"),
+                        PathLayer::stroke_only("M14.5 6H20V11.5"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ArrowCurved => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.75,
+                    paths: &[
+                        PathLayer::stroke_only("M4 18C7 8 15 16 19.5 6.5"),
+                        PathLayer::stroke_only("M14.5 6.5H19.5V11.5"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        ArrowElbow => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.75,
+                    paths: &[
+                        PathLayer::stroke_only("M4 17H11.5V7H19.5"),
+                        PathLayer::stroke_only("M15.5 3.5L19.5 7L15.5 10.5"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadNone => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[PathLayer::stroke_only("M4 12H20")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadArrowStart => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[
+                        PathLayer::stroke_only("M5 12H20"),
+                        PathLayer::stroke_only("M11 7L5 12L11 17"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadArrowEnd => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[
+                        PathLayer::stroke_only("M4 12H19"),
+                        PathLayer::stroke_only("M13 7L19 12L13 17"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadTriangleStart => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M11 12H20"),
+                        PathLayer::filled_and_stroked("M5 12L12 7.5V16.5Z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadTriangleEnd => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M4 12H13"),
+                        PathLayer::filled_and_stroked("M19 12L12 7.5V16.5Z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadBarStart => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[
+                        PathLayer::stroke_only("M6.5 6.5V17.5"),
+                        PathLayer::stroke_only("M6.5 12H20"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadBarEnd => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.8,
+                    paths: &[
+                        PathLayer::stroke_only("M4 12H17.5"),
+                        PathLayer::stroke_only("M17.5 6.5V17.5"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadCircleStart => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M11.5 12H20"),
+                        PathLayer::filled_and_stroked("M8 8.5A3.5 3.5 0 1 0 8 15.5A3.5 3.5 0 1 0 8 8.5Z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadCircleEnd => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M4 12H12.5"),
+                        PathLayer::filled_and_stroked("M16 8.5A3.5 3.5 0 1 0 16 15.5A3.5 3.5 0 1 0 16 8.5Z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadDiamondStart => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M13 12H20"),
+                        PathLayer::filled_and_stroked("M4.5 12L8.75 8L13 12L8.75 16Z"),
+                    ],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
+            }
+        }
+        HeadDiamondEnd => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.7,
+                    paths: &[
+                        PathLayer::stroke_only("M4 12H11"),
+                        PathLayer::filled_and_stroked("M19.5 12L15.25 8L11 12L15.25 16Z"),
+                    ],
                     clip_rect: None,
                     clip_paths: &[],
                     extra_rects: &[],

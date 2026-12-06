@@ -240,6 +240,8 @@ pub struct EditorController {
     pub active_tool: Tool,
     pub tool_locked: bool,
     pub default_arrow_elbowed: bool,
+    pub default_start_arrowhead: Option<String>,
+    pub default_end_arrowhead: Option<String>,
     pub current_stroke_color: String,
     pub current_background_color: String,
     pub current_fill_style: FillStyle,
@@ -283,6 +285,8 @@ impl EditorController {
             active_tool: Tool::Selection,
             tool_locked: false,
             default_arrow_elbowed: false,
+            default_start_arrowhead: None,
+            default_end_arrowhead: Some("arrow".to_string()),
             current_stroke_color: COLOR_CHARCOAL_BLACK.to_string(),
             current_background_color: "transparent".to_string(),
             current_fill_style: FillStyle::Solid,
@@ -865,6 +869,65 @@ impl EditorController {
             before_snapshot,
         });
         true
+    }
+
+    pub fn set_linear_style(&mut self, style: &str) {
+        match style {
+            "sharp" => {
+                self.default_arrow_elbowed = false;
+                self.current_roundness_sharp = true;
+            }
+            "curved" => {
+                self.default_arrow_elbowed = false;
+                self.current_roundness_sharp = false;
+            }
+            "elbow" => {
+                self.default_arrow_elbowed = true;
+                self.current_roundness_sharp = true;
+            }
+            _ => {}
+        }
+        self.set_selected_arrow_style(style);
+    }
+
+    pub fn set_arrowhead(&mut self, is_start: bool, arrowhead: Option<&str>) {
+        if self.active_tool == Tool::Arrow
+            || self
+                .scene
+                .selected_elements()
+                .iter()
+                .any(|e| e.is_arrow())
+        {
+            if is_start {
+                self.default_start_arrowhead = arrowhead.map(str::to_string);
+            } else {
+                self.default_end_arrowhead = arrowhead.map(str::to_string);
+            }
+        }
+        let before = HistoryEntry::capture(&self.scene);
+        let now = now_ms();
+        let nonce = self.scene.next_nonce();
+        let selected_ids: Vec<String> = self.scene.selected_element_ids.iter().cloned().collect();
+        let mut changed = false;
+        for el in &mut self.scene.elements {
+            if !el.is_deleted && el.is_arrow() && selected_ids.contains(&el.id) {
+                let slot = if is_start {
+                    &mut el.start_arrowhead
+                } else {
+                    &mut el.end_arrowhead
+                };
+                if slot.as_deref() != arrowhead {
+                    *slot = arrowhead.map(str::to_string);
+                    el.bump_version(nonce, now);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.scene.bump_static_revision();
+            self.history
+                .record_if_changed(before, &HistoryEntry::capture(&self.scene));
+        }
     }
 
     pub fn set_selected_arrow_style(&mut self, style: &str) {
@@ -1905,8 +1968,13 @@ impl EditorController {
                     seed: random_seed(),
                     elbowed: if elbowed { Some(true) } else { None },
                     points: Some(vec![[0.0, 0.0], [0.0, 0.0]]),
+                    start_arrowhead: if is_arrow {
+                        self.default_start_arrowhead.clone()
+                    } else {
+                        None
+                    },
                     end_arrowhead: if is_arrow {
-                        Some("arrow".to_string())
+                        self.default_end_arrowhead.clone()
                     } else {
                         None
                     },
@@ -2122,10 +2190,6 @@ impl EditorController {
                 }
             } else if is_valid_text_container(&el) {
                 self.open_bound_text_editor_for_container(&el.id);
-            } else if el.is_linear() && !el.is_elbow_arrow() {
-                self.scene.clear_selection();
-                self.scene.selected_element_ids.insert(el.id.clone());
-                self.editing_linear_id = Some(el.id);
             }
         }
     }

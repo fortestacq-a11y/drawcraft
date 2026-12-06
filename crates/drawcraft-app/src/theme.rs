@@ -11,6 +11,7 @@ pub struct ThemePalette {
     pub text: Color32,
     pub muted: Color32,
     /// Low-contrast color for subtle keybinding badges inside tool chips.
+    #[allow(dead_code)]
     pub hint_text: Color32,
     pub primary: Color32,
     pub primary_soft: Color32,
