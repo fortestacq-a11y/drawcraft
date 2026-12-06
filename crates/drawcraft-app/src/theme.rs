@@ -367,6 +367,7 @@ pub const RADIUS_WIDGET_FLAT: u8 = 6;
 
 /// Shared typography tokens so popups, menus, and panels use consistent sizes.
 pub const FONT_TITLE: f32 = 16.0;
+#[allow(dead_code)]
 pub const FONT_SUBTITLE: f32 = 15.0;
 pub const FONT_HEADING: f32 = 13.5;
 pub const FONT_BODY: f32 = 12.5;
@@ -379,7 +380,6 @@ pub struct UiMetrics {
     pub island_top: f32,
     pub panel_top: f32,
     pub cluster: FloatingClusterStyle,
-    pub top_icon_size: f32,
     pub bottom_btn_h: f32,
 }
 
@@ -413,7 +413,6 @@ impl UiMetrics {
             island_top,
             panel_top: island_top + top_row_h + 10.0,
             cluster,
-            top_icon_size,
             bottom_btn_h: (30.0 * chrome_scale).round().clamp(24.0, 42.0),
         }
     }

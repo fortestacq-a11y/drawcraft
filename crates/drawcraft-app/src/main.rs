@@ -29,8 +29,8 @@ use icons::{icon_tile_button, paint_chip_chrome, seg_button, tool_dock_button, I
 use interaction::{now_ms, EditorController, Interaction, Tool};
 use panels::{ColorPickerState, ColorTarget, LibraryPanelState, LibraryThumbCache};
 use theme::{
-    ThemePalette, UiMetrics, BORDER_WIDTH, FONT_BODY, FONT_CAPTION, FONT_KEYCAP, FONT_SUBTITLE,
-    FONT_TITLE, RADIUS_KEYCAP, RADIUS_PANEL, RADIUS_WIDGET, TITLE_BAR_HEIGHT,
+    ThemePalette, UiMetrics, BORDER_WIDTH, FONT_BODY, FONT_CAPTION, FONT_KEYCAP, FONT_TITLE,
+    RADIUS_KEYCAP, RADIUS_PANEL, RADIUS_WIDGET, TITLE_BAR_HEIGHT,
 };
 
 const SAMPLE_SCENE_JSON: &str = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
@@ -2015,10 +2015,10 @@ impl DrawCraftDesktopApp {
         let canvas_h = canvas_rect.height().max(1.0);
 
         // Top floating chrome: Left cluster, Middle toolbar (single container with dividers), Right cluster
-        let _top_bounds = self.render_top_bars(ctx, &palette, &metrics, canvas_w, canvas_h);
+        let top_bounds = self.render_top_bars(ctx, &palette, &metrics, canvas_w, canvas_h);
         let chrome_s = metrics.chrome_scale;
 
-        // Menu Popover dropdown anchored below Top-Left Menu button
+        // Menu Popover dropdown anchored below Top-Left Menu button, matched to left cluster width & chip chrome
         if self.show_menu_popover {
             enum MenuEntry {
                 PaletteAction(PaletteAction),
@@ -2026,44 +2026,37 @@ impl DrawCraftDesktopApp {
                 OpenAbout,
             }
             let mut close_menu = false;
-            let logo_tex_id = self.app_logo_texture(ctx).id();
-            let menu_pad = (10.0 * chrome_s / 1.40).round().clamp(8.0, 12.0) as i8;
-            let menu_w = (236.0 * chrome_s / 1.40).round().clamp(210.0, 260.0);
-            let row_h = (32.0 * chrome_s / 1.40).round().clamp(26.0, 36.0);
+            let cluster = metrics.cluster;
+            let menu_pad = cluster.padding.left;
+            let item_gap = cluster.chip_gap;
+            let outer_w = top_bounds
+                .left_cluster
+                .width()
+                .max((220.0 * chrome_s).round().clamp(210.0, 300.0));
+            let menu_w = (outer_w - f32::from(menu_pad) * 2.0).max(180.0);
+            let avail_menu_h = (canvas_h - metrics.panel_top - 48.0).max(240.0);
+            let max_row_h =
+                ((avail_menu_h - f32::from(menu_pad) * 2.0 - item_gap * 9.0 - 12.0) / 8.0).floor();
+            let row_h = cluster
+                .chip_height
+                .min(max_row_h)
+                .clamp(26.0, cluster.chip_height);
+            let label_font_sz = (row_h * 0.36).clamp(11.5, 15.0);
+            let keycap_font_sz = (row_h * 0.28).clamp(9.5, 11.5);
+            let icon_sz = cluster.icon_size.min(row_h * 0.56);
+            let icon_center_offset = (row_h * 0.50).round();
+            let label_offset = icon_center_offset + icon_sz * 0.5 + (8.0 * chrome_s / 1.40).round();
+
             egui::Area::new(egui::Id::new("main_menu_popover"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.panel_top])
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    palette
-                        .island_frame(RADIUS_PANEL, Margin::same(menu_pad))
-                        .show(ui, |ui| {
-                            ui.set_width(menu_w);
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                ui.add(egui::Image::new((logo_tex_id, egui::vec2(30.0, 30.0))));
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.label(
-                                        egui::RichText::new("DrawCraft")
-                                            .size(FONT_SUBTITLE)
-                                            .strong()
-                                            .color(palette.text),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new("Pure-Rust Whiteboard")
-                                            .size(FONT_CAPTION)
-                                            .color(palette.muted),
-                                    );
-                                });
-                            });
-                            ui.add_space(2.0);
-                            let (div_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(menu_w, 1.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(div_rect, CornerRadius::ZERO, palette.border);
-                            ui.add_space(2.0);
-                            for (icon, label, sc, entry) in [
+                    palette.cluster_frame(&cluster).show(ui, |ui| {
+                        ui.set_width(menu_w);
+                        ui.spacing_mut().item_spacing.y = item_gap;
+
+                        let groups: [&[(IconId, &str, &str, MenuEntry)]; 3] = [
+                            &[
                                 (
                                     IconId::LoadFolder,
                                     "Open scene...",
@@ -2082,6 +2075,8 @@ impl DrawCraftDesktopApp {
                                     "Ctrl+Shift+E",
                                     MenuEntry::PaletteAction(PaletteAction::OpenExportDialog),
                                 ),
+                            ],
+                            &[
                                 (
                                     IconId::Search,
                                     "Command palette",
@@ -2108,6 +2103,8 @@ impl DrawCraftDesktopApp {
                                     "Shift+Alt+D",
                                     MenuEntry::PaletteAction(PaletteAction::ToggleDarkMode),
                                 ),
+                            ],
+                            &[
                                 (
                                     IconId::Trash,
                                     "Clear canvas",
@@ -2115,7 +2112,22 @@ impl DrawCraftDesktopApp {
                                     MenuEntry::PaletteAction(PaletteAction::ClearCanvas),
                                 ),
                                 (IconId::Help, "About DrawCraft", "", MenuEntry::OpenAbout),
-                            ] {
+                            ],
+                        ];
+
+                        for (group_idx, group) in groups.into_iter().enumerate() {
+                            if group_idx > 0 {
+                                let (div_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(menu_w, BORDER_WIDTH),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    div_rect,
+                                    CornerRadius::ZERO,
+                                    palette.border,
+                                );
+                            }
+                            for (icon, label, sc, entry) in group {
                                 let (rect, resp) =
                                     ui.allocate_exact_size(egui::vec2(menu_w, row_h), Sense::click());
                                 let fg = paint_chip_chrome(
@@ -2126,33 +2138,35 @@ impl DrawCraftDesktopApp {
                                     RADIUS_WIDGET,
                                     false,
                                     false,
-                                    true,
+                                    false,
                                 );
                                 self.icons.draw(
                                     ui,
-                                    icon,
-                                    egui::pos2(rect.left() + 14.0, rect.center().y),
-                                    metrics.top_icon_size,
+                                    *icon,
+                                    egui::pos2(rect.left() + icon_center_offset, rect.center().y),
+                                    icon_sz,
                                     fg,
                                 );
                                 ui.painter().text(
-                                    egui::pos2(rect.left() + 32.0, rect.center().y),
+                                    egui::pos2(rect.left() + label_offset, rect.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    label,
-                                    FontId::proportional(FONT_BODY),
+                                    *label,
+                                    FontId::proportional(label_font_sz),
                                     fg,
                                 );
                                 if !sc.is_empty() {
                                     let galley = ui.painter().layout_no_wrap(
-                                        sc.to_string(),
-                                        FontId::proportional(FONT_KEYCAP),
+                                        (*sc).to_string(),
+                                        FontId::proportional(keycap_font_sz),
                                         palette.muted,
                                     );
-                                    let pill_w = galley.size().x + 10.0;
-                                    let pill_h = 18.0;
+                                    let pill_pad_x = (8.0 * chrome_s / 1.40).round().max(6.0);
+                                    let pill_w = galley.size().x + pill_pad_x;
+                                    let pill_h = (row_h * 0.56).round().clamp(16.0, 22.0);
+                                    let right_inset = (row_h * 0.22).round().max(6.0);
                                     let pill_rect = egui::Rect::from_min_size(
                                         egui::pos2(
-                                            rect.right() - 8.0 - pill_w,
+                                            rect.right() - right_inset - pill_w,
                                             rect.center().y - pill_h * 0.5,
                                         ),
                                         egui::vec2(pill_w, pill_h),
@@ -2160,7 +2174,7 @@ impl DrawCraftDesktopApp {
                                     ui.painter().rect_filled(
                                         pill_rect,
                                         CornerRadius::same(RADIUS_KEYCAP),
-                                        palette.btn_bg,
+                                        palette.island,
                                     );
                                     ui.painter().rect_stroke(
                                         pill_rect,
@@ -2188,13 +2202,14 @@ impl DrawCraftDesktopApp {
                                         }
                                         MenuEntry::PaletteAction(act) => {
                                             self.execute_palette_action(
-                                                ctx, act, canvas_w, canvas_h,
+                                                ctx, *act, canvas_w, canvas_h,
                                             );
                                         }
                                     }
                                 }
                             }
-                        });
+                        }
+                    });
                 });
             if close_menu {
                 self.show_menu_popover = false;

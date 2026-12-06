@@ -1451,9 +1451,11 @@ pub fn render_library_panel(
     let pad_y = (10.0 * h_scale).round().clamp(8.0, 14.0) as i8;
     let inner_w = (panel_outer_w - pad_x as f32 * 2.0).max(180.0);
     let gap_x = (6.0 * h_scale).round().clamp(5.0, 8.0);
-    let gap_y = (6.0 * h_scale).round().clamp(4.0, 8.0);
+    let gap_y = gap_x;
     let lbl_sz = (11.0 * h_scale).clamp(9.5, 15.0);
-    let btn_h = (28.0 * h_scale).round().clamp(22.0, 38.0);
+    let btn_h = (30.0 * h_scale)
+        .round()
+        .clamp(24.0, metrics.cluster.chip_height);
     let max_h = (avail.bottom() - lib_y - 72.0).clamp(240.0, 740.0);
     let target_h = (690.0 * eff_s).min(max_h).max(240.0);
 
@@ -1469,7 +1471,7 @@ pub fn render_library_panel(
 
                     section_label_sized(ui, t, "Library", lbl_sz);
                     render_library_top_bar(
-                        ui, icons, t, state, inner_w, btn_h, gap_x, eff_s, &mut act,
+                        ui, icons, t, state, inner_w, btn_h, gap_x, h_scale, &mut act,
                     );
 
                     let selected_count = ctrl.scene.selected_element_ids.len();
@@ -1621,122 +1623,135 @@ fn render_library_top_bar(
     inner_w: f32,
     btn_h: f32,
     gap: f32,
-    eff_s: f32,
+    h_scale: f32,
     act: &mut LibraryUiAction,
 ) {
-    let open_w = (54.0 * eff_s).round().clamp(44.0, 62.0);
-    let save_w = (52.0 * eff_s).round().clamp(42.0, 60.0);
-    let search_w = (inner_w - open_w - save_w - gap * 2.0).max(96.0);
+    let open_w = (48.0 * h_scale).round().clamp(44.0, 72.0);
+    let save_w = open_w;
+    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(inner_w, btn_h), Sense::hover());
+    let save_rect = egui::Rect::from_min_size(
+        egui::pos2(row_rect.right() - save_w, row_rect.top()),
+        egui::vec2(save_w, btn_h),
+    );
+    let open_rect = egui::Rect::from_min_size(
+        egui::pos2(save_rect.left() - gap - open_w, row_rect.top()),
+        egui::vec2(open_w, btn_h),
+    );
+    let search_rect = egui::Rect::from_min_max(
+        row_rect.min,
+        egui::pos2(
+            (open_rect.left() - gap).max(row_rect.left() + 80.0),
+            row_rect.bottom(),
+        ),
+    );
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        let (search_rect, _) = ui.allocate_exact_size(egui::vec2(search_w, btn_h), Sense::hover());
-        let icon_sz = (14.0 * eff_s).clamp(11.0, 15.0);
-        let pad_x = (10.0 * eff_s).round();
-        let edit_id = ui.id().with("library_search_input");
-        let is_focused = ui.ctx().memory(|m| m.has_focus(edit_id));
-        ui.painter()
-            .rect_filled(search_rect, CornerRadius::same(RADIUS_INPUT), t.island_alt);
-        ui.painter().rect_stroke(
-            search_rect,
-            CornerRadius::same(RADIUS_INPUT),
-            Stroke::new(
-                BORDER_WIDTH,
-                if is_focused {
-                    t.selected_outline
-                } else {
-                    t.border
-                },
+    let icon_sz = (14.0 * (h_scale / 1.15)).clamp(12.0, 16.0);
+    let pad_x = (10.0 * (h_scale / 1.15)).round().clamp(8.0, 12.0);
+    let edit_id = ui.id().with("library_search_input");
+    let is_focused = ui.ctx().memory(|m| m.has_focus(edit_id));
+    ui.painter()
+        .rect_filled(search_rect, CornerRadius::same(RADIUS_INPUT), t.island_alt);
+    ui.painter().rect_stroke(
+        search_rect,
+        CornerRadius::same(RADIUS_INPUT),
+        Stroke::new(
+            BORDER_WIDTH,
+            if is_focused {
+                t.selected_outline
+            } else {
+                t.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    if is_focused {
+        t.paint_focus_ring(ui.painter(), search_rect, RADIUS_INPUT);
+    }
+    icons.draw(
+        ui,
+        IconId::Search,
+        egui::pos2(
+            search_rect.left() + pad_x + icon_sz * 0.5,
+            search_rect.center().y,
+        ),
+        icon_sz,
+        t.muted,
+    );
+
+    let has_query = !state.search_query.is_empty();
+    let clear_w = if has_query {
+        (18.0 * (h_scale / 1.15)).round().clamp(16.0, 22.0)
+    } else {
+        0.0
+    };
+    let edit_left = search_rect.left() + pad_x + icon_sz + (7.0 * (h_scale / 1.15)).round();
+    let edit_right = (search_rect.right() - pad_x * 0.6 - clear_w).max(edit_left + 20.0);
+    let font_sz = (btn_h * 0.36).clamp(11.0, 15.0);
+    let edit_rect = egui::Rect::from_min_max(
+        egui::pos2(edit_left, search_rect.center().y - font_sz * 0.72),
+        egui::pos2(edit_right, search_rect.center().y + font_sz * 0.72),
+    );
+    let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
+    edit_ui.add_sized(
+        edit_rect.size(),
+        egui::TextEdit::singleline(&mut state.search_query)
+            .id(edit_id)
+            .frame(false)
+            .font(FontId::proportional(font_sz))
+            .hint_text(
+                egui::RichText::new("Search library...")
+                    .size(font_sz)
+                    .color(t.muted),
             ),
-            egui::StrokeKind::Inside,
-        );
-        if is_focused {
-            t.paint_focus_ring(ui.painter(), search_rect, RADIUS_INPUT);
-        }
-        icons.draw(
-            ui,
-            IconId::Search,
+    );
+
+    if has_query {
+        let clear_rect = egui::Rect::from_center_size(
             egui::pos2(
-                search_rect.left() + pad_x + icon_sz * 0.5,
+                search_rect.right() - pad_x * 0.6 - clear_w * 0.4,
                 search_rect.center().y,
             ),
-            icon_sz,
-            t.muted,
+            egui::vec2(clear_w, clear_w),
         );
-
-        let has_query = !state.search_query.is_empty();
-        let clear_w = if has_query {
-            (20.0 * eff_s).round()
+        let clear_resp = ui
+            .interact(
+                clear_rect,
+                ui.id().with("library_search_clear"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Clear search");
+        let col = if clear_resp.hovered() {
+            t.text
         } else {
-            0.0
+            t.muted
         };
-        let edit_left = search_rect.left() + pad_x + icon_sz + (7.0 * eff_s);
-        let edit_right = (search_rect.right() - pad_x * 0.6 - clear_w).max(edit_left + 20.0);
-        let font_sz = (FONT_BODY * eff_s).clamp(10.5, FONT_HEADING);
-        let edit_rect = egui::Rect::from_min_max(
-            egui::pos2(edit_left, search_rect.center().y - font_sz * 0.72),
-            egui::pos2(edit_right, search_rect.center().y + font_sz * 0.72),
+        paint_close_glyph(
+            ui.painter(),
+            clear_rect.center(),
+            (3.6 * (h_scale / 1.15)).clamp(3.2, 4.4),
+            Stroke::new(1.4_f32, col),
         );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(edit_rect), |ui| {
-            ui.add_sized(
-                edit_rect.size(),
-                egui::TextEdit::singleline(&mut state.search_query)
-                    .id(edit_id)
-                    .frame(false)
-                    .font(FontId::proportional(font_sz))
-                    .hint_text(
-                        egui::RichText::new("Search library...")
-                            .size(font_sz)
-                            .color(t.muted),
-                    ),
-            );
-        });
+        if clear_resp.clicked() {
+            state.search_query.clear();
+        }
+    }
 
-        if has_query {
-            let clear_rect = egui::Rect::from_center_size(
-                egui::pos2(
-                    search_rect.right() - pad_x * 0.6 - clear_w * 0.4,
-                    search_rect.center().y,
-                ),
-                egui::vec2(clear_w, clear_w),
-            );
-            let clear_resp = ui
-                .interact(
-                    clear_rect,
-                    ui.id().with("library_search_clear"),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Clear search");
-            let col = if clear_resp.hovered() {
-                t.text
-            } else {
-                t.muted
-            };
-            paint_close_glyph(
-                ui.painter(),
-                clear_rect.center(),
-                3.6 * eff_s,
-                Stroke::new(1.4_f32, col),
-            );
-            if clear_resp.clicked() {
-                state.search_query.clear();
-            }
-        }
+    let mut open_ui = ui.new_child(egui::UiBuilder::new().max_rect(open_rect));
+    if library_action_button(&mut open_ui, icons, t, "Open", open_rect.size(), false)
+        .on_hover_text("Open library (.drawcraftlib / .excalidrawlib)")
+        .clicked()
+    {
+        act.open_library = true;
+    }
 
-        if library_action_button(ui, icons, t, "Open", egui::vec2(open_w, btn_h), false)
-            .on_hover_text("Open library (.drawcraftlib / .excalidrawlib)")
-            .clicked()
-        {
-            act.open_library = true;
-        }
-        if library_action_button(ui, icons, t, "Save", egui::vec2(save_w, btn_h), false)
-            .on_hover_text("Save library (.drawcraftlib)")
-            .clicked()
-        {
-            act.save_library = true;
-        }
-    });
+    let mut save_ui = ui.new_child(egui::UiBuilder::new().max_rect(save_rect));
+    if library_action_button(&mut save_ui, icons, t, "Save", save_rect.size(), false)
+        .on_hover_text("Save library (.drawcraftlib)")
+        .clicked()
+    {
+        act.save_library = true;
+    }
 }
 
 fn render_selection_save_strip(
@@ -1999,41 +2014,45 @@ fn render_library_tile_grid(
     thumb_cache: &mut LibraryThumbCache,
     act: &mut LibraryUiAction,
 ) {
-    let col_gap = (10.0 * eff_s).round().max(gap_x);
-    let row_gap = (10.0 * eff_s).round().max(gap_x);
+    let col_gap = gap_x;
+    let row_gap = gap_x;
 
-    egui::ScrollArea::vertical()
-        .id_salt("library_tiles_scroll")
-        .max_height(max_height)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = row_gap;
-            let avail_w = ui.available_width();
-            let tile_w = ((avail_w - col_gap) * 0.5).floor().max(84.0);
-            let tile_h = (tile_w * (106.0 / 166.0)).round().max(58.0);
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+        egui::ScrollArea::vertical()
+            .id_salt("library_tiles_scroll")
+            .max_height(max_height)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = row_gap;
+                let avail_w = ui.available_width().floor();
+                let tile_w = ((avail_w - col_gap) * 0.5).floor().max(84.0);
+                let actual_col_gap = (avail_w - tile_w * 2.0).max(col_gap);
+                let tile_h = (tile_w * (106.0 / 166.0)).round().max(58.0);
 
-            for chunk in items.chunks(2) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = col_gap;
-                    for &(orig_idx, item) in chunk {
-                        render_library_tile(
-                            ctx,
-                            ui,
-                            icons,
-                            t,
-                            dark_mode,
-                            eff_s,
-                            tile_w,
-                            tile_h,
-                            orig_idx,
-                            item,
-                            state,
-                            thumb_cache,
-                            act,
-                        );
-                    }
-                });
-            }
-        });
+                for chunk in items.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = actual_col_gap;
+                        for &(orig_idx, item) in chunk {
+                            render_library_tile(
+                                ctx,
+                                ui,
+                                icons,
+                                t,
+                                dark_mode,
+                                eff_s,
+                                tile_w,
+                                tile_h,
+                                orig_idx,
+                                item,
+                                state,
+                                thumb_cache,
+                                act,
+                            );
+                        }
+                    });
+                }
+            });
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
