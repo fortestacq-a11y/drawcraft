@@ -32,6 +32,10 @@ pub const DEFAULT_EXPORT_PADDING: f64 = 10.0;
 pub const DRAWCRAFT_MIME_TYPE: &str = "application/vnd.drawcraft+json";
 pub const LEGACY_EXCALIDRAW_MIME_TYPE: &str = "application/vnd.excalidraw+json";
 const MAX_SVG_DECIMALS: usize = 2;
+pub const MAX_EXPORT_DIMENSION: u32 = 16_384;
+pub const MIN_EXPORT_SCALE: f64 = 0.25;
+pub const MAX_EXPORT_SCALE: f64 = 16.0;
+pub const MAX_DECOMPRESSED_METADATA_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ExportConfig {
@@ -120,11 +124,18 @@ pub fn decode_scene_metadata(raw: &str) -> Option<String> {
         bytes.push(code as u8);
     }
     if meta.compressed {
-        let mut dec = ZlibDecoder::new(&bytes[..]);
+        let dec = ZlibDecoder::new(&bytes[..]);
+        let mut bounded = dec.take((MAX_DECOMPRESSED_METADATA_BYTES + 1) as u64);
         let mut out = String::new();
-        dec.read_to_string(&mut out).ok()?;
+        bounded.read_to_string(&mut out).ok()?;
+        if out.len() > MAX_DECOMPRESSED_METADATA_BYTES {
+            return None;
+        }
         Some(out)
     } else {
+        if bytes.len() > MAX_DECOMPRESSED_METADATA_BYTES {
+            return None;
+        }
         String::from_utf8(bytes).ok()
     }
 }
@@ -289,11 +300,31 @@ fn prepare_export_scene_with_frame_labels(scene: &Scene, dark_mode: bool) -> Sce
 /// Renders the scene to a cropped PNG image with optional transparent background, dark mode,
 /// scale factor (`1x`, `2x`, `3x`), and embedded `.drawcraft` metadata chunk.
 pub fn export_to_png_bytes(scene: &Scene, cfg: &ExportConfig) -> Result<Vec<u8>, String> {
-    let scale = cfg.export_scale.max(0.25);
+    let scale = if cfg.export_scale.is_finite() {
+        cfg.export_scale.clamp(MIN_EXPORT_SCALE, MAX_EXPORT_SCALE)
+    } else {
+        1.0
+    };
     let mut export_scene = prepare_export_scene_with_frame_labels(scene, cfg.export_with_dark_mode);
     let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(&export_scene, cfg);
-    let px_w = (logical_w * scale).round().max(1.0) as u32;
-    let px_h = (logical_h * scale).round().max(1.0) as u32;
+    if !logical_w.is_finite() || !logical_h.is_finite() {
+        return Err("Export bounds are non-finite".to_string());
+    }
+    let raw_w = (logical_w * scale).round();
+    let raw_h = (logical_h * scale).round();
+    if !raw_w.is_finite()
+        || !raw_h.is_finite()
+        || raw_w < 1.0
+        || raw_h < 1.0
+        || raw_w > MAX_EXPORT_DIMENSION as f64
+        || raw_h > MAX_EXPORT_DIMENSION as f64
+    {
+        return Err(format!(
+            "Export dimensions ({raw_w}x{raw_h}) exceed maximum {MAX_EXPORT_DIMENSION}px limit"
+        ));
+    }
+    let px_w = raw_w as u32;
+    let px_h = raw_h as u32;
 
     export_scene.dark_mode = cfg.export_with_dark_mode;
     export_scene.grid_mode_enabled = false;

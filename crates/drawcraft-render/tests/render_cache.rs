@@ -510,3 +510,41 @@ fn renders_frames_clipped_trails_erasure_and_frame_export() {
     assert!(svg.contains("clip-path=\"url(#frame-clip-f1)\""));
     assert!(svg.contains(">Card Frame</text>"));
 }
+
+#[test]
+fn cpu_oracle_render_is_byte_deterministic_and_bounds_safe() {
+    let json = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
+    let loaded = parse_scene(json).unwrap();
+    let mut scene = Scene::new();
+    scene.elements = loaded.elements;
+    scene.view_background_color = loaded.view_background_color;
+
+    let overlay = InteractiveOverlay::default();
+    let mut r1 = Renderer::new();
+    let mut r2 = Renderer::new();
+    let pm1 = r1.render(&scene, &overlay, 640.0, 480.0, 2.0).unwrap();
+    let pm2 = r2.render(&scene, &overlay, 640.0, 480.0, 2.0).unwrap();
+    assert_eq!(pm1.data(), pm2.data());
+
+    let cfg = ExportConfig::from_scene(&scene);
+    let png1 = export_to_png_bytes(&scene, &cfg).unwrap();
+    let png2 = export_to_png_bytes(&scene, &cfg).unwrap();
+    assert_eq!(png1, png2);
+
+    // Non-finite viewport/dpr clamps safely without panicking or OOMing.
+    let mut r3 = Renderer::new();
+    assert!(r3
+        .render(&scene, &overlay, f32::NAN, 100.0, f32::INFINITY)
+        .is_some());
+
+    // Oversized export dimensions return a typed Err instead of panicking or allocating gigabytes.
+    let mut huge_scene = Scene::new();
+    huge_scene.elements.push(Element {
+        id: "huge".to_string(),
+        kind: "rectangle".to_string(),
+        width: 100_000.0,
+        height: 100_000.0,
+        ..Default::default()
+    });
+    assert!(export_to_png_bytes(&huge_scene, &cfg).is_err());
+}

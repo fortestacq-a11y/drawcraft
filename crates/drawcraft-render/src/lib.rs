@@ -126,9 +126,23 @@ impl Renderer {
         logical_h: f32,
         dpr: f32,
     ) -> Option<&Pixmap> {
-        let dpr = dpr.max(1.0);
-        let pixel_w = (logical_w * dpr).round().max(1.0) as u32;
-        let pixel_h = (logical_h * dpr).round().max(1.0) as u32;
+        let dpr = if dpr.is_finite() {
+            dpr.clamp(1.0, 8.0)
+        } else {
+            1.0
+        };
+        let safe_w = if logical_w.is_finite() {
+            logical_w.max(1.0)
+        } else {
+            1.0
+        };
+        let safe_h = if logical_h.is_finite() {
+            logical_h.max(1.0)
+        } else {
+            1.0
+        };
+        let pixel_w = (safe_w * dpr).round().clamp(1.0, 16_384.0) as u32;
+        let pixel_h = (safe_h * dpr).round().clamp(1.0, 16_384.0) as u32;
 
         let key = StaticCacheKey::from_scene(scene, overlay, pixel_w, pixel_h, dpr);
         let cache_valid = self.static_cache_key.as_ref() == Some(&key)
@@ -154,8 +168,8 @@ impl Renderer {
                     scene,
                     &mut self.shape_cache,
                     &mut self.image_cache,
-                    logical_w,
-                    logical_h,
+                    safe_w,
+                    safe_h,
                     &overlay.elements_pending_erasure,
                     false,
                 );
