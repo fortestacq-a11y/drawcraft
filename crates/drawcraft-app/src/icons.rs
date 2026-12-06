@@ -1333,19 +1333,19 @@ pub fn tool_dock_button(
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(btn_size, btn_size), Sense::click());
     let fg = paint_chip_chrome(ui, rect, &resp, t, CHIP_CORNER_RADIUS, active, false, false);
     let hint_col = if ui.is_enabled() {
-        t.hint_text
+        t.muted
     } else {
         t.btn_disabled_fg
     };
     let icon_center = if key_hint.is_empty() {
         rect.center()
     } else {
-        egui::pos2(rect.center().x - 1.0, rect.center().y - 1.0)
+        egui::pos2(rect.center().x - 1.0, rect.center().y - 2.0)
     };
     icons.draw(ui, id, icon_center, icon_size, fg);
     if !key_hint.is_empty() {
         ui.painter().text(
-            egui::pos2(rect.right() - 4.0, rect.bottom() - 3.0),
+            egui::pos2(rect.right() - 4.0, rect.bottom() - 2.5),
             egui::Align2::RIGHT_BOTTOM,
             key_hint,
             FontId::proportional(hint_size),

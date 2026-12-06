@@ -1345,7 +1345,7 @@ impl DrawCraftDesktopApp {
     ) -> TopBarBounds {
         let cluster = metrics.cluster;
         let top_btn_h = cluster.chip_height;
-        let top_icon_sz = metrics.top_icon_size;
+        let top_icon_sz = cluster.icon_size;
         let chrome_s = metrics.chrome_scale;
         let mut bounds = TopBarBounds::default();
 
@@ -1445,8 +1445,8 @@ impl DrawCraftDesktopApp {
                             "Q",
                             self.ctrl.tool_locked,
                             top_btn_h,
-                            metrics.tool_icon_size,
-                            metrics.tool_hint_size,
+                            cluster.icon_size,
+                            cluster.hint_size,
                         )
                         .on_hover_text("Keep selected tool active (Q)");
                         bounds.lock = r_lock.rect;
@@ -1479,14 +1479,21 @@ impl DrawCraftDesktopApp {
                                 hint,
                                 self.ctrl.active_tool == tool,
                                 top_btn_h,
-                                metrics.tool_icon_size,
-                                metrics.tool_hint_size,
+                                cluster.icon_size,
+                                cluster.hint_size,
                             )
                             .on_hover_text(tip);
-                            if tool == Tool::Hand {
-                                bounds.hand = r.rect;
-                            } else if tool == Tool::Selection {
-                                bounds.selection = r.rect;
+                            match tool {
+                                Tool::Hand => bounds.hand = r.rect,
+                                Tool::Selection => bounds.selection = r.rect,
+                                Tool::Rectangle => bounds.rectangle = r.rect,
+                                Tool::Diamond => bounds.diamond = r.rect,
+                                Tool::Ellipse => bounds.ellipse = r.rect,
+                                Tool::Arrow => bounds.arrow = r.rect,
+                                Tool::Line => bounds.line = r.rect,
+                                Tool::Freedraw => bounds.freedraw = r.rect,
+                                Tool::Text => bounds.text = r.rect,
+                                _ => {}
                             }
                             if r.clicked() {
                                 self.ctrl.active_tool = tool;
@@ -1501,8 +1508,8 @@ impl DrawCraftDesktopApp {
                             "9",
                             false,
                             top_btn_h,
-                            metrics.tool_icon_size,
-                            metrics.tool_hint_size,
+                            cluster.icon_size,
+                            cluster.hint_size,
                         )
                         .on_hover_text("Insert image — 9");
                         bounds.image = r_image.rect;
@@ -1528,8 +1535,8 @@ impl DrawCraftDesktopApp {
                                 hint,
                                 self.ctrl.active_tool == tool,
                                 top_btn_h,
-                                metrics.tool_icon_size,
-                                metrics.tool_hint_size,
+                                cluster.icon_size,
+                                cluster.hint_size,
                             )
                             .on_hover_text(tip);
                             if tool == Tool::Frame {
@@ -1628,6 +1635,13 @@ struct TopBarBounds {
     lock: egui::Rect,
     hand: egui::Rect,
     selection: egui::Rect,
+    rectangle: egui::Rect,
+    diamond: egui::Rect,
+    ellipse: egui::Rect,
+    arrow: egui::Rect,
+    line: egui::Rect,
+    freedraw: egui::Rect,
+    text: egui::Rect,
     image: egui::Rect,
     frame: egui::Rect,
     eraser: egui::Rect,
@@ -1651,6 +1665,13 @@ impl Default for TopBarBounds {
             lock: n,
             hand: n,
             selection: n,
+            rectangle: n,
+            diamond: n,
+            ellipse: n,
+            arrow: n,
+            line: n,
+            freedraw: n,
+            text: n,
             image: n,
             frame: n,
             eraser: n,
@@ -3466,6 +3487,13 @@ mod tests {
                     ("lock", bounds.lock),
                     ("hand", bounds.hand),
                     ("selection", bounds.selection),
+                    ("rectangle", bounds.rectangle),
+                    ("diamond", bounds.diamond),
+                    ("ellipse", bounds.ellipse),
+                    ("arrow", bounds.arrow),
+                    ("line", bounds.line),
+                    ("freedraw", bounds.freedraw),
+                    ("text", bounds.text),
                     ("image", bounds.image),
                     ("frame", bounds.frame),
                     ("eraser", bounds.eraser),
@@ -3488,19 +3516,29 @@ mod tests {
                     );
                 }
 
-                // Tool buttons share identical square dimensions
+                // Tool buttons share identical square dimensions matching top-left/top-right button height
+                let expected_h = bounds.menu.height();
+                assert!((bounds.theme.height() - expected_h).abs() < 0.01);
                 for (name, rect) in [
                     ("lock", bounds.lock),
                     ("hand", bounds.hand),
                     ("selection", bounds.selection),
+                    ("rectangle", bounds.rectangle),
+                    ("diamond", bounds.diamond),
+                    ("ellipse", bounds.ellipse),
+                    ("arrow", bounds.arrow),
+                    ("line", bounds.line),
+                    ("freedraw", bounds.freedraw),
+                    ("text", bounds.text),
                     ("image", bounds.image),
                     ("frame", bounds.frame),
                     ("eraser", bounds.eraser),
                     ("laser", bounds.laser),
                 ] {
                     assert!(
-                        (rect.width() - rect.height()).abs() < 0.01,
-                        "{name} not square: {}x{}",
+                        (rect.width() - expected_h).abs() < 0.01
+                            && (rect.height() - expected_h).abs() < 0.01,
+                        "{name} {}x{} != {expected_h}x{expected_h}",
                         rect.width(),
                         rect.height()
                     );

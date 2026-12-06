@@ -83,6 +83,8 @@ pub struct FloatingClusterStyle {
     pub padding: Margin,
     pub chip_gap: f32,
     pub chip_height: f32,
+    pub icon_size: f32,
+    pub hint_size: f32,
 }
 
 impl ThemePalette {
@@ -376,8 +378,6 @@ pub struct UiMetrics {
     pub island_top: f32,
     pub panel_top: f32,
     pub cluster: FloatingClusterStyle,
-    pub tool_icon_size: f32,
-    pub tool_hint_size: f32,
     pub top_icon_size: f32,
     pub bottom_btn_h: f32,
 }
@@ -394,6 +394,7 @@ impl UiMetrics {
             .min(max_top_fit)
             .clamp(0.58, 1.42);
         let top_btn_h = (34.0 * chrome_scale).round().clamp(24.0, 44.0);
+        let top_icon_size = (15.0 * chrome_scale).round().clamp(12.0, 21.0);
         let island_pad = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 6.0) as i8;
         let chip_gap = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 5.0);
         let island_top = top_offset + (14.0 * (chrome_scale / 1.40)).round().clamp(8.0, 14.0);
@@ -403,15 +404,15 @@ impl UiMetrics {
             padding: Margin::same(island_pad),
             chip_gap,
             chip_height: top_btn_h,
+            icon_size: top_icon_size,
+            hint_size: (8.0 * chrome_scale).clamp(7.5, 10.5),
         };
         Self {
             chrome_scale,
             island_top,
             panel_top: island_top + top_row_h + 10.0,
             cluster,
-            tool_icon_size: (15.5 * chrome_scale).round().clamp(12.0, 21.0),
-            tool_hint_size: (7.2 * chrome_scale).clamp(6.5, 9.5),
-            top_icon_size: (15.0 * chrome_scale).round().clamp(12.0, 21.0),
+            top_icon_size,
             bottom_btn_h: (30.0 * chrome_scale).round().clamp(24.0, 42.0),
         }
     }
