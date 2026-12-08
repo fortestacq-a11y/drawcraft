@@ -197,65 +197,52 @@ pub fn render_interactive_scene(
                         ..Default::default()
                     };
                     let end_r = 5.0 / zoom;
-                    let draw_endpoint = |painter: &mut Painter, pt: [f64; 2]| {
-                        let gp = point_rotate_rads([el.x + pt[0], el.y + pt[1]], center, el.angle);
-                        painter.fill_circle(gp[0] as f32, gp[1] as f32, end_r, white);
-                        painter.stroke_circle(
-                            gp[0] as f32,
-                            gp[1] as f32,
-                            end_r,
-                            sel_color,
-                            &stroke,
-                        );
-                    };
-                    draw_endpoint(painter, pts[0]);
-                    if pts.len() >= 2 {
-                        draw_endpoint(painter, pts[pts.len() - 1]);
-                    }
+                    let mid_r = 5.5 / zoom;
+                    let insert_r = 3.8 / zoom;
 
-                    let is_curved = el.roundness.is_some() && !el.is_elbow_arrow();
-                    if is_curved && pts.len() >= 2 {
-                        let mid_local = if pts.len() == 2 {
-                            [
-                                (pts[0][0] + pts[1][0]) * 0.5,
-                                (pts[0][1] + pts[1][1]) * 0.5,
-                            ]
-                        } else {
-                            pts[pts.len() / 2]
+                    // Show segment midpoint insert handles on non-elbow lines & arrows
+                    // so users can add new control points directly on any segment.
+                    if !el.is_elbow_arrow() && pts.len() >= 2 {
+                        let insert_stroke = Stroke {
+                            width: 1.2 / zoom,
+                            ..Default::default()
                         };
-                        let gp = point_rotate_rads(
-                            [el.x + mid_local[0], el.y + mid_local[1]],
-                            center,
-                            el.angle,
-                        );
-                        let mid_r = 5.5 / zoom;
-                        painter.fill_circle(gp[0] as f32, gp[1] as f32, mid_r, white);
-                        painter.stroke_circle(
-                            gp[0] as f32,
-                            gp[1] as f32,
-                            mid_r,
-                            sel_color,
-                            &stroke,
-                        );
-                        painter.fill_circle(gp[0] as f32, gp[1] as f32, 2.2 / zoom, sel_color);
-                    }
-
-                    if overlay
-                        .editing_linear_element_id
-                        .as_deref()
-                        .is_some_and(|id| id == el.id)
-                    {
-                        for p in pts.iter().skip(1).take(pts.len().saturating_sub(2)) {
-                            let gp =
-                                point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
-                            painter.fill_circle(gp[0] as f32, gp[1] as f32, end_r, white);
+                        let insert_fill = Color::from_rgba8(255, 255, 255, 215);
+                        for seg in pts.windows(2) {
+                            let seg_len_px =
+                                (seg[1][0] - seg[0][0]).hypot(seg[1][1] - seg[0][1]) as f32 * zoom;
+                            if seg_len_px < 32.0 {
+                                continue;
+                            }
+                            let mid_local = [
+                                (seg[0][0] + seg[1][0]) * 0.5,
+                                (seg[0][1] + seg[1][1]) * 0.5,
+                            ];
+                            let gp = point_rotate_rads(
+                                [el.x + mid_local[0], el.y + mid_local[1]],
+                                center,
+                                el.angle,
+                            );
+                            painter.fill_circle(gp[0] as f32, gp[1] as f32, insert_r, insert_fill);
                             painter.stroke_circle(
                                 gp[0] as f32,
                                 gp[1] as f32,
-                                end_r,
+                                insert_r,
                                 sel_color,
-                                &stroke,
+                                &insert_stroke,
                             );
+                        }
+                    }
+
+                    let last_idx = pts.len() - 1;
+                    for (pi, pt) in pts.iter().enumerate() {
+                        let gp = point_rotate_rads([el.x + pt[0], el.y + pt[1]], center, el.angle);
+                        let is_interior = pi > 0 && pi < last_idx;
+                        let r = if is_interior { mid_r } else { end_r };
+                        painter.fill_circle(gp[0] as f32, gp[1] as f32, r, white);
+                        painter.stroke_circle(gp[0] as f32, gp[1] as f32, r, sel_color, &stroke);
+                        if is_interior {
+                            painter.fill_circle(gp[0] as f32, gp[1] as f32, 2.2 / zoom, sel_color);
                         }
                     }
                 }

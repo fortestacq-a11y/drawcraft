@@ -717,14 +717,6 @@ pub fn render_properties_panel(
     } else {
         "sharp"
     };
-    let eff_start_ah = selected_linear
-        .first()
-        .map(|e| e.start_arrowhead.clone())
-        .unwrap_or_else(|| ctrl.default_start_arrowhead.clone());
-    let eff_end_ah = selected_linear
-        .first()
-        .map(|e| e.end_arrowhead.clone())
-        .unwrap_or_else(|| ctrl.default_end_arrowhead.clone());
 
     // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
@@ -734,7 +726,7 @@ pub fn render_properties_panel(
         base_est_h += 76.0;
     }
     if show_linear {
-        base_est_h += if linear_has_arrow { 170.0 } else { 52.0 };
+        base_est_h += 76.0;
     }
     if show_text {
         base_est_h += 148.0;
@@ -763,8 +755,6 @@ pub fn render_properties_panel(
     let col3_w = ((panel_w - gap_x * 2.0) / 3.0).floor();
     let col2_w = ((panel_w - gap_x) / 2.0).floor();
     let col4_w = ((panel_w - gap_x * 3.0) / 4.0).floor();
-    let col6_w = ((panel_w - gap_x * 5.0) / 6.0).floor();
-    let _ = col4_w;
 
     let mut stroke_row_y = panel_y;
     let mut bg_row_y = panel_y + 62.0;
@@ -1066,66 +1056,6 @@ pub fn render_properties_panel(
                             }
                         });
 
-                        if linear_has_arrow {
-                            section_label_sized(ui, t, "Start arrowhead", lbl_sz);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap_x;
-                                for (head, icon, tip) in [
-                                    (None, IconId::HeadNone, "None"),
-                                    (Some("arrow"), IconId::HeadArrowStart, "Arrow"),
-                                    (Some("triangle"), IconId::HeadTriangleStart, "Triangle"),
-                                    (Some("bar"), IconId::HeadBarStart, "Bar"),
-                                    (Some("circle"), IconId::HeadCircleStart, "Circle"),
-                                    (Some("diamond"), IconId::HeadDiamondStart, "Diamond"),
-                                ] {
-                                    if icon_tile_button(
-                                        ui,
-                                        icons,
-                                        t,
-                                        icon,
-                                        eff_start_ah.as_deref() == head,
-                                        egui::vec2(col6_w, small_btn_h),
-                                        (icon_sz * 0.9).clamp(11.0, 18.0),
-                                        false,
-                                    )
-                                    .on_hover_text(tip)
-                                    .clicked()
-                                    {
-                                        ctrl.set_arrowhead(true, head);
-                                    }
-                                }
-                            });
-
-                            section_label_sized(ui, t, "End arrowhead", lbl_sz);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap_x;
-                                for (head, icon, tip) in [
-                                    (None, IconId::HeadNone, "None"),
-                                    (Some("arrow"), IconId::HeadArrowEnd, "Arrow"),
-                                    (Some("triangle"), IconId::HeadTriangleEnd, "Triangle"),
-                                    (Some("bar"), IconId::HeadBarEnd, "Bar"),
-                                    (Some("circle"), IconId::HeadCircleEnd, "Circle"),
-                                    (Some("diamond"), IconId::HeadDiamondEnd, "Diamond"),
-                                ] {
-                                    if icon_tile_button(
-                                        ui,
-                                        icons,
-                                        t,
-                                        icon,
-                                        eff_end_ah.as_deref() == head,
-                                        egui::vec2(col6_w, small_btn_h),
-                                        (icon_sz * 0.9).clamp(11.0, 18.0),
-                                        false,
-                                    )
-                                    .on_hover_text(tip)
-                                    .clicked()
-                                    {
-                                        ctrl.set_arrowhead(false, head);
-                                    }
-                                }
-                            });
-                        }
-
                         if let Some(cid) = &single_arrow_label_id {
                             let (lbl_rect, lbl_resp) =
                                 ui.allocate_exact_size(egui::vec2(panel_w, small_btn_h), Sense::click());
@@ -1353,8 +1283,7 @@ pub fn render_library_panel(
     let gap_x = metrics.cluster.chip_gap;
     let gap_y = gap_x;
     let btn_h = metrics.cluster.chip_height;
-    let max_h = (avail.bottom() - lib_y - 72.0).clamp(240.0, 740.0);
-    let target_h = (420.0 * eff_s).min(max_h).max(240.0);
+    let max_panel_h = (avail.bottom() - lib_y - 16.0).max(200.0);
 
     egui::Area::new(egui::Id::new("library_panel"))
         .anchor(egui::Align2::RIGHT_TOP, [-16.0, lib_y])
@@ -1363,26 +1292,12 @@ pub fn render_library_panel(
             t.island_frame(RADIUS_PANEL, Margin::symmetric(pad_x, pad_y))
                 .show(ui, |ui| {
                     ui.set_width(inner_w);
-                    ui.set_min_height((target_h - pad_y as f32 * 2.0).max(180.0));
                     ui.spacing_mut().item_spacing.y = gap_y;
 
                     render_library_top_bar(
                         ui, icons, t, state, inner_w, btn_h, gap_x, h_scale, &mut act,
                     );
                     horizontal_divider(ui, t, inner_w);
-
-                    let selected_count = ctrl.scene.selected_element_ids.len();
-                    if selected_count > 0 {
-                        render_selection_save_strip(
-                            ui,
-                            icons,
-                            t,
-                            inner_w,
-                            btn_h,
-                            selected_count,
-                            &mut act,
-                        );
-                    }
 
                     let query = state.search_query.trim().to_ascii_lowercase();
                     // Defensive filter: a malformed item (empty elements, only
@@ -1423,15 +1338,8 @@ pub fn render_library_panel(
                         })
                         .collect();
 
-                    let used_top = btn_h
-                        + 1.0
-                        + gap_y * 2.0
-                        + if selected_count > 0 {
-                            btn_h + gap_y
-                        } else {
-                            0.0
-                        };
-                    let body_max_h = (max_h - pad_y as f32 * 2.0 - used_top).max(130.0);
+                    let used_top = btn_h + 1.0 + gap_y * 2.0;
+                    let body_max_h = (max_panel_h - pad_y as f32 * 2.0 - used_top).max(110.0);
 
                     if let Some(err) = &state.render_error {
                         ui.label(
@@ -1452,7 +1360,7 @@ pub fn render_library_panel(
                             inner_w,
                             btn_h,
                             eff_s,
-                            body_max_h.min(340.0 * eff_s),
+                            body_max_h.min(260.0 * eff_s),
                             &mut state.render_error,
                         );
                     } else if indexed_items.is_empty() {
@@ -1463,7 +1371,6 @@ pub fn render_library_panel(
                             inner_w,
                             btn_h,
                             eff_s,
-                            body_max_h.min(280.0 * eff_s),
                             !ctrl.library_items.is_empty(),
                             state,
                         );
@@ -1475,6 +1382,7 @@ pub fn render_library_panel(
                             t,
                             ctrl.scene.dark_mode,
                             eff_s,
+                            inner_w,
                             gap_x,
                             body_max_h,
                             &indexed_items,
@@ -1641,37 +1549,6 @@ fn render_library_top_bar(
     }
 }
 
-fn render_selection_save_strip(
-    ui: &mut egui::Ui,
-    icons: &mut IconCache,
-    t: &ThemePalette,
-    inner_w: f32,
-    btn_h: f32,
-    selected_count: usize,
-    act: &mut LibraryUiAction,
-) {
-    let label = if selected_count == 1 {
-        "+ Save selected shape to library".to_string()
-    } else {
-        format!("+ Save {selected_count} selected shapes to library")
-    };
-    if seg_button(
-        ui,
-        icons,
-        t,
-        None,
-        &label,
-        true,
-        false,
-        egui::vec2(inner_w, btn_h),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
-    {
-        act.add_selection = true;
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 /// Graceful error/empty state shared by the damaged-library path: explains
 /// what happened in plain words and offers a way back, instead of crashing.
@@ -1734,13 +1611,12 @@ fn render_library_empty_state(
     inner_w: f32,
     btn_h: f32,
     eff_s: f32,
-    area_h: f32,
     has_items_total: bool,
     state: &mut LibraryPanelState,
 ) {
     ui.vertical(|ui| {
         ui.set_width(inner_w);
-        ui.add_space((area_h * 0.24).max(16.0));
+        ui.add_space((20.0 * eff_s).round());
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = (8.0 * eff_s).round();
             if has_items_total {
@@ -1803,6 +1679,7 @@ fn render_library_empty_state(
                 );
             }
         });
+        ui.add_space((16.0 * eff_s).round());
     });
 }
 
@@ -1814,6 +1691,7 @@ fn render_library_tile_grid(
     t: &ThemePalette,
     dark_mode: bool,
     eff_s: f32,
+    inner_w: f32,
     gap_x: f32,
     max_height: f32,
     items: &[(usize, &drawcraft_core::library::LibraryItem)],
@@ -1823,43 +1701,53 @@ fn render_library_tile_grid(
 ) {
     let col_gap = gap_x;
     let row_gap = gap_x;
+    let avail_w = inner_w.floor();
+    let tile_w = ((avail_w - col_gap * 2.0) / 3.0).floor().max(68.0);
+    let actual_col_gap = ((avail_w - tile_w * 3.0) * 0.5).max(col_gap);
+    let tile_h = (tile_w * (2.0 / 3.0)).round().max(46.0);
+    let title_h = (20.0 * eff_s).round().clamp(16.0, 22.0);
+    let label_gap = (5.0 * eff_s).round().clamp(4.0, 7.0);
+    let row_total_h = tile_h + label_gap + title_h + 2.0;
+    let num_rows = items.len().div_ceil(3);
+    let needed_h = num_rows as f32 * row_total_h + num_rows.saturating_sub(1) as f32 * row_gap;
 
-    ui.scope(|ui| {
-        ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
-        egui::ScrollArea::vertical()
-            .id_salt("library_tiles_scroll")
-            .max_height(max_height)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = row_gap;
-                let avail_w = ui.available_width().floor();
-                let tile_w = ((avail_w - col_gap * 2.0) / 3.0).floor().max(68.0);
-                let actual_col_gap = ((avail_w - tile_w * 3.0) * 0.5).max(col_gap);
-                let tile_h = (tile_w * (2.0 / 3.0)).round().max(46.0);
-
-                for chunk in items.chunks(3) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = actual_col_gap;
-                        for &(orig_idx, item) in chunk {
-                            render_library_tile(
-                                ctx,
-                                ui,
-                                icons,
-                                t,
-                                dark_mode,
-                                eff_s,
-                                tile_w,
-                                tile_h,
-                                orig_idx,
-                                item,
-                                state,
-                                thumb_cache,
-                                act,
-                            );
-                        }
-                    });
+    let mut render_rows = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.y = row_gap;
+        for chunk in items.chunks(3) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = actual_col_gap;
+                for &(orig_idx, item) in chunk {
+                    render_library_tile(
+                        ctx,
+                        ui,
+                        icons,
+                        t,
+                        dark_mode,
+                        eff_s,
+                        tile_w,
+                        tile_h,
+                        orig_idx,
+                        item,
+                        state,
+                        thumb_cache,
+                        act,
+                    );
                 }
             });
-    });
+        }
+    };
+
+    if needed_h <= max_height {
+        render_rows(ui);
+    } else {
+        ui.scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+            egui::ScrollArea::vertical()
+                .id_salt("library_tiles_scroll")
+                .max_height(max_height)
+                .show(ui, render_rows);
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

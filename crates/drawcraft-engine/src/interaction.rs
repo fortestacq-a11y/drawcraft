@@ -137,7 +137,7 @@ pub enum Interaction {
 #[derive(Clone, Copy, Debug)]
 enum LinearHandleHit {
     Point(usize),
-    InsertMidpoint(Point),
+    InsertMidpoint { insert_at: usize, mid: Point },
 }
 
 pub fn random_id() -> String {
@@ -564,8 +564,8 @@ impl EditorController {
         None
     }
 
-    /// Hits endpoint handles (for any single selected line/arrow) or the midpoint
-    /// bend handle (when Curved is active) with a generous touchpad hit radius.
+    /// Hits any existing control point handle on a single selected line/arrow, or
+    /// any segment midpoint insert handle (on non-elbow lines and arrows).
     fn hit_selected_linear_handle(&self, scene_pt: Point) -> Option<(usize, LinearHandleHit)> {
         if self.scene.selected_element_ids.len() != 1 {
             return None;
@@ -582,7 +582,8 @@ impl EditorController {
             return None;
         }
         let center = element_center_point(el);
-        let thresh = 14.0 / self.scene.camera.zoom.max(0.1);
+        let zoom = self.scene.camera.zoom.max(0.1);
+        let thresh = 14.0 / zoom;
         let mut best: Option<(f64, LinearHandleHit)> = None;
         let mut consider = |local_pt: Point, hit: LinearHandleHit| {
             let gp = point_rotate_rads([el.x + local_pt[0], el.y + local_pt[1]], center, el.angle);
@@ -592,24 +593,25 @@ impl EditorController {
             }
         };
 
-        // Check endpoints first (and prefer closest among endpoints + midpoint).
-        consider(pts[0], LinearHandleHit::Point(0));
-        if pts.len() >= 2 {
-            let last = pts.len() - 1;
-            consider(pts[last], LinearHandleHit::Point(last));
+        // Check all existing points first (so existing handles beat midpoints).
+        for (pi, &pt) in pts.iter().enumerate() {
+            consider(pt, LinearHandleHit::Point(pi));
         }
 
-        let is_curved = el.roundness.is_some() && !el.is_elbow_arrow();
-        if is_curved && pts.len() >= 2 {
-            if pts.len() == 2 {
-                let mid = [
-                    (pts[0][0] + pts[1][0]) * 0.5,
-                    (pts[0][1] + pts[1][1]) * 0.5,
-                ];
-                consider(mid, LinearHandleHit::InsertMidpoint(mid));
-            } else {
-                let mid_idx = pts.len() / 2;
-                consider(pts[mid_idx], LinearHandleHit::Point(mid_idx));
+        if !el.is_elbow_arrow() && pts.len() >= 2 {
+            for (i, seg) in pts.windows(2).enumerate() {
+                let seg_len_px = (seg[1][0] - seg[0][0]).hypot(seg[1][1] - seg[0][1]) * zoom;
+                if seg_len_px < 32.0 {
+                    continue;
+                }
+                let mid = [(seg[0][0] + seg[1][0]) * 0.5, (seg[0][1] + seg[1][1]) * 0.5];
+                consider(
+                    mid,
+                    LinearHandleHit::InsertMidpoint {
+                        insert_at: i + 1,
+                        mid,
+                    },
+                );
             }
         }
 
@@ -1943,15 +1945,15 @@ impl EditorController {
                     self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                     let point_idx = match hit {
                         LinearHandleHit::Point(pi) => pi,
-                        LinearHandleHit::InsertMidpoint(mid) => {
+                        LinearHandleHit::InsertMidpoint { insert_at, mid } => {
                             if let Some(el) = self.scene.elements.get_mut(idx) {
                                 if let Some(pts) = el.points.as_mut() {
-                                    pts.insert(1, mid);
+                                    pts.insert(insert_at, mid);
                                 }
                                 normalize_linear_anchor(el);
                                 self.scene.bump_static_revision();
                             }
-                            1
+                            insert_at
                         }
                     };
                     self.interaction = Interaction::DraggingLinearPoint {
@@ -4043,5 +4045,31 @@ mod tests {
         let new_end = el_after_end.points.as_ref().unwrap().last().copied().unwrap();
         assert!((el_after_end.x + new_end[0] - 340.0).abs() < 1e-6);
         assert!((el_after_end.y + new_end[1] - 140.0).abs() < 1e-6);
+
+        // 5. Drag a segment midpoint on the 3-point curved arrow to insert a 4th point
+        let pts3 = el_after_end.points.as_ref().unwrap().clone();
+        let seg_mid = [
+            el_after_end.x + (pts3[1][0] + pts3[2][0]) * 0.5,
+            el_after_end.y + (pts3[1][1] + pts3[2][1]) * 0.5,
+        ];
+        ctrl.pointer_down((seg_mid[0] as f32, seg_mid[1] as f32), false, false, false);
+        ctrl.pointer_moved((280.0, 20.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements[0].points.as_ref().unwrap().len(), 4);
+
+        // 6. Sharp Line can also add a midpoint via segment drag
+        ctrl.default_linear_curved = false;
+        ctrl.active_tool = Tool::Line;
+        ctrl.pointer_down((100.0, 300.0), false, false, false);
+        ctrl.pointer_moved((300.0, 300.0), false, false);
+        ctrl.pointer_up();
+        let line_id = ctrl.scene.elements[1].id.clone();
+        assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 2);
+        ctrl.scene.clear_selection();
+        ctrl.scene.selected_element_ids.insert(line_id);
+        ctrl.pointer_down((200.0, 300.0), false, false, false);
+        ctrl.pointer_moved((200.0, 250.0), false, false);
+        ctrl.pointer_up();
+        assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 3);
     }
 }

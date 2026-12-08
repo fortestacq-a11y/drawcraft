@@ -2318,7 +2318,7 @@ impl DrawCraftDesktopApp {
                                 menu_w,
                                 row_h,
                                 IconId::Library,
-                                "Save to library",
+                                "Add to library",
                                 "",
                                 chrome_s,
                                 false,
@@ -2554,45 +2554,6 @@ impl DrawCraftDesktopApp {
                         });
                     });
                 });
-            });
-
-        // 6. Bottom-Right Help & Telemetry Capsule
-        egui::Area::new(egui::Id::new("bottom_right_help"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                palette
-                    .island_frame(RADIUS_PANEL, Margin::symmetric(12, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            let summary = if let Some(msg) = &self.ctrl.status_message {
-                                msg.clone()
-                            } else {
-                                format!(
-                                    "{} sel · {} hits",
-                                    self.ctrl.scene.selected_element_ids.len(),
-                                    self.renderer.static_cache_hits
-                                )
-                            };
-                            ui.label(egui::RichText::new(summary).size(12.5).color(palette.muted));
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Help,
-                                self.show_shortcuts_dialog,
-                                egui::vec2(btm_h - 4.0, btm_h - 4.0),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Keyboard shortcuts (?) · Command palette (Ctrl+/)")
-                            .clicked()
-                            {
-                                self.show_shortcuts_dialog = !self.show_shortcuts_dialog;
-                            }
-                        });
-                    });
             });
 
         // Left Properties Inspector & Right Library Drawer
