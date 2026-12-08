@@ -4093,13 +4093,24 @@ mod tests {
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements[0].points.as_ref().unwrap().len(), 4);
 
-        // 6. Sharp Line can add a midpoint via segment drag AND via double-click
+        // 6. Sharp Line can add a midpoint via segment drag AND via double-click, and has no arrowheads
         ctrl.default_linear_curved = false;
         ctrl.active_tool = Tool::Line;
         ctrl.pointer_down((100.0, 300.0), false, false, false);
         ctrl.pointer_moved((300.0, 300.0), false, false);
         ctrl.pointer_up();
-        let line_id = ctrl.scene.elements[1].id.clone();
+        let line_el = &ctrl.scene.elements[1];
+        assert_eq!(line_el.start_arrowhead, None);
+        assert_eq!(line_el.end_arrowhead, None);
+        assert_eq!(
+            drawcraft_core::generate_element_shapes(line_el)
+                .iter()
+                .filter(|item| matches!(item, drawcraft_core::GeneratedShapeItem::Rough { is_arrowhead: true, .. }))
+                .count(),
+            0,
+            "Line must have zero arrowheads"
+        );
+        let line_id = line_el.id.clone();
         assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 2);
         ctrl.scene.clear_selection();
         ctrl.scene.selected_element_ids.insert(line_id);
@@ -4111,6 +4122,33 @@ mod tests {
         // Double-click segment (250, 275) between (200, 250) and (300, 300) inserts point 4
         ctrl.pointer_double_click((250.0, 275.0));
         assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 4);
+
+        // 7. Sharp default Arrow emits a crisp > end arrowhead aligned with last segment (and moves with end point)
+        ctrl.active_tool = Tool::Arrow;
+        ctrl.pointer_down((50.0, 400.0), false, false, false);
+        ctrl.pointer_moved((200.0, 400.0), false, false);
+        ctrl.pointer_up();
+        let arrow_idx = ctrl.scene.elements.len() - 1;
+        let sharp_arrow = &ctrl.scene.elements[arrow_idx];
+        assert_eq!(sharp_arrow.roundness, None);
+        assert_eq!(sharp_arrow.start_arrowhead, None);
+        assert_eq!(sharp_arrow.end_arrowhead.as_deref(), Some("arrow"));
+        let arrow_shapes = drawcraft_core::generate_element_shapes(sharp_arrow);
+        let arrow_heads: Vec<_> = arrow_shapes
+            .iter()
+            .filter_map(|item| match item {
+                drawcraft_core::GeneratedShapeItem::Rough {
+                    drawable,
+                    is_arrowhead: true,
+                    ..
+                } => Some(drawable),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arrow_heads.len(), 1, "Sharp arrow must render 1 > arrowhead");
+        let head_ops = &arrow_heads[0].sets[0].ops;
+        assert_eq!(head_ops.len(), 3, "Arrowhead must be Move + 2 LineTo forming >");
+        assert!(matches!(head_ops[1], drawcraft_rough::Op::LineTo(tx, ty) if (tx - 150.0).abs() < 1e-6 && ty.abs() < 1e-6));
     }
 
     #[test]

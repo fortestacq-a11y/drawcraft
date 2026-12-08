@@ -596,29 +596,43 @@ pub fn get_arrowhead_points(
     } else {
         ops.len() - 1
     };
-    let Op::BCurveTo(d0, d1, d2, d3, d4, d5) = ops[index] else {
-        return None;
-    };
-
-    let p3 = [d4, d5];
-    let p2 = [d2, d3];
-    let p1 = [d0, d1];
-
     let p0 = match ops[index - 1] {
         Op::Move(x, y) => [x, y],
         Op::BCurveTo(_, _, _, _, x, y) => [x, y],
         Op::LineTo(x, y) => [x, y],
     };
 
-    let equation = |t: f64, idx: usize| -> f64 {
-        (1.0 - t).powi(3) * p3[idx]
-            + 3.0 * t * (1.0 - t).powi(2) * p2[idx]
-            + 3.0 * t.powi(2) * (1.0 - t) * p1[idx]
-            + p0[idx] * t.powi(3)
+    let (x1, y1, x2, y2, p3) = match ops[index] {
+        Op::BCurveTo(d0, d1, d2, d3, d4, d5) => {
+            let p3 = [d4, d5];
+            let p2 = [d2, d3];
+            let p1 = [d0, d1];
+            let equation = |t: f64, idx: usize| -> f64 {
+                (1.0 - t).powi(3) * p3[idx]
+                    + 3.0 * t * (1.0 - t).powi(2) * p2[idx]
+                    + 3.0 * t.powi(2) * (1.0 - t) * p1[idx]
+                    + p0[idx] * t.powi(3)
+            };
+            let [tx2, ty2] = if position == "start" { p0 } else { p3 };
+            let [tx1, ty1] = if position == "start" {
+                [equation(0.7, 0), equation(0.7, 1)]
+            } else {
+                [equation(0.3, 0), equation(0.3, 1)]
+            };
+            (tx1, ty1, tx2, ty2, p3)
+        }
+        Op::LineTo(d4, d5) => {
+            let p3 = [d4, d5];
+            if position == "start" {
+                (p3[0], p3[1], p0[0], p0[1], p3)
+            } else {
+                (p0[0], p0[1], p3[0], p3[1], p3)
+            }
+        }
+        Op::Move(..) => return None,
     };
 
-    let [x2, y2] = if position == "start" { p0 } else { p3 };
-    let [x1, y1] = [equation(0.3, 0), equation(0.3, 1)];
+    let _ = p3;
     let distance = (x2 - x1).hypot(y2 - y1);
     if distance == 0.0 || !distance.is_finite() {
         return None;
@@ -626,7 +640,11 @@ pub fn get_arrowhead_points(
     let nx = (x2 - x1) / distance;
     let ny = (y2 - y1) / distance;
 
-    let size = get_arrowhead_size(arrowhead);
+    let size = if arrowhead == "arrow" {
+        13.0 + element.stroke_width * 1.2
+    } else {
+        get_arrowhead_size(arrowhead)
+    };
     let points = element.points.as_deref().unwrap_or(&[]);
     let length = if points.is_empty() {
         0.0
