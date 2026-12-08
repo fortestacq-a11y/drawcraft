@@ -605,7 +605,9 @@ impl EditorController {
         if !el.is_elbow_arrow() && pts.len() >= 2 {
             for (i, seg) in linear_element_segments(el).into_iter().enumerate() {
                 let (p1, p2) = match seg {
-                    LinearSegment::Line { p1, p2 } | LinearSegment::Cubic { p1, p2, .. } => (p1, p2),
+                    LinearSegment::Line { p1, p2 } | LinearSegment::Cubic { p1, p2, .. } => {
+                        (p1, p2)
+                    }
                 };
                 let seg_len_px = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) * zoom;
                 if seg_len_px < 32.0 {
@@ -1077,11 +1079,7 @@ impl EditorController {
 
     pub fn set_arrowhead(&mut self, is_start: bool, arrowhead: Option<&str>) {
         if self.active_tool == Tool::Arrow
-            || self
-                .scene
-                .selected_elements()
-                .iter()
-                .any(|e| e.is_arrow())
+            || self.scene.selected_elements().iter().any(|e| e.is_arrow())
         {
             if is_start {
                 self.default_start_arrowhead = arrowhead.map(str::to_string);
@@ -1180,7 +1178,7 @@ impl EditorController {
             Some("circle"),
         ];
         for el in &mut self.scene.elements {
-            if !el.is_deleted && el.is_linear() && selected_ids.contains(&el.id) {
+            if !el.is_deleted && el.is_arrow() && selected_ids.contains(&el.id) {
                 let slot = if is_start {
                     &mut el.start_arrowhead
                 } else {
@@ -1315,6 +1313,18 @@ impl EditorController {
                 nonce & 0x7FFF_FFFF
             };
             if let Some(el) = self.scene.elements.get_mut(index) {
+                if let Some(pts) = el.points.as_mut() {
+                    while pts.len() > 2 {
+                        let n = pts.len();
+                        if (pts[n - 1][0] - pts[n - 2][0]).hypot(pts[n - 1][1] - pts[n - 2][1])
+                            < 1e-6
+                        {
+                            pts.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                }
                 normalize_linear_anchor(el);
                 let total_len: f64 = el
                     .points
@@ -1327,6 +1337,11 @@ impl EditorController {
                     .unwrap_or(0.0);
                 if total_len < 2.0 {
                     remove = true;
+                } else {
+                    if !el.is_elbow_arrow() && el.roundness.is_some() {
+                        bow_linear_points_if_collinear(el, 0.14);
+                    }
+                    el.bump_version(gen(), now);
                 }
             }
             if remove {
@@ -1722,6 +1737,10 @@ impl EditorController {
         serialize_library(&self.library_items)
     }
 
+    pub fn try_save_library_str(&self) -> Result<String, String> {
+        drawcraft_core::try_serialize_library(&self.library_items).map_err(|e| e.to_string())
+    }
+
     pub fn add_selection_to_library(&mut self) -> Result<(), String> {
         if self.scene.selected_element_ids.is_empty() {
             return Err("Select at least one element".to_string());
@@ -1950,6 +1969,8 @@ impl EditorController {
             Tool::Selection => {
                 if let Some((idx, hit)) = self.hit_selected_linear_handle(scene_pt) {
                     self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
+                    let now = now_ms();
+                    let nonce = self.scene.next_nonce();
                     let point_idx = match hit {
                         LinearHandleHit::Point(pi) => pi,
                         LinearHandleHit::InsertMidpoint { insert_at, mid } => {
@@ -1958,6 +1979,7 @@ impl EditorController {
                                     pts.insert(insert_at, mid);
                                 }
                                 normalize_linear_anchor(el);
+                                el.bump_version(nonce, now);
                                 self.scene.bump_static_revision();
                             }
                             insert_at
@@ -4019,13 +4041,14 @@ mod tests {
         }
         let clean = smooth_freedraw_points(&raw, 0);
         let rough = smooth_freedraw_points(&raw, 2);
-        let max_dev = |pts: &[[f64; 2]]| -> f64 {
-            pts.iter()
-                .map(|p| p[1].abs())
-                .fold(0.0_f64, f64::max)
-        };
+        let max_dev =
+            |pts: &[[f64; 2]]| -> f64 { pts.iter().map(|p| p[1].abs()).fold(0.0_f64, f64::max) };
         // Architect (roughness=0) simplifies out the +-1.8px wobble completely.
-        assert!(max_dev(&clean) < 0.2, "clean stroke dev={}", max_dev(&clean));
+        assert!(
+            max_dev(&clean) < 0.2,
+            "clean stroke dev={}",
+            max_dev(&clean)
+        );
         // Cartoonist (roughness=2) preserves more hand-drawn wobble than Architect.
         assert!(max_dev(&rough) > max_dev(&clean));
         assert_eq!(clean.first(), raw.first());
@@ -4071,7 +4094,13 @@ mod tests {
         );
 
         // 4. Drag an endpoint handle directly without entering Edit Pts mode (+10px generous hit)
-        let end_pt = el_after_bend.points.as_ref().unwrap().last().copied().unwrap();
+        let end_pt = el_after_bend
+            .points
+            .as_ref()
+            .unwrap()
+            .last()
+            .copied()
+            .unwrap();
         let end_screen = ctrl
             .scene
             .camera
@@ -4080,7 +4109,13 @@ mod tests {
         ctrl.pointer_moved((340.0, 140.0), false, false);
         ctrl.pointer_up();
         let el_after_end = &ctrl.scene.elements[0];
-        let new_end = el_after_end.points.as_ref().unwrap().last().copied().unwrap();
+        let new_end = el_after_end
+            .points
+            .as_ref()
+            .unwrap()
+            .last()
+            .copied()
+            .unwrap();
         assert!((el_after_end.x + new_end[0] - 340.0).abs() < 1e-6);
         assert!((el_after_end.y + new_end[1] - 140.0).abs() < 1e-6);
 
@@ -4105,7 +4140,13 @@ mod tests {
         assert_eq!(
             drawcraft_core::generate_element_shapes(line_el)
                 .iter()
-                .filter(|item| matches!(item, drawcraft_core::GeneratedShapeItem::Rough { is_arrowhead: true, .. }))
+                .filter(|item| matches!(
+                    item,
+                    drawcraft_core::GeneratedShapeItem::Rough {
+                        is_arrowhead: true,
+                        ..
+                    }
+                ))
                 .count(),
             0,
             "Line must have zero arrowheads"
@@ -4145,10 +4186,20 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(arrow_heads.len(), 1, "Sharp arrow must render 1 > arrowhead");
+        assert_eq!(
+            arrow_heads.len(),
+            1,
+            "Sharp arrow must render 1 > arrowhead"
+        );
         let head_ops = &arrow_heads[0].sets[0].ops;
-        assert_eq!(head_ops.len(), 3, "Arrowhead must be Move + 2 LineTo forming >");
-        assert!(matches!(head_ops[1], drawcraft_rough::Op::LineTo(tx, ty) if (tx - 150.0).abs() < 1e-6 && ty.abs() < 1e-6));
+        assert_eq!(
+            head_ops.len(),
+            3,
+            "Arrowhead must be Move + 2 LineTo forming >"
+        );
+        assert!(
+            matches!(head_ops[1], drawcraft_rough::Op::LineTo(tx, ty) if (tx - 150.0).abs() < 1e-6 && ty.abs() < 1e-6)
+        );
     }
 
     #[test]
@@ -4199,11 +4250,157 @@ mod tests {
                     }
                     // Verify midpoint handle lies strictly inside bounding chord slab (never shoots to infinity)
                     let mid = linear_segment_midpoint(seg);
-                    assert!((mid[0] - 0.125 * (p1[0] + p2[0]) - 0.375 * (c1[0] + c2[0])).abs() < 1e-9);
+                    assert!(
+                        (mid[0] - 0.125 * (p1[0] + p2[0]) - 0.375 * (c1[0] + c2[0])).abs() < 1e-9
+                    );
                     let _ = (min_x, max_x);
                 }
-                LinearSegment::Line { .. } => panic!("expected cubic segment for curved >=3pt line"),
+                LinearSegment::Line { .. } => {
+                    panic!("expected cubic segment for curved >=3pt line")
+                }
             }
         }
+    }
+
+    #[test]
+    fn arrow_head_direction_matches_end_tangent_for_all_orientations_and_multipoint() {
+        let cases = [
+            ("right", (100.0, 100.0), (260.0, 100.0), [1.0, 0.0]),
+            ("left", (260.0, 100.0), (100.0, 100.0), [-1.0, 0.0]),
+            (
+                "down-right",
+                (100.0, 100.0),
+                (220.0, 220.0),
+                [
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ],
+            ),
+            (
+                "up-left",
+                (220.0, 220.0),
+                (100.0, 100.0),
+                [
+                    -std::f64::consts::FRAC_1_SQRT_2,
+                    -std::f64::consts::FRAC_1_SQRT_2,
+                ],
+            ),
+        ];
+
+        for (name, start, end, dir) in cases {
+            let mut ctrl = EditorController::new();
+            ctrl.scene.camera.zoom = 1.0;
+            ctrl.active_tool = Tool::Arrow;
+            ctrl.pointer_down(start, false, false, false);
+            ctrl.pointer_moved(end, false, false);
+            ctrl.pointer_up();
+
+            let arrow = &ctrl.scene.elements[0];
+            let shapes = drawcraft_core::generate_element_shapes(arrow);
+            let head = shapes
+                .iter()
+                .find_map(|item| match item {
+                    drawcraft_core::GeneratedShapeItem::Rough {
+                        drawable,
+                        is_arrowhead: true,
+                        ..
+                    } => Some(drawable),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name}: expected > arrowhead"));
+            let ops = &head.sets[0].ops;
+            assert_eq!(
+                ops.len(),
+                3,
+                "{name}: arrowhead should have Move + 2 LineTo"
+            );
+            let (
+                drawcraft_rough::Op::Move(x3, y3),
+                drawcraft_rough::Op::LineTo(tx, ty),
+                drawcraft_rough::Op::LineTo(x4, y4),
+            ) = (ops[0], ops[1], ops[2])
+            else {
+                panic!("{name}: unexpected arrowhead ops: {ops:?}");
+            };
+            let pts = arrow.points.as_ref().unwrap();
+            let last = pts.last().copied().unwrap();
+            assert!(
+                (tx - last[0]).abs() < 1e-6 && (ty - last[1]).abs() < 1e-6,
+                "{name}: tip ({tx},{ty}) must equal end point {last:?}"
+            );
+            // Both wings must trail behind the tip (negative dot product with travel direction)
+            let dot1 = (x3 - tx) * dir[0] + (y3 - ty) * dir[1];
+            let dot2 = (x4 - tx) * dir[0] + (y4 - ty) * dir[1];
+            assert!(
+                dot1 < -5.0 && dot2 < -5.0,
+                "{name}: wings must point backward: dot1={dot1}, dot2={dot2}"
+            );
+        }
+
+        // Multi-point arrow finished via double-click must trim trailing duplicate point and keep arrowhead
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+        ctrl.active_tool = Tool::Arrow;
+        ctrl.pointer_down((50.0, 50.0), false, false, false);
+        ctrl.pointer_up();
+        ctrl.pointer_moved((150.0, 50.0), false, false);
+        ctrl.pointer_down((150.0, 50.0), false, false, false);
+        ctrl.pointer_up();
+        ctrl.pointer_moved((220.0, 140.0), false, false);
+        ctrl.pointer_down((220.0, 140.0), false, false, false);
+        ctrl.pointer_double_click((220.0, 140.0));
+        let mp_arrow = &ctrl.scene.elements[0];
+        let pts = mp_arrow.points.as_ref().unwrap();
+        assert_eq!(
+            pts.len(),
+            3,
+            "double-click finish must trim trailing duplicate point: {pts:?}"
+        );
+        let has_head = drawcraft_core::generate_element_shapes(mp_arrow)
+            .iter()
+            .any(|item| {
+                matches!(
+                    item,
+                    drawcraft_core::GeneratedShapeItem::Rough {
+                        is_arrowhead: true,
+                        ..
+                    }
+                )
+            });
+        assert!(
+            has_head,
+            "multi-point arrow finished by double-click must keep > arrowhead"
+        );
+    }
+
+    #[test]
+    fn midpoint_insertion_places_point_on_stroke_and_bumps_version() {
+        let mut ctrl = EditorController::new();
+        ctrl.scene.camera.zoom = 1.0;
+        ctrl.active_tool = Tool::Line;
+        ctrl.pointer_down((100.0, 100.0), false, false, false);
+        ctrl.pointer_moved((300.0, 100.0), false, false);
+        ctrl.pointer_up();
+        let line_id = ctrl.scene.elements[0].id.clone();
+        ctrl.scene.clear_selection();
+        ctrl.scene.selected_element_ids.insert(line_id);
+
+        let ver_before = (
+            ctrl.scene.elements[0].version,
+            ctrl.scene.elements[0].version_nonce,
+        );
+        // Click midpoint handle at (200, 100) without dragging
+        ctrl.pointer_down((200.0, 100.0), false, false, false);
+        ctrl.pointer_up();
+        let el = &ctrl.scene.elements[0];
+        let pts = el.points.as_ref().unwrap();
+        assert_eq!(pts.len(), 3);
+        assert!((el.x + pts[1][0] - 200.0).abs() < 1e-6);
+        assert!((el.y + pts[1][1] - 100.0).abs() < 1e-6);
+        assert_ne!(
+            (el.version, el.version_nonce),
+            ver_before,
+            "clicking midpoint handle must bump element version so ShapeCache invalidates"
+        );
     }
 }
