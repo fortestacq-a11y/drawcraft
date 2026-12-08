@@ -6,7 +6,7 @@ use drawcraft_rough::{
     OpSet, OpSetKind, RoughGenerator, RoughOptions, StrokeOptions,
 };
 
-use crate::bounds::get_diamond_points;
+use crate::bounds::{get_diamond_points, get_triangle_points};
 use crate::constants::ROUGHNESS_CARTOONIST;
 use crate::element::{is_transparent, Element, StrokeStyle};
 
@@ -102,7 +102,7 @@ pub fn generate_rough_options(element: &Element, continuous_path: bool) -> Rough
     };
 
     match element.kind.as_str() {
-        "rectangle" | "iframe" | "embeddable" | "diamond" | "ellipse" => {
+        "rectangle" | "iframe" | "embeddable" | "triangle" | "diamond" | "ellipse" => {
             options.fill_style = element.fill_style.as_rough_fill();
             options.has_fill = !is_transparent(&element.background_color);
             if element.kind == "ellipse" {
@@ -953,6 +953,18 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
             } else {
                 rg.rectangle(0.0, 0.0, w, h, &generate_rough_options(element, false))
             };
+            vec![GeneratedShapeItem::Rough {
+                drawable,
+                fill_role: FillColorRole::ElementBackground,
+                is_arrowhead: false,
+            }]
+        }
+        "triangle" => {
+            let [top_x, top_y, right_x, right_y, left_x, left_y] = get_triangle_points(element);
+            let drawable = rg.polygon(
+                &[[top_x, top_y], [right_x, right_y], [left_x, left_y]],
+                &generate_rough_options(element, false),
+            );
             vec![GeneratedShapeItem::Rough {
                 drawable,
                 fill_role: FillColorRole::ElementBackground,

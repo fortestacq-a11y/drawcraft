@@ -55,6 +55,7 @@ pub enum Tool {
     Selection,
     Hand,
     Rectangle,
+    Triangle,
     Diamond,
     Ellipse,
     Arrow,
@@ -2096,9 +2097,10 @@ impl EditorController {
                     };
                 }
             }
-            Tool::Rectangle | Tool::Diamond | Tool::Ellipse => {
+            Tool::Rectangle | Tool::Triangle | Tool::Diamond | Tool::Ellipse => {
                 self.pending_gesture_before = Some(HistoryEntry::capture(&self.scene));
                 let kind = match self.active_tool {
+                    Tool::Triangle => "triangle",
                     Tool::Diamond => "diamond",
                     Tool::Ellipse => "ellipse",
                     _ => "rectangle",
@@ -2463,7 +2465,11 @@ impl EditorController {
                 if obj_snap
                     && matches!(
                         self.active_tool,
-                        Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Text
+                        Tool::Rectangle
+                            | Tool::Triangle
+                            | Tool::Diamond
+                            | Tool::Ellipse
+                            | Tool::Text
                     )
                 {
                     let res =

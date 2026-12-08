@@ -81,6 +81,16 @@ pub fn render_interactive_scene(
                             }
                         }
                     }
+                    "triangle" => {
+                        let mut pb = PathBuilder::new();
+                        pb.move_to(x + w / 2.0, y);
+                        pb.line_to(x + w, y + h);
+                        pb.line_to(x, y + h);
+                        pb.close();
+                        if let Some(path) = pb.finish() {
+                            painter.stroke(&path, bind_color, &stroke);
+                        }
+                    }
                     "diamond" => {
                         let mut pb = PathBuilder::new();
                         pb.move_to(x + w / 2.0, y);

@@ -19,6 +19,7 @@ pub enum IconId {
     Hand,
     Select,
     Rect,
+    Triangle,
     Diamond,
     Ellipse,
     Arrow,
@@ -34,7 +35,10 @@ pub enum IconId {
     Sun,
     Library,
     Hachure,
+    FillBackslash,
     CrossHatch,
+    FillHorizontal,
+    FillVertical,
     SolidFill,
     StrokeSolid,
     StrokeDashed,
@@ -96,6 +100,7 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::Hand,
     IconId::Select,
     IconId::Rect,
+    IconId::Triangle,
     IconId::Diamond,
     IconId::Ellipse,
     IconId::Arrow,
@@ -111,7 +116,10 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::Sun,
     IconId::Library,
     IconId::Hachure,
+    IconId::FillBackslash,
     IconId::CrossHatch,
+    IconId::FillHorizontal,
+    IconId::FillVertical,
     IconId::SolidFill,
     IconId::StrokeSolid,
     IconId::StrokeDashed,
@@ -334,6 +342,19 @@ const fn icon_def(id: IconId) -> IconDef {
             clip_paths: &[],
             extra_rects: &[],
         }
+            }
+        }
+        Triangle => {
+            const {
+                IconDef {
+                    view_box: 24.0,
+                    rotate_deg: 0.0,
+                    default_weight: 1.6,
+                    paths: &[PathLayer::stroke_only("M12 4L20 19H4Z")],
+                    clip_rect: None,
+                    clip_paths: &[],
+                    extra_rects: &[],
+                }
             }
         }
         Diamond => {
@@ -563,6 +584,19 @@ const fn icon_def(id: IconId) -> IconDef {
         }
             }
         }
+        FillBackslash => {
+            const {
+                IconDef {
+            view_box: 20.0,
+            rotate_deg: 0.0,
+            default_weight: 1.25,
+            paths: &[PathLayer::stroke_only("M5.879 2.625h8.242a3.254 3.254 0 0 1 3.254 3.254v8.242a3.254 3.254 0 0 1-3.254 3.254H5.88a3.254 3.254 0 0 1-3.254-3.254V5.88a3.254 3.254 0 0 1 3.254-3.254Z")],
+            clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
+            clip_paths: &["M2.258 4.844 15.156 17.742M7.324-.222 20.222 12.675M-.222 7.325 12.675 20.222M4.518 1.88 17.416 14.78"],
+            extra_rects: &[],
+        }
+            }
+        }
         CrossHatch => {
             const {
                 IconDef {
@@ -572,6 +606,32 @@ const fn icon_def(id: IconId) -> IconDef {
             paths: &[PathLayer::stroke_only("M5.879 2.625h8.242a3.254 3.254 0 0 1 3.254 3.254v8.242a3.254 3.254 0 0 1-3.254 3.254H5.88a3.254 3.254 0 0 1-3.254-3.254V5.88a3.254 3.254 0 0 1 3.254-3.254Z")],
             clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
             clip_paths: &["M2.426 15.044 15.044 2.426M7.383 20 20 7.383M0 12.617 12.617 0m-7.98 17.941L17.256 5.324m-2.211 12.25L2.426 4.956M20 12.617 7.383 0m5.234 20L0 7.383m17.941 7.98L5.324 2.745"],
+            extra_rects: &[],
+        }
+            }
+        }
+        FillHorizontal => {
+            const {
+                IconDef {
+            view_box: 20.0,
+            rotate_deg: 0.0,
+            default_weight: 1.25,
+            paths: &[PathLayer::stroke_only("M5.879 2.625h8.242a3.254 3.254 0 0 1 3.254 3.254v8.242a3.254 3.254 0 0 1-3.254 3.254H5.88a3.254 3.254 0 0 1-3.254-3.254V5.88a3.254 3.254 0 0 1 3.254-3.254Z")],
+            clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
+            clip_paths: &["M1.5 6.5 H18.5 M1.5 10 H18.5 M1.5 13.5 H18.5"],
+            extra_rects: &[],
+        }
+            }
+        }
+        FillVertical => {
+            const {
+                IconDef {
+            view_box: 20.0,
+            rotate_deg: 0.0,
+            default_weight: 1.25,
+            paths: &[PathLayer::stroke_only("M5.879 2.625h8.242a3.254 3.254 0 0 1 3.254 3.254v8.242a3.254 3.254 0 0 1-3.254 3.254H5.88a3.254 3.254 0 0 1-3.254-3.254V5.88a3.254 3.254 0 0 1 3.254-3.254Z")],
+            clip_rect: Some((2.625, 2.625, 14.75, 14.75, 3.254)),
+            clip_paths: &["M6.5 1.5 V18.5 M10 1.5 V18.5 M13.5 1.5 V18.5"],
             extra_rects: &[],
         }
             }
@@ -1575,11 +1635,11 @@ pub fn tool_dock_button(
     id: IconId,
     key_hint: &str,
     active: bool,
-    btn_size: f32,
+    btn_size: Vec2,
     icon_size: f32,
     hint_size: f32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(btn_size, btn_size), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
     let fg = paint_chip_chrome(ui, rect, &resp, t, CHIP_CORNER_RADIUS, active, false, false);
     let hint_col = if ui.is_enabled() {
         t.muted

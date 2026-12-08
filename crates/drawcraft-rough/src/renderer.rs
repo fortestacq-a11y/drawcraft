@@ -500,6 +500,11 @@ impl RoughContext {
 
     pub fn pattern_fill_polygons(&mut self, polygon_list: &[Vec<Point2>]) -> OpSet {
         match self.o.fill_style {
+            FillStyle::Backslash => {
+                self.hachure_fill_polygons(polygon_list, self.o.hachure_angle + 180.0)
+            }
+            FillStyle::Horizontal => self.hachure_fill_polygons(polygon_list, 0.0),
+            FillStyle::Vertical => self.hachure_fill_polygons(polygon_list, 90.0),
             FillStyle::CrossHatch => {
                 let mut set = self.hachure_fill_polygons(polygon_list, self.o.hachure_angle + 90.0);
                 let set2 = self.hachure_fill_polygons(polygon_list, self.o.hachure_angle + 180.0);

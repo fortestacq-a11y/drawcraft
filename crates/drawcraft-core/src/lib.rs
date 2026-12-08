@@ -31,9 +31,9 @@ pub use binding::{
 pub use bounds::{
     bounds_contain_bounds, do_bounds_intersect, element_center_point, get_common_bounds,
     get_diamond_points, get_element_absolute_coords, get_element_bounds, get_element_line_segments,
-    get_transform_handles, get_transform_handles_from_coords, hit_test_transform_handles,
-    is_inside_transform_handle, Bounds, TransformHandleDirection, TransformHandleType,
-    TransformHandles,
+    get_transform_handles, get_transform_handles_from_coords, get_triangle_points,
+    hit_test_transform_handles, is_inside_transform_handle, Bounds, TransformHandleDirection,
+    TransformHandleType, TransformHandles,
 };
 pub use collision::{
     distance_to_element, hit_element_bounding_box, hit_element_itself, is_point_in_element,

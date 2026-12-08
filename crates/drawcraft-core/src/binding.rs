@@ -25,6 +25,7 @@ pub fn is_bindable_element(element: &Element) -> bool {
         && (matches!(
             element.kind.as_str(),
             "rectangle"
+                | "triangle"
                 | "diamond"
                 | "ellipse"
                 | "iframe"

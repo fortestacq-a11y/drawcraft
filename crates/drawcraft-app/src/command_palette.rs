@@ -86,7 +86,7 @@ pub const PALETTE_COMMANDS: &[PaletteCommand] = &[
         icon: IconId::Select,
         label: "Selection",
         keywords: "select pointer cursor",
-        shortcut: &["1"],
+        shortcut: &["S"],
         action: PaletteAction::SelectTool(Tool::Selection),
     },
     PaletteCommand {
@@ -104,8 +104,17 @@ pub const PALETTE_COMMANDS: &[PaletteCommand] = &[
         icon: IconId::Rect,
         label: "Rectangle",
         keywords: "rectangle box square",
-        shortcut: &["2"],
+        shortcut: &["1"],
         action: PaletteAction::SelectTool(Tool::Rectangle),
+    },
+    PaletteCommand {
+        id: "tool.triangle",
+        category: PaletteCategory::Tools,
+        icon: IconId::Triangle,
+        label: "Triangle",
+        keywords: "triangle polygon shape",
+        shortcut: &["2"],
+        action: PaletteAction::SelectTool(Tool::Triangle),
     },
     PaletteCommand {
         id: "tool.diamond",

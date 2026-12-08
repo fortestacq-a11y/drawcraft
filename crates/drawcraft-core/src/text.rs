@@ -536,7 +536,7 @@ fn ensure_subpath(
 pub fn is_valid_text_container(element: &Element) -> bool {
     matches!(
         element.kind.as_str(),
-        "rectangle" | "stickynote" | "ellipse" | "diamond" | "arrow"
+        "rectangle" | "stickynote" | "ellipse" | "triangle" | "diamond" | "arrow"
     )
 }
 
@@ -577,6 +577,9 @@ pub fn get_container_coords(container: &Element) -> Point {
     } else if container.kind == "diamond" {
         offset_x += container.width / 4.0;
         offset_y += container.height / 4.0;
+    } else if container.kind == "triangle" {
+        offset_x += container.width / 4.0;
+        offset_y += container.height * 0.42;
     }
     [container.x + offset_x, container.y + offset_y]
 }
@@ -593,7 +596,7 @@ pub fn get_bound_text_max_width(container: &Element, bound_text: Option<&Element
         "ellipse" => {
             ((container.width / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0
         }
-        "diamond" => (container.width / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
+        "diamond" | "triangle" => (container.width / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
         _ => container.width - BOUND_TEXT_PADDING * 2.0,
     }
 }
@@ -610,7 +613,7 @@ pub fn get_bound_text_max_height(container: &Element, bound_text: &Element) -> f
         "ellipse" => {
             ((container.height / 2.0) * std::f64::consts::SQRT_2).round() - BOUND_TEXT_PADDING * 2.0
         }
-        "diamond" => (container.height / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
+        "diamond" | "triangle" => (container.height / 2.0).round() - BOUND_TEXT_PADDING * 2.0,
         _ => container.height - BOUND_TEXT_PADDING * 2.0,
     }
 }

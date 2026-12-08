@@ -84,6 +84,8 @@ pub struct FloatingClusterStyle {
     pub padding: Margin,
     pub chip_gap: f32,
     pub chip_height: f32,
+    pub left_chip_width: f32,
+    pub tool_chip_width: f32,
     pub icon_size: f32,
     pub hint_size: f32,
 }
@@ -390,11 +392,16 @@ impl UiMetrics {
         let window_factor = (viewport_w / 1680.0)
             .min(viewport_h / 960.0)
             .clamp(0.48, 1.02);
-        let max_top_fit = ((viewport_w - 48.0) / 1060.0).clamp(0.55, 1.45);
+        let max_top_fit = ((viewport_w - 48.0) / 1280.0).clamp(0.55, 1.45);
         let chrome_scale = (UI_SCALE * window_factor)
             .min(max_top_fit)
             .clamp(0.58, 1.42);
         let top_btn_h = (34.0 * chrome_scale).round().clamp(24.0, 44.0);
+        let wide_lerp = ((viewport_w - 760.0) / 560.0).clamp(0.0, 1.0);
+        let left_ratio = 1.58 + ((67.0 / 38.0) - 1.58) * wide_lerp;
+        let tool_ratio = 1.00 + ((50.0 / 38.0) - 1.00) * wide_lerp;
+        let left_chip_width = (top_btn_h * left_ratio).round();
+        let tool_chip_width = (top_btn_h * tool_ratio).round();
         let top_icon_size = (15.0 * chrome_scale).round().clamp(12.0, 21.0);
         let island_pad = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 6.0) as i8;
         let chip_gap = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 5.0);
@@ -405,6 +412,8 @@ impl UiMetrics {
             padding: Margin::same(island_pad),
             chip_gap,
             chip_height: top_btn_h,
+            left_chip_width,
+            tool_chip_width,
             icon_size: top_icon_size,
             hint_size: (8.0 * chrome_scale).clamp(7.5, 10.5),
         };

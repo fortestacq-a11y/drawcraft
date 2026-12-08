@@ -8,8 +8,8 @@ use drawcraft_math::{
 use drawcraft_rough::Op;
 
 use crate::bounds::{
-    deconstruct_diamond_element, deconstruct_rectanguloid_element, element_center_point,
-    get_center_for_bounds, get_element_bounds, Bounds,
+    deconstruct_diamond_element, deconstruct_rectanguloid_element, deconstruct_triangle_element,
+    element_center_point, get_center_for_bounds, get_element_bounds, Bounds,
 };
 use crate::element::{is_transparent, Element};
 use crate::shape::{
@@ -85,6 +85,12 @@ pub fn deconstruct_linear_or_freedraw_element(element: &Element) -> (Vec<LineSeg
 /// Port of `distanceToElement` from `packages/element/src/distance.ts`.
 pub fn distance_to_element(element: &Element, p: Point) -> f64 {
     match element.kind.as_str() {
+        "triangle" => {
+            let center = element_center_point(element);
+            let rotated = point_rotate_rads(p, center, -element.angle);
+            let (sides, curves) = deconstruct_triangle_element(element, 0.0);
+            min_distance_sides_and_curves(rotated, &sides, &curves)
+        }
         "diamond" => {
             let center = element_center_point(element);
             let rotated = point_rotate_rads(p, center, -element.angle);
@@ -239,6 +245,13 @@ pub fn intersect_element_with_line_segment(
             .into_iter()
             .map(|p| point_rotate_rads(p, center, element.angle))
             .collect()
+        }
+        "triangle" => {
+            let ra = point_rotate_rads(seg[0], center, -element.angle);
+            let rb = point_rotate_rads(seg[1], center, -element.angle);
+            let rot_seg = line_segment(ra, rb);
+            let (sides, corners) = deconstruct_triangle_element(element, offset);
+            collect_intersections(&sides, &corners, rot_seg, center, element.angle)
         }
         "diamond" => {
             let ra = point_rotate_rads(seg[0], center, -element.angle);

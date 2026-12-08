@@ -77,6 +77,7 @@ impl Session {
             Tool::Selection => "selection",
             Tool::Hand => "hand",
             Tool::Rectangle => "rectangle",
+            Tool::Triangle => "triangle",
             Tool::Diamond => "diamond",
             Tool::Ellipse => "ellipse",
             Tool::Arrow => "arrow",
@@ -94,6 +95,7 @@ impl Session {
             "selection" | "select" | "pointer" => Ok(Tool::Selection),
             "hand" | "pan" => Ok(Tool::Hand),
             "rectangle" | "rect" => Ok(Tool::Rectangle),
+            "triangle" => Ok(Tool::Triangle),
             "diamond" => Ok(Tool::Diamond),
             "ellipse" | "circle" => Ok(Tool::Ellipse),
             "arrow" => Ok(Tool::Arrow),
@@ -104,7 +106,7 @@ impl Session {
             "eraser" => Ok(Tool::Eraser),
             "laser" => Ok(Tool::Laser),
             _ => Err(format!(
-                "unknown tool `{name}` (selection|hand|rectangle|diamond|ellipse|arrow|line|freedraw|text|frame|eraser|laser)"
+                "unknown tool `{name}` (selection|hand|rectangle|triangle|diamond|ellipse|arrow|line|freedraw|text|frame|eraser|laser)"
             )),
         }
     }

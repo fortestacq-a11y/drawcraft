@@ -76,6 +76,7 @@ pub(crate) struct DrawCraftDesktopApp {
     pub(crate) show_properties: bool,
     pub(crate) show_library: bool,
     show_menu_popover: bool,
+    context_menu_pos: Option<egui::Pos2>,
     show_shortcuts_dialog: bool,
     show_about_dialog: bool,
     color_picker: ColorPickerState,
@@ -125,6 +126,7 @@ impl DrawCraftDesktopApp {
             show_properties: true,
             show_library: false,
             show_menu_popover: false,
+            context_menu_pos: None,
             show_shortcuts_dialog: false,
             show_about_dialog: false,
             color_picker: ColorPickerState::default(),
@@ -869,6 +871,7 @@ impl DrawCraftDesktopApp {
                 }
             }
             if i.key_pressed(egui::Key::Escape) {
+                self.context_menu_pos = None;
                 self.ctrl.finish_linear_creation();
                 self.ctrl.snap_lines.clear();
                 if self.ctrl.editing_linear_id.is_some() {
@@ -881,12 +884,14 @@ impl DrawCraftDesktopApp {
                 self.ctrl.active_tool = Tool::Selection;
             }
             if !cmd && !alt {
-                if i.key_pressed(egui::Key::V) || i.key_pressed(egui::Key::Num1) {
+                if i.key_pressed(egui::Key::V) || i.key_pressed(egui::Key::S) {
                     self.ctrl.active_tool = Tool::Selection;
                 } else if i.key_pressed(egui::Key::H) {
                     self.ctrl.active_tool = Tool::Hand;
-                } else if i.key_pressed(egui::Key::R) || i.key_pressed(egui::Key::Num2) {
+                } else if i.key_pressed(egui::Key::R) || i.key_pressed(egui::Key::Num1) {
                     self.ctrl.active_tool = Tool::Rectangle;
+                } else if i.key_pressed(egui::Key::Num2) {
+                    self.ctrl.active_tool = Tool::Triangle;
                 } else if i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::Num3) {
                     self.ctrl.active_tool = Tool::Diamond;
                 } else if i.key_pressed(egui::Key::O) || i.key_pressed(egui::Key::Num4) {
@@ -1355,7 +1360,8 @@ impl DrawCraftDesktopApp {
         let chrome_s = metrics.chrome_scale;
         let mut bounds = TopBarBounds::default();
 
-        // 1. Top-Left Cluster: Menu, Props toggle, Grid toggle, Snap toggle
+        // 1. Top-Left Cluster: Menu, Props toggle, Grid toggle (3 equal-width chips)
+        let left_chip_size = egui::vec2(cluster.left_chip_width, top_btn_h);
         let left_resp = egui::Area::new(egui::Id::new("top_left_island"))
             .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.island_top])
             .order(egui::Order::Middle)
@@ -1370,7 +1376,7 @@ impl DrawCraftDesktopApp {
                             palette,
                             IconId::Menu,
                             self.show_menu_popover,
-                            egui::vec2(top_btn_h, top_btn_h),
+                            left_chip_size,
                             top_icon_sz,
                             false,
                         )
@@ -1387,7 +1393,7 @@ impl DrawCraftDesktopApp {
                             "Props",
                             self.show_properties,
                             false,
-                            egui::vec2((56.0 * chrome_s).round(), top_btn_h),
+                            left_chip_size,
                         )
                         .on_hover_text("Toggle Properties panel");
                         bounds.props = r_props.rect;
@@ -1400,7 +1406,7 @@ impl DrawCraftDesktopApp {
                             palette,
                             IconId::Grid,
                             self.ctrl.scene.grid_mode_enabled,
-                            egui::vec2(top_btn_h, top_btn_h),
+                            left_chip_size,
                             top_icon_sz,
                             false,
                         )
@@ -1409,27 +1415,13 @@ impl DrawCraftDesktopApp {
                         if r_grid.clicked() {
                             self.ctrl.scene.toggle_grid_mode();
                         }
-                        let r_snap = seg_button(
-                            ui,
-                            &mut self.icons,
-                            palette,
-                            Some(IconId::Magnet),
-                            "Snap",
-                            self.ctrl.scene.objects_snap_mode_enabled,
-                            false,
-                            egui::vec2((68.0 * chrome_s).round(), top_btn_h),
-                        )
-                        .on_hover_text("Snap to objects (Alt+S)");
-                        bounds.snap = r_snap.rect;
-                        if r_snap.clicked() {
-                            self.ctrl.scene.toggle_objects_snap_mode();
-                        }
                     });
                 });
             });
         bounds.left_cluster = left_resp.response.rect;
 
         // 2. Top-Center Floating DrawCraft Tool Dock: single container with thin vertical dividers
+        let tool_chip_size = egui::vec2(cluster.tool_chip_width, top_btn_h);
         let center_resp = egui::Area::new(egui::Id::new("top_toolbar"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, metrics.island_top])
             .order(egui::Order::Middle)
@@ -1450,7 +1442,7 @@ impl DrawCraftDesktopApp {
                             },
                             "Q",
                             self.ctrl.tool_locked,
-                            top_btn_h,
+                            tool_chip_size,
                             cluster.icon_size,
                             cluster.hint_size,
                         )
@@ -1468,8 +1460,9 @@ impl DrawCraftDesktopApp {
 
                         for (tool, icon, hint, tip) in [
                             (Tool::Hand, IconId::Hand, "H", "Hand (panning tool) — H"),
-                            (Tool::Selection, IconId::Select, "1", "Selection — V or 1"),
-                            (Tool::Rectangle, IconId::Rect, "2", "Rectangle — R or 2"),
+                            (Tool::Selection, IconId::Select, "s", "Selection — S or V"),
+                            (Tool::Rectangle, IconId::Rect, "1", "Rectangle — R or 1"),
+                            (Tool::Triangle, IconId::Triangle, "2", "Triangle — 2"),
                             (Tool::Diamond, IconId::Diamond, "3", "Diamond — D or 3"),
                             (Tool::Ellipse, IconId::Ellipse, "4", "Ellipse — O or 4"),
                             (Tool::Arrow, IconId::Arrow, "5", "Arrow — A or 5"),
@@ -1484,7 +1477,7 @@ impl DrawCraftDesktopApp {
                                 icon,
                                 hint,
                                 self.ctrl.active_tool == tool,
-                                top_btn_h,
+                                tool_chip_size,
                                 cluster.icon_size,
                                 cluster.hint_size,
                             )
@@ -1493,6 +1486,7 @@ impl DrawCraftDesktopApp {
                                 Tool::Hand => bounds.hand = r.rect,
                                 Tool::Selection => bounds.selection = r.rect,
                                 Tool::Rectangle => bounds.rectangle = r.rect,
+                                Tool::Triangle => bounds.triangle = r.rect,
                                 Tool::Diamond => bounds.diamond = r.rect,
                                 Tool::Ellipse => bounds.ellipse = r.rect,
                                 Tool::Arrow => bounds.arrow = r.rect,
@@ -1513,7 +1507,7 @@ impl DrawCraftDesktopApp {
                             IconId::Image,
                             "9",
                             false,
-                            top_btn_h,
+                            tool_chip_size,
                             cluster.icon_size,
                             cluster.hint_size,
                         )
@@ -1540,7 +1534,7 @@ impl DrawCraftDesktopApp {
                                 icon,
                                 hint,
                                 self.ctrl.active_tool == tool,
-                                top_btn_h,
+                                tool_chip_size,
                                 cluster.icon_size,
                                 cluster.hint_size,
                             )
@@ -1570,6 +1564,7 @@ impl DrawCraftDesktopApp {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_height(top_btn_h);
                         ui.spacing_mut().item_spacing.x = cluster.chip_gap;
+                        let right_pill_w = (84.0 * chrome_s).round().clamp(58.0, 96.0);
                         let r_export = seg_button(
                             ui,
                             &mut self.icons,
@@ -1578,7 +1573,7 @@ impl DrawCraftDesktopApp {
                             "Export",
                             false,
                             true,
-                            egui::vec2((82.0 * chrome_s).round(), top_btn_h),
+                            egui::vec2(right_pill_w, top_btn_h),
                         )
                         .on_hover_text("Export PNG / SVG (Ctrl+Shift+E)");
                         bounds.export = r_export.rect;
@@ -1613,7 +1608,7 @@ impl DrawCraftDesktopApp {
                             "Library",
                             self.show_library,
                             false,
-                            egui::vec2((82.0 * chrome_s).round(), top_btn_h),
+                            egui::vec2(right_pill_w, top_btn_h),
                         )
                         .on_hover_text("Toggle Library drawer");
                         bounds.library = r_lib.rect;
@@ -1637,11 +1632,11 @@ struct TopBarBounds {
     menu: egui::Rect,
     props: egui::Rect,
     grid: egui::Rect,
-    snap: egui::Rect,
     lock: egui::Rect,
     hand: egui::Rect,
     selection: egui::Rect,
     rectangle: egui::Rect,
+    triangle: egui::Rect,
     diamond: egui::Rect,
     ellipse: egui::Rect,
     arrow: egui::Rect,
@@ -1667,11 +1662,11 @@ impl Default for TopBarBounds {
             menu: n,
             props: n,
             grid: n,
-            snap: n,
             lock: n,
             hand: n,
             selection: n,
             rectangle: n,
+            triangle: n,
             diamond: n,
             ellipse: n,
             arrow: n,
@@ -1896,6 +1891,7 @@ impl DrawCraftDesktopApp {
 
                 if !modal_blocking && primary_down && response.hovered() {
                     self.show_menu_popover = false;
+                    self.context_menu_pos = None;
                     if let Some(eye_target) = self.color_picker.eyedropper_target {
                         if let Some(pos) = hover_pos {
                             if let Some((cw, ch, rgba)) = &self.last_canvas_rgba {
@@ -1949,6 +1945,28 @@ impl DrawCraftDesktopApp {
                                 );
                             }
                         }
+                    }
+                }
+
+                if !modal_blocking && response.secondary_clicked() {
+                    if let Some(pos) = hover_pos.or(latest_pos) {
+                        let local = (pos.x - rect.min.x, pos.y - rect.min.y);
+                        let scene_pt = self
+                            .ctrl
+                            .scene
+                            .camera
+                            .screen_to_scene(local.0, local.1);
+                        if let Some(idx) = self.ctrl.scene.hit_test_topmost(scene_pt) {
+                            let hit_id = self.ctrl.scene.elements[idx].id.clone();
+                            if !self.ctrl.scene.selected_element_ids.contains(&hit_id) {
+                                self.ctrl.scene.selected_element_ids.clear();
+                                self.ctrl.scene.selected_element_ids.insert(hit_id);
+                                self.ctrl.scene.normalize_group_selection();
+                            }
+                        }
+                        self.show_menu_popover = false;
+                        self.color_picker.open_target = None;
+                        self.context_menu_pos = Some(pos);
                     }
                 }
 
@@ -2041,11 +2059,6 @@ impl DrawCraftDesktopApp {
                 .chip_height
                 .min(max_row_h)
                 .clamp(26.0, cluster.chip_height);
-            let label_font_sz = (row_h * 0.36).clamp(11.5, 15.0);
-            let keycap_font_sz = (row_h * 0.28).clamp(9.5, 11.5);
-            let icon_sz = cluster.icon_size.min(row_h * 0.56);
-            let icon_center_offset = (row_h * 0.50).round();
-            let label_offset = icon_center_offset + icon_sz * 0.5 + (8.0 * chrome_s / 1.40).round();
 
             egui::Area::new(egui::Id::new("main_menu_popover"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.panel_top])
@@ -2117,80 +2130,21 @@ impl DrawCraftDesktopApp {
 
                         for (group_idx, group) in groups.into_iter().enumerate() {
                             if group_idx > 0 {
-                                let (div_rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(menu_w, BORDER_WIDTH),
-                                    Sense::hover(),
-                                );
-                                ui.painter().rect_filled(
-                                    div_rect,
-                                    CornerRadius::ZERO,
-                                    palette.border,
-                                );
+                                paint_menu_divider(ui, &palette, menu_w);
                             }
                             for (icon, label, sc, entry) in group {
-                                let (rect, resp) =
-                                    ui.allocate_exact_size(egui::vec2(menu_w, row_h), Sense::click());
-                                let fg = paint_chip_chrome(
+                                let resp = paint_menu_row(
                                     ui,
-                                    rect,
-                                    &resp,
+                                    &mut self.icons,
                                     &palette,
-                                    RADIUS_WIDGET,
-                                    false,
-                                    false,
-                                    false,
-                                );
-                                self.icons.draw(
-                                    ui,
+                                    menu_w,
+                                    row_h,
                                     *icon,
-                                    egui::pos2(rect.left() + icon_center_offset, rect.center().y),
-                                    icon_sz,
-                                    fg,
+                                    label,
+                                    sc,
+                                    chrome_s,
+                                    false,
                                 );
-                                ui.painter().text(
-                                    egui::pos2(rect.left() + label_offset, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    *label,
-                                    FontId::proportional(label_font_sz),
-                                    fg,
-                                );
-                                if !sc.is_empty() {
-                                    let galley = ui.painter().layout_no_wrap(
-                                        (*sc).to_string(),
-                                        FontId::proportional(keycap_font_sz),
-                                        palette.muted,
-                                    );
-                                    let pill_pad_x = (8.0 * chrome_s / 1.40).round().max(6.0);
-                                    let pill_w = galley.size().x + pill_pad_x;
-                                    let pill_h = (row_h * 0.56).round().clamp(16.0, 22.0);
-                                    let right_inset = (row_h * 0.22).round().max(6.0);
-                                    let pill_rect = egui::Rect::from_min_size(
-                                        egui::pos2(
-                                            rect.right() - right_inset - pill_w,
-                                            rect.center().y - pill_h * 0.5,
-                                        ),
-                                        egui::vec2(pill_w, pill_h),
-                                    );
-                                    ui.painter().rect_filled(
-                                        pill_rect,
-                                        CornerRadius::same(RADIUS_KEYCAP),
-                                        palette.island,
-                                    );
-                                    ui.painter().rect_stroke(
-                                        pill_rect,
-                                        CornerRadius::same(RADIUS_KEYCAP),
-                                        Stroke::new(BORDER_WIDTH, palette.border),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    ui.painter().galley(
-                                        egui::pos2(
-                                            pill_rect.center().x - galley.size().x * 0.5,
-                                            pill_rect.center().y - galley.size().y * 0.5,
-                                        ),
-                                        galley,
-                                        palette.muted,
-                                    );
-                                }
                                 if resp.clicked() {
                                     close_menu = true;
                                     match entry {
@@ -2213,6 +2167,257 @@ impl DrawCraftDesktopApp {
                 });
             if close_menu {
                 self.show_menu_popover = false;
+            }
+        }
+
+        // Canvas / Shape Right-Click Context Menu (Layers & Actions moved from PropsPanel)
+        if let Some(ctx_pos) = self.context_menu_pos {
+            let mut close_ctx = false;
+            let cluster = metrics.cluster;
+            let menu_pad = cluster.padding.left;
+            let item_gap = cluster.chip_gap;
+            let menu_w = (206.0 * chrome_s / 1.40).round().clamp(176.0, 232.0);
+            let row_h = cluster.chip_height.clamp(26.0, 34.0);
+            let sel_snapshot: Vec<drawcraft_core::Element> = self
+                .ctrl
+                .scene
+                .selected_elements()
+                .into_iter()
+                .cloned()
+                .collect();
+            let has_sel = !sel_snapshot.is_empty();
+            let locked = has_sel && sel_snapshot.iter().all(|e| e.locked);
+            let can_ungroup = has_sel && sel_snapshot.iter().any(|e| !e.group_ids.is_empty());
+
+            let est_rows = if has_sel { 9.0 } else { 3.0 };
+            let est_h = est_rows * (row_h + item_gap) + f32::from(menu_pad) * 2.0 + 18.0;
+            let anchor_x = ctx_pos
+                .x
+                .clamp(12.0, (viewport_w - menu_w - f32::from(menu_pad) * 2.0 - 12.0).max(12.0));
+            let anchor_y = ctx_pos
+                .y
+                .clamp(top_offset + 8.0, (viewport_h - est_h - 12.0).max(top_offset + 8.0));
+
+            let area_resp = egui::Area::new(egui::Id::new("canvas_context_menu"))
+                .fixed_pos([anchor_x, anchor_y])
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    palette.cluster_frame(&cluster).show(ui, |ui| {
+                        ui.set_width(menu_w);
+                        ui.spacing_mut().item_spacing.y = item_gap;
+
+                        if has_sel {
+                            for (icon, label, sc, z_act) in [
+                                (
+                                    IconId::BringToFront,
+                                    "Bring to front",
+                                    "Ctrl+Shift+]",
+                                    ZOrderAction::BringToFront,
+                                ),
+                                (
+                                    IconId::BringForward,
+                                    "Bring forward",
+                                    "Ctrl+]",
+                                    ZOrderAction::BringForward,
+                                ),
+                                (
+                                    IconId::SendBackward,
+                                    "Send backward",
+                                    "Ctrl+[",
+                                    ZOrderAction::SendBackward,
+                                ),
+                                (
+                                    IconId::SendToBack,
+                                    "Send to back",
+                                    "Ctrl+Shift+[",
+                                    ZOrderAction::SendToBack,
+                                ),
+                            ] {
+                                if paint_menu_row(
+                                    ui,
+                                    &mut self.icons,
+                                    &palette,
+                                    menu_w,
+                                    row_h,
+                                    icon,
+                                    label,
+                                    sc,
+                                    chrome_s,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    self.ctrl.zindex_action(z_act);
+                                    close_ctx = true;
+                                }
+                            }
+                            paint_menu_divider(ui, &palette, menu_w);
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Duplicate,
+                                "Duplicate",
+                                "Ctrl+D",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.duplicate_selected(10.0, 10.0);
+                                close_ctx = true;
+                            }
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                if can_ungroup {
+                                    IconId::Ungroup
+                                } else {
+                                    IconId::Group
+                                },
+                                if can_ungroup { "Ungroup" } else { "Group" },
+                                if can_ungroup { "Ctrl+Shift+G" } else { "Ctrl+G" },
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                if can_ungroup {
+                                    self.ctrl.ungroup_selected();
+                                } else {
+                                    self.ctrl.group_selected();
+                                }
+                                close_ctx = true;
+                            }
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                if locked { IconId::Unlock } else { IconId::Lock },
+                                if locked { "Unlock" } else { "Lock" },
+                                "",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.toggle_selected_locked();
+                                close_ctx = true;
+                            }
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Library,
+                                "Save to library",
+                                "",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                if let Err(err) = self.ctrl.add_selection_to_library() {
+                                    self.ctrl.status_message = Some(err);
+                                }
+                                close_ctx = true;
+                            }
+                            paint_menu_divider(ui, &palette, menu_w);
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Trash,
+                                "Delete",
+                                "Del",
+                                chrome_s,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.delete_selected();
+                                close_ctx = true;
+                            }
+                        } else {
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Select,
+                                "Select all",
+                                "Ctrl+A",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.scene.select_all();
+                                close_ctx = true;
+                            }
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Grid,
+                                if self.ctrl.scene.grid_mode_enabled {
+                                    "Hide grid"
+                                } else {
+                                    "Show grid"
+                                },
+                                "Ctrl+'",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.scene.toggle_grid_mode();
+                                close_ctx = true;
+                            }
+                            if paint_menu_row(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                menu_w,
+                                row_h,
+                                IconId::Magnet,
+                                if self.ctrl.scene.objects_snap_mode_enabled {
+                                    "Disable object snap"
+                                } else {
+                                    "Enable object snap"
+                                },
+                                "Alt+S",
+                                chrome_s,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.ctrl.scene.toggle_objects_snap_mode();
+                                close_ctx = true;
+                            }
+                        }
+                    });
+                });
+
+            let outside_click = ctx.input(|i| i.pointer.primary_pressed())
+                && ctx
+                    .input(|i| i.pointer.hover_pos().or_else(|| i.pointer.latest_pos()))
+                    .is_some_and(|p| !area_resp.response.rect.contains(p));
+            if close_ctx || outside_click {
+                self.context_menu_pos = None;
             }
         }
 
@@ -2804,7 +3009,7 @@ impl DrawCraftDesktopApp {
                             });
                             for (action, keys) in [
                                 ("Command palette", "Ctrl+/"),
-                                ("Tools (Select..Image)", "1..9 / V,R,D,O,A,L,P,T"),
+                                ("Tools (Rect..Image / Select)", "1..9 / S (V)"),
                                 ("Frame / Eraser / Laser", "F / 0 (E) / K"),
                                 ("Keep tool active / Pan", "Q / H (Space+Drag)"),
                                 ("Undo / Redo", "Ctrl+Z / Ctrl+Shift+Z"),
@@ -3301,6 +3506,94 @@ fn main() -> eframe::Result<()> {
     }
 }
 
+fn paint_menu_divider(ui: &mut egui::Ui, palette: &ThemePalette, width: f32) {
+    let (div_rect, _) = ui.allocate_exact_size(egui::vec2(width, BORDER_WIDTH), Sense::hover());
+    ui.painter()
+        .rect_filled(div_rect, CornerRadius::ZERO, palette.border);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_menu_row(
+    ui: &mut egui::Ui,
+    icons: &mut IconCache,
+    palette: &ThemePalette,
+    menu_w: f32,
+    row_h: f32,
+    icon: IconId,
+    label: &str,
+    sc: &str,
+    chrome_s: f32,
+    danger: bool,
+) -> egui::Response {
+    let label_font_sz = (row_h * 0.36).clamp(11.5, 14.5);
+    let keycap_font_sz = (row_h * 0.28).clamp(9.5, 11.5);
+    let icon_sz = (row_h * 0.52).clamp(13.0, 18.0);
+    let icon_center_offset = (row_h * 0.50).round();
+    let label_offset = icon_center_offset + icon_sz * 0.5 + (8.0 * chrome_s / 1.40).round();
+
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(menu_w, row_h), Sense::click());
+    let base_fg = paint_chip_chrome(
+        ui,
+        rect,
+        &resp,
+        palette,
+        RADIUS_WIDGET,
+        false,
+        false,
+        false,
+    );
+    let fg = if danger { palette.danger } else { base_fg };
+    icons.draw(
+        ui,
+        icon,
+        egui::pos2(rect.left() + icon_center_offset, rect.center().y),
+        icon_sz,
+        fg,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + label_offset, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(label_font_sz),
+        fg,
+    );
+    if !sc.is_empty() {
+        let galley = ui.painter().layout_no_wrap(
+            sc.to_string(),
+            FontId::proportional(keycap_font_sz),
+            palette.muted,
+        );
+        let pill_pad_x = (8.0 * chrome_s / 1.40).round().max(6.0);
+        let pill_w = galley.size().x + pill_pad_x;
+        let pill_h = (row_h * 0.56).round().clamp(16.0, 22.0);
+        let right_inset = (row_h * 0.22).round().max(6.0);
+        let pill_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.right() - right_inset - pill_w,
+                rect.center().y - pill_h * 0.5,
+            ),
+            egui::vec2(pill_w, pill_h),
+        );
+        ui.painter()
+            .rect_filled(pill_rect, CornerRadius::same(RADIUS_KEYCAP), palette.island);
+        ui.painter().rect_stroke(
+            pill_rect,
+            CornerRadius::same(RADIUS_KEYCAP),
+            Stroke::new(BORDER_WIDTH, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            egui::pos2(
+                pill_rect.center().x - galley.size().x * 0.5,
+                pill_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            palette.muted,
+        );
+    }
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3350,11 +3643,11 @@ mod tests {
                     ("menu", bounds.menu),
                     ("props", bounds.props),
                     ("grid", bounds.grid),
-                    ("snap", bounds.snap),
                     ("lock", bounds.lock),
                     ("hand", bounds.hand),
                     ("selection", bounds.selection),
                     ("rectangle", bounds.rectangle),
+                    ("triangle", bounds.triangle),
                     ("diamond", bounds.diamond),
                     ("ellipse", bounds.ellipse),
                     ("arrow", bounds.arrow),
@@ -3383,14 +3676,16 @@ mod tests {
                     );
                 }
 
-                // Tool buttons share identical square dimensions matching top-left/top-right button height
+                // Tool buttons share identical pill dimensions matching metrics.cluster.tool_chip_width x top height
                 let expected_h = bounds.menu.height();
+                let expected_tool_w = metrics.cluster.tool_chip_width;
                 assert!((bounds.theme.height() - expected_h).abs() < 0.01);
                 for (name, rect) in [
                     ("lock", bounds.lock),
                     ("hand", bounds.hand),
                     ("selection", bounds.selection),
                     ("rectangle", bounds.rectangle),
+                    ("triangle", bounds.triangle),
                     ("diamond", bounds.diamond),
                     ("ellipse", bounds.ellipse),
                     ("arrow", bounds.arrow),
@@ -3403,9 +3698,9 @@ mod tests {
                     ("laser", bounds.laser),
                 ] {
                     assert!(
-                        (rect.width() - expected_h).abs() < 0.01
+                        (rect.width() - expected_tool_w).abs() < 0.01
                             && (rect.height() - expected_h).abs() < 0.01,
-                        "{name} {}x{} != {expected_h}x{expected_h}",
+                        "{name} {}x{} != {expected_tool_w}x{expected_h}",
                         rect.width(),
                         rect.height()
                     );

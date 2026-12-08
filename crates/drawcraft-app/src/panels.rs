@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use drawcraft_core::zindex::ZOrderAction;
 use drawcraft_core::{
     get_common_bounds, get_frame_like_title, is_transparent, FillStyle, Scene, StrokeStyle,
     COLOR_BLUE, COLOR_BRONZE, COLOR_CYAN, COLOR_GRAPE, COLOR_GRAY, COLOR_GREEN, COLOR_ORANGE,
@@ -243,6 +242,11 @@ fn vertical_divider(ui: &mut egui::Ui, t: &ThemePalette, h: f32) {
     ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
 }
 
+fn horizontal_divider(ui: &mut egui::Ui, t: &ThemePalette, w: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
+}
+
 fn section_label_sized(ui: &mut egui::Ui, t: &ThemePalette, label: &str, size: f32) {
     ui.label(
         egui::RichText::new(label)
@@ -276,6 +280,7 @@ fn normalize_hex_input(raw: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn color_picker_row(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     t: &ThemePalette,
     target: ColorTarget,
     picks: &[&str],
@@ -302,8 +307,17 @@ fn color_picker_row(
             }
         }
         vertical_divider(ui, t, (swatch_size - 4.0).max(14.0));
-        let trigger_resp = color_swatch_button(ui, t, current, is_open, swatch_size, None)
-            .on_hover_text("More colors");
+        let trigger_resp = icon_tile_button(
+            ui,
+            icons,
+            t,
+            IconId::Eyedropper,
+            is_open,
+            egui::vec2(swatch_size, swatch_size),
+            (swatch_size * 0.56).clamp(11.0, 17.0),
+            false,
+        )
+        .on_hover_text("Custom color");
         if trigger_resp.clicked() {
             if is_open {
                 picker.open_target = None;
@@ -600,6 +614,7 @@ pub fn render_properties_panel(
         .cloned()
         .collect();
     let has_sel = !sel_snapshot.is_empty();
+    let _ = has_sel;
     let first = sel_snapshot.first();
 
     let eff_stroke = first
@@ -711,10 +726,10 @@ pub fn render_properties_panel(
         .map(|e| e.end_arrowhead.clone())
         .unwrap_or_else(|| ctrl.default_end_arrowhead.clone());
 
-    // Scale Props cleanly ~1.4x on spacious screens while fitting vertically on smaller windows with zero scrollbar
+    // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
     let avail_h = (ctx.available_rect().bottom() - panel_y - 72.0).max(200.0);
-    let mut base_est_h = 450.0_f32;
+    let mut base_est_h = 460.0_f32;
     if selected_frame.is_some() {
         base_est_h += 76.0;
     }
@@ -724,31 +739,32 @@ pub fn render_properties_panel(
     if show_text {
         base_est_h += 148.0;
     }
-    if has_sel {
-        base_est_h += 128.0;
-    }
     let desired_scale = metrics.chrome_scale;
     let max_fit_scale = avail_h / base_est_h;
     let scale = desired_scale.min(max_fit_scale).clamp(0.55, 1.45);
 
     let h_scale = metrics.chrome_scale;
-    let panel_w = (202.0 * h_scale).round().clamp(210.0, 286.0);
-    let pad_x = (10.0 * h_scale).round().clamp(10.0, 15.0) as i8;
-    let pad_y = (10.0 * scale).round().clamp(6.0, 14.0) as i8;
-    let gap_x = (6.0 * h_scale).round().clamp(5.0, 8.0);
-    let gap_y = (5.0 * scale).clamp(2.0, 7.5);
-    let lbl_sz = (11.0 * scale).clamp(9.5, 15.0);
-    let btn_h = (28.0 * scale).round().clamp(19.0, 40.0);
-    let small_btn_h = (25.0 * scale).round().clamp(17.0, 35.0);
-    let swatch_sz = (23.0 * scale).round().clamp(16.0, 32.0);
+    let left_cluster_w = metrics.cluster.left_chip_width * 3.0
+        + metrics.cluster.chip_gap * 2.0
+        + f32::from(metrics.cluster.padding.left + metrics.cluster.padding.right);
+    let pad_x = (8.0 * (h_scale / 1.15)).round().clamp(6.0, 11.0) as i8;
+    let panel_w = (left_cluster_w - f32::from(pad_x) * 2.0).max(176.0);
+    let pad_y = (10.0 * scale).round().clamp(6.0, 12.0) as i8;
+    let gap_x = (5.0 * h_scale).round().clamp(4.0, 7.0);
+    let gap_y = (4.0 * scale).clamp(2.0, 6.5);
+    let lbl_sz = (11.0 * scale).clamp(9.5, 14.0);
+    let btn_h = (28.0 * scale).round().clamp(19.0, 38.0);
+    let small_btn_h = (25.0 * scale).round().clamp(17.0, 34.0);
+    let swatch_sz = (23.0 * scale).round().clamp(16.0, 30.0);
     let swatch_fit_w = ((panel_w - gap_x * 6.0 - 4.0) / 6.0).floor();
     let swatch_sz = swatch_sz.min(swatch_fit_w);
-    let icon_sz = (15.0 * scale).round().clamp(11.5, 21.0);
+    let icon_sz = (15.0 * scale).round().clamp(11.5, 20.0);
 
     let col3_w = ((panel_w - gap_x * 2.0) / 3.0).floor();
     let col2_w = ((panel_w - gap_x) / 2.0).floor();
     let col4_w = ((panel_w - gap_x * 3.0) / 4.0).floor();
     let col6_w = ((panel_w - gap_x * 5.0) / 6.0).floor();
+    let _ = col4_w;
 
     let mut stroke_row_y = panel_y;
     let mut bg_row_y = panel_y + 62.0;
@@ -788,6 +804,7 @@ pub fn render_properties_panel(
                     stroke_row_y = ui.cursor().top();
                     color_picker_row(
                         ui,
+                        icons,
                         t,
                         ColorTarget::Stroke,
                         &DEFAULT_ELEMENT_STROKE_PICKS,
@@ -802,6 +819,7 @@ pub fn render_properties_panel(
                     bg_row_y = ui.cursor().top();
                     color_picker_row(
                         ui,
+                        icons,
                         t,
                         ColorTarget::Background,
                         &DEFAULT_ELEMENT_BACKGROUND_PICKS,
@@ -812,31 +830,54 @@ pub fn render_properties_panel(
                         &mut |hex| ctrl.update_selected_background_color(hex),
                     );
 
+                    horizontal_divider(ui, t, panel_w);
+
                     section_label_sized(ui, t, "Fill", lbl_sz);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap_x;
-                        for (fill, icon, tip) in [
-                            (FillStyle::Hachure, IconId::Hachure, "Hachure"),
-                            (FillStyle::CrossHatch, IconId::CrossHatch, "Cross-hatch"),
+                    for row in [
+                        [
+                            (FillStyle::Hachure, IconId::Hachure, "Hachure (////)"),
+                            (
+                                FillStyle::Backslash,
+                                IconId::FillBackslash,
+                                "Backslash (\\\\\\\\)",
+                            ),
+                            (
+                                FillStyle::CrossHatch,
+                                IconId::CrossHatch,
+                                "Cross-hatch (XXXX)",
+                            ),
+                        ],
+                        [
+                            (
+                                FillStyle::Horizontal,
+                                IconId::FillHorizontal,
+                                "Horizontal (----)",
+                            ),
+                            (FillStyle::Vertical, IconId::FillVertical, "Vertical (||||)"),
                             (FillStyle::Solid, IconId::SolidFill, "Solid"),
-                        ] {
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                icon,
-                                eff_fill == fill,
-                                egui::vec2(col3_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text(tip)
-                            .clicked()
-                            {
-                                ctrl.update_selected_fill_style(fill);
+                        ],
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap_x;
+                            for (fill, icon, tip) in row {
+                                if icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    icon,
+                                    eff_fill == fill,
+                                    egui::vec2(col3_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text(tip)
+                                .clicked()
+                                {
+                                    ctrl.update_selected_fill_style(fill);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
 
                     section_label_sized(ui, t, "Stroke width", lbl_sz);
                     ui.horizontal(|ui| {
@@ -887,6 +928,8 @@ pub fn render_properties_panel(
                             }
                         }
                     });
+
+                    horizontal_divider(ui, t, panel_w);
 
                     section_label_sized(ui, t, "Sloppiness", lbl_sz);
                     ui.horizontal(|ui| {
@@ -948,6 +991,8 @@ pub fn render_properties_panel(
                             ctrl.update_selected_roundness(true);
                         }
                     });
+
+                    horizontal_divider(ui, t, panel_w);
 
                     ui.horizontal(|ui| {
                         section_label_sized(ui, t, "Opacity", lbl_sz);
@@ -1216,151 +1261,7 @@ pub fn render_properties_panel(
                         });
                     }
 
-                    if has_sel {
-                        section_label_sized(ui, t, "Layers", lbl_sz);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap_x;
-                            for (act, icon, tip) in [
-                                (
-                                    ZOrderAction::SendToBack,
-                                    IconId::SendToBack,
-                                    "Send to back (Ctrl+Shift+[)",
-                                ),
-                                (
-                                    ZOrderAction::SendBackward,
-                                    IconId::SendBackward,
-                                    "Send backward (Ctrl+[)",
-                                ),
-                                (
-                                    ZOrderAction::BringForward,
-                                    IconId::BringForward,
-                                    "Bring forward (Ctrl+])",
-                                ),
-                                (
-                                    ZOrderAction::BringToFront,
-                                    IconId::BringToFront,
-                                    "Bring to front (Ctrl+Shift+])",
-                                ),
-                            ] {
-                                if icon_tile_button(
-                                    ui,
-                                    icons,
-                                    t,
-                                    icon,
-                                    false,
-                                    egui::vec2(col4_w, btn_h),
-                                    icon_sz,
-                                    false,
-                                )
-                                .on_hover_text(tip)
-                                .clicked()
-                                {
-                                    ctrl.zindex_action(act);
-                                }
-                            }
-                        });
-
-                        section_label_sized(ui, t, "Actions", lbl_sz);
-                        let locked = sel_snapshot.iter().all(|e| e.locked);
-                        let can_ungroup = sel_snapshot.iter().any(|e| !e.group_ids.is_empty());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap_x;
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Duplicate,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Duplicate (Ctrl+D)")
-                            .clicked()
-                            {
-                                ctrl.duplicate_selected(10.0, 10.0);
-                            }
-                            if can_ungroup {
-                                if icon_tile_button(
-                                    ui,
-                                    icons,
-                                    t,
-                                    IconId::Ungroup,
-                                    true,
-                                    egui::vec2(col4_w, btn_h),
-                                    icon_sz,
-                                    false,
-                                )
-                                .on_hover_text("Ungroup (Ctrl+Shift+G)")
-                                .clicked()
-                                {
-                                    ctrl.ungroup_selected();
-                                }
-                            } else if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Group,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Group (Ctrl+G)")
-                            .clicked()
-                            {
-                                ctrl.group_selected();
-                            }
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                if locked { IconId::Lock } else { IconId::Unlock },
-                                locked,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text(if locked { "Unlock" } else { "Lock" })
-                            .clicked()
-                            {
-                                ctrl.toggle_selected_locked();
-                            }
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Trash,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Delete (Del)")
-                            .clicked()
-                            {
-                                ctrl.delete_selected();
-                            }
-                        });
-
-                        if seg_button(
-                            ui,
-                            icons,
-                            t,
-                            None,
-                            "+ Add selection to library",
-                            true,
-                            false,
-                            egui::vec2(panel_w, small_btn_h),
-                        )
-                        .clicked()
-                        {
-                            if let Err(err) = ctrl.add_selection_to_library() {
-                                ctrl.status_message = Some(err);
-                            }
-                        }
-                    }
-
+                    horizontal_divider(ui, t, panel_w);
                     section_label_sized(ui, t, "Canvas background", lbl_sz);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap_x;
@@ -1441,23 +1342,19 @@ pub fn render_library_panel(
     let lib_y = metrics.panel_top;
     let h_scale = metrics.chrome_scale;
     let lib_s = (h_scale / 1.40).clamp(0.58, 1.05);
-    let panel_outer_w = (380.0 * lib_s)
+    let panel_outer_w = (330.0 * lib_s)
         .min((avail.width() * 0.36).max(240.0))
         .round()
-        .clamp(240.0, 396.0);
-    let eff_s = (panel_outer_w / 380.0).clamp(0.58, 1.05);
-    // Match Props panel padding, spacing, section labels, and control heights.
-    let pad_x = (10.0 * h_scale).round().clamp(10.0, 15.0) as i8;
-    let pad_y = (10.0 * h_scale).round().clamp(8.0, 14.0) as i8;
+        .clamp(240.0, 352.0);
+    let eff_s = (panel_outer_w / 330.0).clamp(0.58, 1.05);
+    let pad_x = metrics.cluster.padding.left.clamp(4, 7);
+    let pad_y = metrics.cluster.padding.top.clamp(4, 7);
     let inner_w = (panel_outer_w - pad_x as f32 * 2.0).max(180.0);
-    let gap_x = (6.0 * h_scale).round().clamp(5.0, 8.0);
+    let gap_x = metrics.cluster.chip_gap;
     let gap_y = gap_x;
-    let lbl_sz = (11.0 * h_scale).clamp(9.5, 15.0);
-    let btn_h = (30.0 * h_scale)
-        .round()
-        .clamp(24.0, metrics.cluster.chip_height);
+    let btn_h = metrics.cluster.chip_height;
     let max_h = (avail.bottom() - lib_y - 72.0).clamp(240.0, 740.0);
-    let target_h = (690.0 * eff_s).min(max_h).max(240.0);
+    let target_h = (420.0 * eff_s).min(max_h).max(240.0);
 
     egui::Area::new(egui::Id::new("library_panel"))
         .anchor(egui::Align2::RIGHT_TOP, [-16.0, lib_y])
@@ -1466,13 +1363,13 @@ pub fn render_library_panel(
             t.island_frame(RADIUS_PANEL, Margin::symmetric(pad_x, pad_y))
                 .show(ui, |ui| {
                     ui.set_width(inner_w);
-                    ui.set_min_height((target_h - pad_y as f32 * 2.0).max(190.0));
+                    ui.set_min_height((target_h - pad_y as f32 * 2.0).max(180.0));
                     ui.spacing_mut().item_spacing.y = gap_y;
 
-                    section_label_sized(ui, t, "Library", lbl_sz);
                     render_library_top_bar(
                         ui, icons, t, state, inner_w, btn_h, gap_x, h_scale, &mut act,
                     );
+                    horizontal_divider(ui, t, inner_w);
 
                     let selected_count = ctrl.scene.selected_element_ids.len();
                     if selected_count > 0 {
@@ -1526,16 +1423,14 @@ pub fn render_library_panel(
                         })
                         .collect();
 
-                    let used_top = lbl_sz
-                        + gap_y
-                        + btn_h
+                    let used_top = btn_h
+                        + 1.0
+                        + gap_y * 2.0
                         + if selected_count > 0 {
                             btn_h + gap_y
                         } else {
                             0.0
-                        }
-                        + gap_y * 3.0
-                        + lbl_sz;
+                        };
                     let body_max_h = (max_h - pad_y as f32 * 2.0 - used_top).max(130.0);
 
                     if let Some(err) = &state.render_error {
@@ -1568,19 +1463,11 @@ pub fn render_library_panel(
                             inner_w,
                             btn_h,
                             eff_s,
-                            body_max_h.min(340.0 * eff_s),
-                            selected_count > 0,
+                            body_max_h.min(280.0 * eff_s),
                             !ctrl.library_items.is_empty(),
                             state,
-                            &mut act,
                         );
                     } else {
-                        section_label_sized(
-                            ui,
-                            t,
-                            &format!("Saved items ({})", indexed_items.len()),
-                            lbl_sz,
-                        );
                         render_library_tile_grid(
                             ctx,
                             ui,
@@ -1848,10 +1735,8 @@ fn render_library_empty_state(
     btn_h: f32,
     eff_s: f32,
     area_h: f32,
-    can_add: bool,
     has_items_total: bool,
     state: &mut LibraryPanelState,
-    act: &mut LibraryUiAction,
 ) {
     ui.vertical(|ui| {
         ui.set_width(inner_w);
@@ -1884,119 +1769,41 @@ fn render_library_empty_state(
                     state.search_query.clear();
                 }
             } else {
-                // Subtle dotted-tile mini preview vignette
-                let vig_w = (116.0 * eff_s).round();
-                let vig_h = (74.0 * eff_s).round();
+                // Centered dotted vignette containing the Library book icon
+                let vig_w = (112.0 * eff_s).round().clamp(84.0, 124.0);
+                let vig_h = (74.0 * eff_s).round().clamp(56.0, 82.0);
                 let (vig_rect, _) =
                     ui.allocate_exact_size(egui::vec2(vig_w, vig_h), Sense::hover());
-                paint_empty_tile_vignette(ui.painter(), vig_rect, t, eff_s);
+                ui.painter()
+                    .rect_filled(vig_rect, CornerRadius::same(RADIUS_PANEL), t.card_well);
+                ui.painter().rect_stroke(
+                    vig_rect,
+                    CornerRadius::same(RADIUS_PANEL),
+                    Stroke::new(BORDER_WIDTH, t.border),
+                    egui::StrokeKind::Inside,
+                );
+                paint_tile_dot_grid(
+                    &ui.painter().with_clip_rect(vig_rect),
+                    vig_rect,
+                    t.card_dot,
+                    (12.0 * eff_s).clamp(9.0, 15.0),
+                );
+                icons.draw(
+                    ui,
+                    IconId::Library,
+                    vig_rect.center(),
+                    (22.0 * eff_s).clamp(16.0, 26.0),
+                    t.muted,
+                );
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new("No saved items yet")
-                        .size((FONT_HEADING * eff_s).clamp(11.0, 14.5))
-                        .strong()
-                        .color(t.text),
-                );
-                ui.label(
-                    egui::RichText::new("Select shapes on canvas to save, or open a pack")
-                        .size((FONT_CAPTION * eff_s).clamp(9.5, FONT_BODY))
+                        .size((FONT_BODY * eff_s).clamp(10.5, 13.5))
                         .color(t.muted),
                 );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let open_btn_w = (96.0 * eff_s).round();
-                    let save_sel_w = (126.0 * eff_s).round();
-                    let total_w = if can_add {
-                        save_sel_w + (8.0 * eff_s) + open_btn_w
-                    } else {
-                        open_btn_w
-                    };
-                    let lead = ((ui.available_width() - total_w) * 0.5).max(0.0);
-                    ui.add_space(lead);
-                    if can_add
-                        && library_action_button(
-                            ui,
-                            icons,
-                            t,
-                            "+ Save selection",
-                            egui::vec2(save_sel_w, btn_h),
-                            true,
-                        )
-                        .clicked()
-                    {
-                        act.add_selection = true;
-                    }
-                    if library_action_button(
-                        ui,
-                        icons,
-                        t,
-                        "Open file...",
-                        egui::vec2(open_btn_w, btn_h),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        act.open_library = true;
-                    }
-                });
             }
         });
     });
-}
-
-fn paint_empty_tile_vignette(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    t: &ThemePalette,
-    eff_s: f32,
-) {
-    painter.rect_filled(rect, CornerRadius::same(RADIUS_PANEL), t.card_well);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(RADIUS_PANEL),
-        Stroke::new(BORDER_WIDTH, t.border),
-        egui::StrokeKind::Inside,
-    );
-    paint_tile_dot_grid(
-        &painter.with_clip_rect(rect),
-        rect,
-        t.card_dot,
-        (14.0 * eff_s).clamp(10.0, 16.0),
-    );
-
-    // Tiny neutral wireframe diagram silhouettes inside the dotted vignette
-    let wire_stroke = Stroke::new(1.3_f32, t.muted.gamma_multiply(0.55));
-    let rect_a = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 18.0 * eff_s, rect.top() + 16.0 * eff_s),
-        egui::vec2(30.0 * eff_s, 18.0 * eff_s),
-    );
-    painter.rect_filled(rect_a, CornerRadius::same(4), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(
-        rect_a,
-        CornerRadius::same(4),
-        wire_stroke,
-        egui::StrokeKind::Inside,
-    );
-
-    let p1 = egui::pos2(rect_a.right(), rect_a.center().y);
-    let p2 = egui::pos2(rect_a.right() + 14.0 * eff_s, rect_a.center().y);
-    let p3 = egui::pos2(rect_a.right() + 14.0 * eff_s, rect.top() + 48.0 * eff_s);
-    let p4 = egui::pos2(rect_a.right() + 24.0 * eff_s, rect.top() + 48.0 * eff_s);
-    painter.line_segment([p1, p2], wire_stroke);
-    painter.line_segment([p2, p3], wire_stroke);
-    painter.line_segment([p3, p4], wire_stroke);
-
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(p4.x, rect.top() + 39.0 * eff_s),
-        egui::vec2(30.0 * eff_s, 18.0 * eff_s),
-    );
-    painter.rect_filled(pill, CornerRadius::same(9), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(
-        pill,
-        CornerRadius::same(9),
-        wire_stroke,
-        egui::StrokeKind::Inside,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2025,11 +1832,11 @@ fn render_library_tile_grid(
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = row_gap;
                 let avail_w = ui.available_width().floor();
-                let tile_w = ((avail_w - col_gap) * 0.5).floor().max(84.0);
-                let actual_col_gap = (avail_w - tile_w * 2.0).max(col_gap);
-                let tile_h = (tile_w * (106.0 / 166.0)).round().max(58.0);
+                let tile_w = ((avail_w - col_gap * 2.0) / 3.0).floor().max(68.0);
+                let actual_col_gap = ((avail_w - tile_w * 3.0) * 0.5).max(col_gap);
+                let tile_h = (tile_w * (2.0 / 3.0)).round().max(46.0);
 
-                for chunk in items.chunks(2) {
+                for chunk in items.chunks(3) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = actual_col_gap;
                         for &(orig_idx, item) in chunk {
@@ -2130,96 +1937,43 @@ fn render_library_tile(
             egui::StrokeKind::Inside,
         );
 
-        // Interaction handling: allocate base tile click first, then top-right buttons cleanly
+        // Clean card interaction: click to insert, right-click for Rename / Remove options
         let tile_resp = ui
             .interact(
                 tile_rect,
                 ui.id().with(("lib_tile_click", &item.id)),
                 Sense::click(),
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Click to insert · Right-click for options");
 
-        let mut del_clicked = false;
-        let mut plus_clicked = false;
-        if pointer_in_tile {
-            let plus_sz = (24.0 * eff_s).round().clamp(18.0, 26.0);
-            let del_sz = (22.0 * eff_s).round().clamp(17.0, 24.0);
-            let inset = (6.0 * eff_s).round();
-            let plus_rect = egui::Rect::from_min_size(
-                egui::pos2(tile_rect.right() - inset - plus_sz, tile_rect.top() + inset),
-                egui::vec2(plus_sz, plus_sz),
-            );
-            let del_rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    plus_rect.left() - (4.0 * eff_s).round() - del_sz,
-                    tile_rect.top() + inset + (plus_sz - del_sz) * 0.5,
-                ),
-                egui::vec2(del_sz, del_sz),
-            );
-
-            let del_resp = ui
-                .interact(
-                    del_rect,
-                    ui.id().with(("lib_tile_del", &item.id)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Remove");
-            let _ = paint_chip_chrome(
-                ui,
-                del_rect,
-                &del_resp,
-                t,
-                RADIUS_WIDGET,
-                false,
-                false,
-                false,
-            );
-            icons.draw(
-                ui,
-                IconId::Trash,
-                del_rect.center(),
-                (del_sz * 0.54).clamp(10.0, 14.0),
-                t.danger,
-            );
-            del_clicked = del_resp.clicked();
-
-            let plus_resp = ui
-                .interact(
-                    plus_rect,
-                    ui.id().with(("lib_tile_plus", &item.id)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Insert on canvas");
-            let plus_fg = paint_chip_chrome(
-                ui,
-                plus_rect,
-                &plus_resp,
-                t,
-                RADIUS_WIDGET,
-                false,
-                true,
-                false,
-            );
-            paint_plus_glyph(
-                ui.painter(),
-                plus_rect.center(),
-                (plus_sz * 0.22).clamp(4.0, 6.0),
-                Stroke::new(1.8_f32, plus_fg),
-            );
-            plus_clicked = plus_resp.clicked();
-        }
-
-        if del_clicked {
-            act.delete_id = Some(item.id.clone());
-        } else if plus_clicked || tile_resp.clicked() {
+        if tile_resp.clicked() {
             act.insert_id = Some(item.id.clone());
         }
+        let rename_seed = display_name.clone();
+        tile_resp.context_menu(|ui| {
+            if ui.button("Insert on canvas").clicked() {
+                act.insert_id = Some(item.id.clone());
+                ui.close_menu();
+            }
+            if ui.button("Rename").clicked() {
+                state.renaming_id = Some(item.id.clone());
+                state.rename_buf = rename_seed.clone();
+                state.request_rename_focus = true;
+                ui.close_menu();
+            }
+            if ui
+                .button(egui::RichText::new("Remove").color(t.danger))
+                .clicked()
+            {
+                act.delete_id = Some(item.id.clone());
+                ui.close_menu();
+            }
+        });
 
-        // External title below tile (double-click to rename inline)
+        // External centered title below tile (double-click to rename inline)
         let is_renaming = state.renaming_id.as_deref() == Some(item.id.as_str());
-        let title_sz = (FONT_CAPTION * eff_s).clamp(10.5, FONT_BODY);
+        let title_sz = (FONT_CAPTION * eff_s).clamp(10.0, FONT_BODY);
         if is_renaming {
             let rename_id = ui.id().with(("lib_rename_edit", &item.id));
             let resp = ui.add_sized(
@@ -2251,8 +2005,8 @@ fn render_library_tile(
             };
             let clipped_painter = ui.painter().with_clip_rect(title_rect);
             clipped_painter.text(
-                egui::pos2(title_rect.left() + 3.0, title_rect.center().y),
-                egui::Align2::LEFT_CENTER,
+                title_rect.center(),
+                egui::Align2::CENTER_CENTER,
                 &display_name,
                 font,
                 title_col,
@@ -2283,17 +2037,6 @@ fn paint_tile_dot_grid(painter: &egui::Painter, rect: egui::Rect, col: Color32, 
         }
         x += step;
     }
-}
-
-fn paint_plus_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
-    painter.line_segment(
-        [egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)],
-        stroke,
-    );
-    painter.line_segment(
-        [egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)],
-        stroke,
-    );
 }
 
 fn paint_close_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
@@ -2334,6 +2077,7 @@ fn library_item_display_name(item: &drawcraft_core::library::LibraryItem, index:
         let el = &item.elements[0];
         let kind_label = match el.kind.as_str() {
             "rectangle" => "Rectangle",
+            "triangle" => "Triangle",
             "diamond" => "Diamond",
             "ellipse" => "Ellipse",
             "arrow" => "Arrow",
