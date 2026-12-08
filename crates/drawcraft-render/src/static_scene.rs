@@ -33,6 +33,7 @@ pub struct CachedPathItem {
 #[derive(Default)]
 pub struct ShapeCache {
     cache: HashMap<(String, i64, i64), Vec<CachedPathItem>>,
+    latest_for_id: HashMap<String, (i64, i64)>,
 }
 
 impl ShapeCache {
@@ -42,69 +43,85 @@ impl ShapeCache {
 
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.latest_for_id.clear();
     }
 
     pub fn paths_for(&mut self, element: &Element) -> &[CachedPathItem] {
         let key = (element.id.clone(), element.version, element.version_nonce);
-        self.cache.entry(key).or_insert_with(|| {
-            if element.is_text() {
-                let text = element.text.as_deref().unwrap_or("");
-                if text.is_empty() {
-                    return Vec::new();
-                }
-                let ff = element.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
-                let fs = element.font_size.unwrap_or(DEFAULT_FONT_SIZE);
-                let lh = element.line_height.unwrap_or_else(|| get_line_height(ff));
-                let align = element.text_align.as_deref().unwrap_or("left");
-                let ops = build_text_outline_ops(text, ff, fs, lh, element.width, align);
-                return text_ops_to_path(&ops)
-                    .map(|path| {
-                        vec![CachedPathItem {
-                            kind: CachedOpKind::FreedrawFill,
-                            path,
-                            is_arrowhead: false,
-                        }]
-                    })
-                    .unwrap_or_default();
-            }
-            let items = generate_element_shapes(element);
-            let mut out = Vec::new();
-            for item in items {
-                match item {
-                    GeneratedShapeItem::Rough {
-                        drawable,
-                        fill_role,
-                        is_arrowhead,
-                    } => {
-                        for set in drawable.sets {
-                            if let Some(path) = ops_to_path(&set.ops) {
-                                let kind = match set.kind {
-                                    OpSetKind::Path => CachedOpKind::Stroke,
-                                    OpSetKind::FillPath => CachedOpKind::Fill(fill_role),
-                                    OpSetKind::FillSketch => CachedOpKind::Sketch,
-                                };
-                                out.push(CachedPathItem {
-                                    kind,
-                                    path,
-                                    is_arrowhead,
-                                });
-                            }
-                        }
-                    }
-                    GeneratedShapeItem::FreedrawStroke { ops } => {
-                        if let Some(path) = freehand_ops_to_path(&ops) {
-                            out.push(CachedPathItem {
-                                kind: CachedOpKind::FreedrawFill,
-                                path,
-                                is_arrowhead: false,
-                            });
-                        }
-                    }
+        if !self.cache.contains_key(&key) {
+            if let Some((prev_ver, prev_nonce)) = self
+                .latest_for_id
+                .insert(element.id.clone(), (element.version, element.version_nonce))
+            {
+                if (prev_ver, prev_nonce) != (element.version, element.version_nonce) {
+                    self.cache
+                        .remove(&(element.id.clone(), prev_ver, prev_nonce));
                 }
             }
-            out
-        })
+            let built = build_cached_paths_for(element);
+            self.cache.insert(key.clone(), built);
+        }
+        self.cache.get(&key).map(Vec::as_slice).unwrap_or(&[])
     }
+}
+
+fn build_cached_paths_for(element: &Element) -> Vec<CachedPathItem> {
+    if element.is_text() {
+        let text = element.text.as_deref().unwrap_or("");
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let ff = element.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
+        let fs = element.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+        let lh = element.line_height.unwrap_or_else(|| get_line_height(ff));
+        let align = element.text_align.as_deref().unwrap_or("left");
+        let ops = build_text_outline_ops(text, ff, fs, lh, element.width, align);
+        return text_ops_to_path(&ops)
+            .map(|path| {
+                vec![CachedPathItem {
+                    kind: CachedOpKind::FreedrawFill,
+                    path,
+                    is_arrowhead: false,
+                }]
+            })
+            .unwrap_or_default();
+    }
+    let items = generate_element_shapes(element);
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            GeneratedShapeItem::Rough {
+                drawable,
+                fill_role,
+                is_arrowhead,
+            } => {
+                for set in drawable.sets {
+                    if let Some(path) = ops_to_path(&set.ops) {
+                        let kind = match set.kind {
+                            OpSetKind::Path => CachedOpKind::Stroke,
+                            OpSetKind::FillPath => CachedOpKind::Fill(fill_role),
+                            OpSetKind::FillSketch => CachedOpKind::Sketch,
+                        };
+                        out.push(CachedPathItem {
+                            kind,
+                            path,
+                            is_arrowhead,
+                        });
+                    }
+                }
+            }
+            GeneratedShapeItem::FreedrawStroke { ops } => {
+                if let Some(path) = freehand_ops_to_path(&ops) {
+                    out.push(CachedPathItem {
+                        kind: CachedOpKind::FreedrawFill,
+                        path,
+                        is_arrowhead: false,
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 fn ops_to_path(ops: &[Op]) -> Option<Path> {
@@ -309,6 +326,12 @@ fn draw_grid(painter: &mut Painter, scene: &Scene, logical_w: f32, logical_h: f3
     let xe = (vis[2] / grid_size).ceil() as i64;
     let ys = (vis[1] / grid_size).floor() as i64;
     let ye = (vis[3] / grid_size).ceil() as i64;
+    if !vis.iter().all(|v| v.is_finite())
+        || xe.saturating_sub(xs) > 4096
+        || ye.saturating_sub(ys) > 4096
+    {
+        return;
+    }
 
     for i in xs..=xe {
         let is_bold = step > 1 && i % step == 0;

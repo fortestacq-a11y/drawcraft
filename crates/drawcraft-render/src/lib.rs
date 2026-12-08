@@ -116,6 +116,12 @@ impl Renderer {
         self.static_cache_key = None;
     }
 
+    pub fn clear_caches(&mut self) {
+        self.shape_cache.clear();
+        self.image_cache.clear();
+        self.static_cache_key = None;
+    }
+
     /// Render the scene at logical viewport size `(logical_w, logical_h)` and `dpr`,
     /// returning a reference to the composited RGBA `Pixmap`.
     pub fn render(
