@@ -36,6 +36,168 @@ pub enum FillColorRole {
     CanvasBackground,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinearSegment {
+    Line {
+        p1: [f64; 2],
+        p2: [f64; 2],
+    },
+    Cubic {
+        p1: [f64; 2],
+        c1: [f64; 2],
+        c2: [f64; 2],
+        p2: [f64; 2],
+    },
+}
+
+fn clamp_catmull_tangent(tangent: [f64; 2], chord: [f64; 2], seg_len: f64) -> [f64; 2] {
+    if seg_len < 1e-6 {
+        return [0.0, 0.0];
+    }
+    let ux = chord[0] / seg_len;
+    let uy = chord[1] / seg_len;
+    let dot = tangent[0] * ux + tangent[1] * uy;
+    let mut tx = tangent[0];
+    let mut ty = tangent[1];
+    if dot < 0.0 {
+        tx -= dot * ux;
+        ty -= dot * uy;
+    }
+    let t_len = tx.hypot(ty);
+    let max_arm = seg_len * 0.4;
+    if t_len > max_arm && t_len > 1e-9 {
+        let s = max_arm / t_len;
+        tx *= s;
+        ty *= s;
+    }
+    [tx, ty]
+}
+
+/// Computes exact segments for any non-elbow linear element (`line` / `arrow`).
+/// Single source of truth for rendering, hit-testing, bounds, export, and handle placement.
+pub fn linear_element_segments(element: &Element) -> Vec<LinearSegment> {
+    let points = match element.points.as_deref() {
+        Some(p) if p.len() >= 2 => p,
+        _ => return Vec::new(),
+    };
+    let curved = element.roundness.is_some() && !element.is_elbow_arrow() && points.len() >= 3;
+    let mut segments = Vec::with_capacity(points.len() - 1);
+    for i in 0..points.len() - 1 {
+        let p1 = points[i];
+        let p2 = points[i + 1];
+        if !curved {
+            segments.push(LinearSegment::Line { p1, p2 });
+            continue;
+        }
+        let p0 = if i == 0 { p1 } else { points[i - 1] };
+        let p3 = if i + 2 >= points.len() {
+            p2
+        } else {
+            points[i + 2]
+        };
+        let chord = [p2[0] - p1[0], p2[1] - p1[1]];
+        let seg_len = chord[0].hypot(chord[1]);
+        if seg_len < 1e-6 {
+            segments.push(LinearSegment::Line { p1, p2 });
+            continue;
+        }
+        let raw_t1 = [(p2[0] - p0[0]) / 6.0, (p2[1] - p0[1]) / 6.0];
+        let raw_t2 = [(p3[0] - p1[0]) / 6.0, (p3[1] - p1[1]) / 6.0];
+        let t1 = clamp_catmull_tangent(raw_t1, chord, seg_len);
+        let t2 = clamp_catmull_tangent(raw_t2, chord, seg_len);
+        segments.push(LinearSegment::Cubic {
+            p1,
+            c1: [p1[0] + t1[0], p1[1] + t1[1]],
+            c2: [p2[0] - t2[0], p2[1] - t2[1]],
+            p2,
+        });
+    }
+    segments
+}
+
+/// Evaluates `seg` at parameter `t` in `[0, 1]`.
+pub fn linear_segment_point_at(seg: &LinearSegment, t: f64) -> [f64; 2] {
+    match *seg {
+        LinearSegment::Line { p1, p2 } => [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t],
+        LinearSegment::Cubic { p1, c1, c2, p2 } => {
+            let u = 1.0 - t;
+            let w0 = u * u * u;
+            let w1 = 3.0 * u * u * t;
+            let w2 = 3.0 * u * t * t;
+            let w3 = t * t * t;
+            [
+                w0 * p1[0] + w1 * c1[0] + w2 * c2[0] + w3 * p2[0],
+                w0 * p1[1] + w1 * c1[1] + w2 * c2[1] + w3 * p2[1],
+            ]
+        }
+    }
+}
+
+/// Evaluates `seg` at `t = 0.5` (always sits directly on the rendered polyline or spline).
+pub fn linear_segment_midpoint(seg: &LinearSegment) -> [f64; 2] {
+    linear_segment_point_at(seg, 0.5)
+}
+
+/// Finds the closest segment index, closest point in local coords, and distance to `local_pt`.
+pub fn nearest_point_on_linear_segments(
+    element: &Element,
+    local_pt: [f64; 2],
+) -> Option<(usize, [f64; 2], f64)> {
+    let segs = linear_element_segments(element);
+    let mut best: Option<(usize, [f64; 2], f64)> = None;
+    for (idx, seg) in segs.iter().enumerate() {
+        let candidate = match *seg {
+            LinearSegment::Line { p1, p2 } => {
+                let dx = p2[0] - p1[0];
+                let dy = p2[1] - p1[1];
+                let len_sq = dx * dx + dy * dy;
+                let t = if len_sq > 1e-12 {
+                    (((local_pt[0] - p1[0]) * dx + (local_pt[1] - p1[1]) * dy) / len_sq)
+                        .clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                [p1[0] + dx * t, p1[1] + dy * t]
+            }
+            LinearSegment::Cubic { .. } => {
+                const SAMPLES: usize = 32;
+                let mut best_t = 0.0;
+                let mut best_d2 = f64::INFINITY;
+                for s in 0..=SAMPLES {
+                    let t = s as f64 / SAMPLES as f64;
+                    let p = linear_segment_point_at(seg, t);
+                    let d2 = (p[0] - local_pt[0]).powi(2) + (p[1] - local_pt[1]).powi(2);
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_t = t;
+                    }
+                }
+                let mut lo = (best_t - 1.0 / SAMPLES as f64).max(0.0);
+                let mut hi = (best_t + 1.0 / SAMPLES as f64).min(1.0);
+                for _ in 0..8 {
+                    let m1 = lo + (hi - lo) / 3.0;
+                    let m2 = hi - (hi - lo) / 3.0;
+                    let p1 = linear_segment_point_at(seg, m1);
+                    let p2 = linear_segment_point_at(seg, m2);
+                    let d1 = (p1[0] - local_pt[0]).powi(2) + (p1[1] - local_pt[1]).powi(2);
+                    let d2 = (p2[0] - local_pt[0]).powi(2) + (p2[1] - local_pt[1]).powi(2);
+                    if d1 < d2 {
+                        hi = m2;
+                    } else {
+                        lo = m1;
+                    }
+                }
+                linear_segment_point_at(seg, (lo + hi) * 0.5)
+            }
+        };
+        let d = (candidate[0] - local_pt[0]).hypot(candidate[1] - local_pt[1]);
+        if best.is_none_or(|(_, _, bd)| d < bd) {
+            best = Some((idx, candidate, d));
+        }
+    }
+    best
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FreehandOp {
     Move(f64, f64),
@@ -549,268 +711,6 @@ pub fn get_arrowhead_points(
     Some(ArrowheadPoints::TriangleOrArrow([tx, ty, x3, y3, x4, y4]))
 }
 
-fn fill_arrowhead_outline(mut outline: Drawable) -> Drawable {
-    let mut ops: Vec<Op> = Vec::new();
-    for set in &outline.sets {
-        for op in &set.ops {
-            if !ops.is_empty() {
-                if let Op::Move(x, y) = *op {
-                    ops.push(Op::LineTo(x, y));
-                    continue;
-                }
-            }
-            ops.push(*op);
-        }
-    }
-    let mut sets = vec![OpSet {
-        kind: OpSetKind::FillPath,
-        ops,
-    }];
-    sets.append(&mut outline.sets);
-    Drawable {
-        shape: outline.shape,
-        sets,
-    }
-}
-
-fn arrowhead_line_options(options: &RoughOptions) -> RoughOptions {
-    let mut line_options = options.clone();
-    line_options.roughness = 1.0f64.min(line_options.roughness);
-    line_options
-}
-
-fn arrowhead_outline_options(options: &RoughOptions) -> RoughOptions {
-    let mut opts = options.clone();
-    opts.roughness = 1.0f64.min(opts.roughness);
-    opts.disable_multi_stroke = true;
-    opts.preserve_vertices = true;
-    opts
-}
-
-fn arrowhead_circle_options(options: &RoughOptions) -> RoughOptions {
-    let mut opts = options.clone();
-    opts.roughness = 0.5f64.min(opts.roughness);
-    opts.disable_multi_stroke = true;
-    opts
-}
-
-fn generate_arrowhead_cardinality_one(
-    rg: &RoughGenerator,
-    pts: Option<ArrowheadPoints>,
-    line_opts: &RoughOptions,
-) -> Vec<(Drawable, FillColorRole)> {
-    let Some(ArrowheadPoints::TriangleOrArrow([_, _, x3, y3, x4, y4])) = pts else {
-        return Vec::new();
-    };
-    vec![(
-        rg.line(x3, y3, x4, y4, line_opts),
-        FillColorRole::ElementStroke,
-    )]
-}
-
-fn generate_arrowhead_lines_to_tip(
-    rg: &RoughGenerator,
-    pts: Option<ArrowheadPoints>,
-    line_opts: &RoughOptions,
-) -> Vec<(Drawable, FillColorRole)> {
-    let Some(ArrowheadPoints::TriangleOrArrow([x2, y2, x3, y3, x4, y4])) = pts else {
-        return Vec::new();
-    };
-    vec![
-        (
-            rg.line(x3, y3, x2, y2, line_opts),
-            FillColorRole::ElementStroke,
-        ),
-        (
-            rg.line(x4, y4, x2, y2, line_opts),
-            FillColorRole::ElementStroke,
-        ),
-    ]
-}
-
-fn generate_arrowhead_outline_circle(
-    rg: &RoughGenerator,
-    options: &RoughOptions,
-    pts: Option<ArrowheadPoints>,
-    fill_role: FillColorRole,
-    diameter_scale: f64,
-) -> Vec<(Drawable, FillColorRole)> {
-    let Some(ArrowheadPoints::Circle([x, y, diameter])) = pts else {
-        return Vec::new();
-    };
-    let circle_opts = arrowhead_circle_options(options);
-    vec![(
-        fill_arrowhead_outline(rg.circle(x, y, diameter * diameter_scale, &circle_opts)),
-        fill_role,
-    )]
-}
-
-fn get_arrowhead_shapes(
-    element: &Element,
-    shape: &[Drawable],
-    position: &str,
-    arrowhead: &str,
-    rg: &RoughGenerator,
-    options: &RoughOptions,
-) -> Vec<(Drawable, FillColorRole)> {
-    let arrowhead = normalize_arrowhead(arrowhead);
-    match arrowhead {
-        "circle" | "circle_outline" => {
-            let role = if arrowhead == "circle_outline" {
-                FillColorRole::CanvasBackground
-            } else {
-                FillColorRole::ElementStroke
-            };
-            generate_arrowhead_outline_circle(
-                rg,
-                options,
-                get_arrowhead_points(element, shape, position, arrowhead, 0.0),
-                role,
-                1.0,
-            )
-        }
-        "triangle" | "triangle_outline" => {
-            let Some(ArrowheadPoints::TriangleOrArrow([x, y, x2, y2, x3, y3])) =
-                get_arrowhead_points(element, shape, position, arrowhead, 0.0)
-            else {
-                return Vec::new();
-            };
-            let opts = arrowhead_outline_options(options);
-            let role = if arrowhead == "triangle_outline" {
-                FillColorRole::CanvasBackground
-            } else {
-                FillColorRole::ElementStroke
-            };
-            vec![(
-                fill_arrowhead_outline(rg.polygon(&[[x, y], [x2, y2], [x3, y3]], &opts)),
-                role,
-            )]
-        }
-        "diamond" | "diamond_outline" => {
-            let Some(ArrowheadPoints::Diamond([x, y, x2, y2, x3, y3, x4, y4])) =
-                get_arrowhead_points(element, shape, position, arrowhead, 0.0)
-            else {
-                return Vec::new();
-            };
-            let opts = arrowhead_outline_options(options);
-            let role = if arrowhead == "diamond_outline" {
-                FillColorRole::CanvasBackground
-            } else {
-                FillColorRole::ElementStroke
-            };
-            vec![(
-                fill_arrowhead_outline(rg.polygon(&[[x, y], [x2, y2], [x3, y3], [x4, y4]], &opts)),
-                role,
-            )]
-        }
-        "cardinality_one" => generate_arrowhead_cardinality_one(
-            rg,
-            get_arrowhead_points(element, shape, position, arrowhead, 0.0),
-            &arrowhead_line_options(options),
-        ),
-        "cardinality_many" => generate_arrowhead_lines_to_tip(
-            rg,
-            get_arrowhead_points(element, shape, position, arrowhead, 0.0),
-            &arrowhead_line_options(options),
-        ),
-        "cardinality_one_or_many" => {
-            let line_opts = arrowhead_line_options(options);
-            let mut out = generate_arrowhead_lines_to_tip(
-                rg,
-                get_arrowhead_points(element, shape, position, "cardinality_many", 0.0),
-                &line_opts,
-            );
-            out.extend(generate_arrowhead_cardinality_one(
-                rg,
-                get_arrowhead_points(
-                    element,
-                    shape,
-                    position,
-                    "cardinality_one",
-                    CARDINALITY_ONE_OR_MANY_BAR_OFFSET,
-                ),
-                &line_opts,
-            ));
-            out
-        }
-        "cardinality_exactly_one" => {
-            let line_opts = arrowhead_line_options(options);
-            let mut out = generate_arrowhead_cardinality_one(
-                rg,
-                get_arrowhead_points(
-                    element,
-                    shape,
-                    position,
-                    "cardinality_one",
-                    CARDINALITY_INNER_BAR_OFFSET,
-                ),
-                &line_opts,
-            );
-            out.extend(generate_arrowhead_cardinality_one(
-                rg,
-                get_arrowhead_points(element, shape, position, "cardinality_one", 0.0),
-                &line_opts,
-            ));
-            out
-        }
-        "cardinality_zero_or_one" => {
-            let line_opts = arrowhead_line_options(options);
-            let mut out = generate_arrowhead_outline_circle(
-                rg,
-                options,
-                get_arrowhead_points(
-                    element,
-                    shape,
-                    position,
-                    "circle_outline",
-                    CARDINALITY_ZERO_CIRCLE_OFFSET,
-                ),
-                FillColorRole::CanvasBackground,
-                CARDINALITY_ZERO_CIRCLE_SCALE,
-            );
-            out.extend(generate_arrowhead_cardinality_one(
-                rg,
-                get_arrowhead_points(
-                    element,
-                    shape,
-                    position,
-                    "cardinality_one",
-                    CARDINALITY_INNER_BAR_OFFSET,
-                ),
-                &line_opts,
-            ));
-            out
-        }
-        "cardinality_zero_or_many" => {
-            let line_opts = arrowhead_line_options(options);
-            let mut out = generate_arrowhead_lines_to_tip(
-                rg,
-                get_arrowhead_points(element, shape, position, "cardinality_many", 0.0),
-                &line_opts,
-            );
-            out.extend(generate_arrowhead_outline_circle(
-                rg,
-                options,
-                get_arrowhead_points(
-                    element,
-                    shape,
-                    position,
-                    "circle_outline",
-                    CARDINALITY_ZERO_CIRCLE_OFFSET,
-                ),
-                FillColorRole::CanvasBackground,
-                CARDINALITY_ZERO_CIRCLE_SCALE,
-            ));
-            out
-        }
-        _ => generate_arrowhead_lines_to_tip(
-            rg,
-            get_arrowhead_points(element, shape, position, arrowhead, 0.0),
-            &arrowhead_line_options(options),
-        ),
-    }
-}
-
 pub fn get_freedraw_streamline(element: &Element) -> f64 {
     element
         .stroke_options
@@ -1038,73 +938,79 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
             }]
         }
         "line" | "arrow" => {
-            let options = generate_rough_options(element, false);
             let default_pts = [[0.0, 0.0]];
             let points = match element.points.as_deref() {
                 Some(p) if !p.is_empty() => p,
                 _ => &default_pts,
             };
 
-            let shaft_drawables: Vec<Drawable> = if element.is_elbow_arrow() {
+            if element.is_elbow_arrow() {
                 if !points
                     .iter()
                     .all(|p| p[0].abs() <= 1e6 && p[1].abs() <= 1e6)
                 {
-                    Vec::new()
-                } else {
-                    vec![rg.path(
+                    return Vec::new();
+                }
+                let mut elbow_opts = generate_rough_options(element, true);
+                elbow_opts.disable_multi_stroke = true;
+                elbow_opts.roughness = 0.0;
+                return vec![GeneratedShapeItem::Rough {
+                    drawable: rg.path(
                         &generate_elbow_arrow_shape(points, ELBOW_ARROW_CORNER_RADIUS),
-                        &generate_rough_options(element, true),
-                    )]
-                }
-            } else if element.roundness.is_none() {
-                if options.has_fill {
-                    vec![rg.polygon(points, &options)]
-                } else {
-                    vec![rg.linear_path(points, &options)]
-                }
-            } else {
-                vec![rg.curve(points, &options)]
-            };
-
-            let mut items: Vec<GeneratedShapeItem> = shaft_drawables
-                .iter()
-                .cloned()
-                .map(|drawable| GeneratedShapeItem::Rough {
-                    drawable,
+                        &elbow_opts,
+                    ),
                     fill_role: FillColorRole::ElementBackground,
                     is_arrowhead: false,
-                })
-                .collect();
+                }];
+            }
 
-            if element.is_arrow() {
-                let start_head = element.start_arrowhead.as_deref();
-                // Legacy TS default: undefined endArrowhead behaves as "arrow", explicit None (JSON null) disables it.
-                let end_head = element.end_arrowhead.as_deref();
+            let mut items = Vec::new();
+            let has_loop_fill = element.kind == "line"
+                && is_path_a_loop(points)
+                && !is_transparent(&element.background_color);
+            if has_loop_fill {
+                let mut fill_opts = generate_rough_options(element, false);
+                fill_opts.has_stroke = false;
+                fill_opts.has_fill = true;
+                fill_opts.disable_multi_stroke = true;
+                fill_opts.disable_multi_stroke_fill = true;
+                let fill_drawable = rg.polygon(points, &fill_opts);
+                items.push(GeneratedShapeItem::Rough {
+                    drawable: fill_drawable,
+                    fill_role: FillColorRole::ElementBackground,
+                    is_arrowhead: false,
+                });
+            }
 
-                if let Some(ah) = start_head {
-                    for (drawable, role) in
-                        get_arrowhead_shapes(element, &shaft_drawables, "start", ah, &rg, &options)
-                    {
-                        items.push(GeneratedShapeItem::Rough {
-                            drawable,
-                            fill_role: role,
-                            is_arrowhead: true,
-                        });
-                    }
-                }
-                if let Some(ah) = end_head {
-                    for (drawable, role) in
-                        get_arrowhead_shapes(element, &shaft_drawables, "end", ah, &rg, &options)
-                    {
-                        items.push(GeneratedShapeItem::Rough {
-                            drawable,
-                            fill_role: role,
-                            is_arrowhead: true,
-                        });
+            let segments = linear_element_segments(element);
+            let mut ops = Vec::with_capacity(segments.len() + 1);
+            if !segments.is_empty() {
+                ops.push(Op::Move(points[0][0], points[0][1]));
+                for seg in &segments {
+                    match *seg {
+                        LinearSegment::Line { p2, .. } => ops.push(Op::LineTo(p2[0], p2[1])),
+                        LinearSegment::Cubic { c1, c2, p2, .. } => {
+                            ops.push(Op::BCurveTo(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1]))
+                        }
                     }
                 }
             }
+            let curved = element.roundness.is_some() && points.len() >= 3;
+            items.push(GeneratedShapeItem::Rough {
+                drawable: Drawable {
+                    shape: if curved { "curve" } else { "linearPath" },
+                    sets: if ops.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![OpSet {
+                            kind: OpSetKind::Path,
+                            ops,
+                        }]
+                    },
+                },
+                fill_role: FillColorRole::ElementBackground,
+                is_arrowhead: false,
+            });
             items
         }
         "freedraw" => {
@@ -1197,44 +1103,29 @@ pub fn generate_linear_collision_ops(element: &Element, center: [f64; 2]) -> Vec
                     .unwrap_or_default();
             }
 
-            if element.roundness.is_none() {
-                return points
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let r = rotate_local(p[0], p[1]);
-                        if i == 0 {
-                            Op::Move(r[0], r[1])
-                        } else {
-                            Op::LineTo(r[0], r[1])
+            let segs = linear_element_segments(element);
+            let mut ops = Vec::with_capacity(segs.len() + 1);
+            if !segs.is_empty() {
+                let r0 = rotate_local(points[0][0], points[0][1]);
+                ops.push(Op::Move(r0[0], r0[1]));
+                for seg in &segs {
+                    match *seg {
+                        LinearSegment::Line { p2, .. } => {
+                            let r = rotate_local(p2[0], p2[1]);
+                            ops.push(Op::LineTo(r[0], r[1]));
                         }
-                    })
-                    .collect();
+                        LinearSegment::Cubic { c1, c2, p2, .. } => {
+                            let rc1 = rotate_local(c1[0], c1[1]);
+                            let rc2 = rotate_local(c2[0], c2[1]);
+                            let rp2 = rotate_local(p2[0], p2[1]);
+                            ops.push(Op::BCurveTo(
+                                rc1[0], rc1[1], rc2[0], rc2[1], rp2[0], rp2[1],
+                            ));
+                        }
+                    }
+                }
             }
-
-            let drawable = rg.curve(points, &options);
-            let Some(first) = drawable.sets.first() else {
-                return Vec::new();
-            };
-            first
-                .ops
-                .iter()
-                .take(points.len())
-                .enumerate()
-                .filter_map(|(i, op)| match *op {
-                    Op::Move(x, y) if i == 0 => {
-                        let r = rotate_local(x, y);
-                        Some(Op::Move(r[0], r[1]))
-                    }
-                    Op::BCurveTo(x1, y1, x2, y2, x, y) => {
-                        let r1 = rotate_local(x1, y1);
-                        let r2 = rotate_local(x2, y2);
-                        let r3 = rotate_local(x, y);
-                        Some(Op::BCurveTo(r1[0], r1[1], r2[0], r2[1], r3[0], r3[1]))
-                    }
-                    _ => None,
-                })
-                .collect()
+            ops
         }
         "freedraw" => {
             let outline = get_freedraw_outline_points(element);

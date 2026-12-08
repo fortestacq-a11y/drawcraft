@@ -72,7 +72,9 @@ pub use scene::{Camera, Scene};
 pub use shape::{
     adjust_roughness, generate_element_shape, generate_element_shapes, generate_rough_options,
     get_arrowhead_points, get_curve_path_ops, get_freedraw_outline_points, is_path_a_loop,
-    ArrowheadPoints, FillColorRole, FreehandOp, GeneratedShapeItem,
+    linear_element_segments, linear_segment_midpoint, linear_segment_point_at,
+    nearest_point_on_linear_segments, ArrowheadPoints, FillColorRole, FreehandOp,
+    GeneratedShapeItem, LinearSegment,
 };
 pub use snapping::{
     get_grid_point, get_snap_distance, get_snap_lines_at_pointer, is_snapping_enabled,

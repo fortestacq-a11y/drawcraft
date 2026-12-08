@@ -3,11 +3,11 @@ use std::collections::HashSet;
 use drawcraft_core::{
     build_text_outline_ops, element_center_point, get_binding_gap, get_element_absolute_coords,
     get_frame_like_title, get_line_height_in_px, get_transform_handles,
-    get_transform_handles_from_coords, truncate_frame_title, Bounds, Scene, SnapDirection,
-    SnapLine, TrailPoint, DEFAULT_TRANSFORM_HANDLE_SPACING, FONT_FAMILY_HELVETICA,
-    FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT,
-    FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_WIDTH, SELECTION_COLOR_DARK,
-    SELECTION_COLOR_LIGHT,
+    get_transform_handles_from_coords, linear_element_segments, linear_segment_midpoint,
+    truncate_frame_title, Bounds, LinearSegment, Scene, SnapDirection, SnapLine, TrailPoint,
+    DEFAULT_TRANSFORM_HANDLE_SPACING, FONT_FAMILY_HELVETICA, FRAME_NAME_COLOR_DARK,
+    FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y,
+    FRAME_RADIUS, FRAME_STROKE_WIDTH, SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
 };
 use drawcraft_math::point_rotate_rads;
 use tiny_skia::{Color, PathBuilder, Rect, Stroke};
@@ -201,23 +201,24 @@ pub fn render_interactive_scene(
                     let insert_r = 3.8 / zoom;
 
                     // Show segment midpoint insert handles on non-elbow lines & arrows
-                    // so users can add new control points directly on any segment.
+                    // using the exact rendered geometry so handles always sit directly on the stroke.
                     if !el.is_elbow_arrow() && pts.len() >= 2 {
                         let insert_stroke = Stroke {
                             width: 1.2 / zoom,
                             ..Default::default()
                         };
                         let insert_fill = Color::from_rgba8(255, 255, 255, 215);
-                        for seg in pts.windows(2) {
+                        for seg in linear_element_segments(el) {
+                            let (p1, p2) = match seg {
+                                LinearSegment::Line { p1, p2 }
+                                | LinearSegment::Cubic { p1, p2, .. } => (p1, p2),
+                            };
                             let seg_len_px =
-                                (seg[1][0] - seg[0][0]).hypot(seg[1][1] - seg[0][1]) as f32 * zoom;
+                                (p2[0] - p1[0]).hypot(p2[1] - p1[1]) as f32 * zoom;
                             if seg_len_px < 32.0 {
                                 continue;
                             }
-                            let mid_local = [
-                                (seg[0][0] + seg[1][0]) * 0.5,
-                                (seg[0][1] + seg[1][1]) * 0.5,
-                            ];
+                            let mid_local = linear_segment_midpoint(&seg);
                             let gp = point_rotate_rads(
                                 [el.x + mid_local[0], el.y + mid_local[1]],
                                 center,

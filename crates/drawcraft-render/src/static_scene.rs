@@ -552,7 +552,7 @@ fn draw_element(
     };
 
     let items = shape_cache.paths_for(element);
-    let stroke_width = if element.stroke_style != StrokeStyle::Solid {
+    let stroke_width = if element.stroke_style != StrokeStyle::Solid && !element.is_linear() {
         (element.stroke_width + 0.5) as f32
     } else {
         element.stroke_width as f32

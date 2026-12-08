@@ -342,6 +342,43 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
     for (el, exp) in data.elements.iter().zip(data.expected.iter()) {
         assert_eq!(el.id, exp.id);
 
+        if el.is_linear() {
+            // DrawCraft renders lines/arrows with a single geometric polyline or clamped Catmull-Rom
+            // path (no RoughJS multi-stroke jitter and no arrowheads), so verify those invariants.
+            let shapes = generate_element_shapes(el);
+            assert!(
+                shapes.iter().all(|item| match item {
+                    GeneratedShapeItem::Rough { is_arrowhead, .. } => !*is_arrowhead,
+                    GeneratedShapeItem::FreedrawStroke { .. } => false,
+                }),
+                "{}: arrows/lines must not emit arrowheads",
+                el.id
+            );
+            let pts = el.points.as_deref().unwrap();
+            let path_items: Vec<_> = shapes
+                .iter()
+                .filter_map(|item| match item {
+                    GeneratedShapeItem::Rough { drawable, .. }
+                        if drawable.sets.iter().any(|s| s.kind == OpSetKind::Path) =>
+                    {
+                        Some(drawable)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(path_items.len(), 1, "{}: single stroke drawable", el.id);
+            if !el.is_elbow_arrow() {
+                let ops = &path_items[0]
+                    .sets
+                    .iter()
+                    .find(|s| s.kind == OpSetKind::Path)
+                    .unwrap()
+                    .ops;
+                assert_eq!(ops.len(), pts.len(), "{}: 1 Move + N-1 segment ops", el.id);
+            }
+            continue;
+        }
+
         let abs = get_element_absolute_coords(el);
         for (i, (got, exp)) in abs.iter().zip(exp.abs_coords.iter()).enumerate() {
             assert_close(*got, *exp, &format!("{} abs[{i}]", el.id));

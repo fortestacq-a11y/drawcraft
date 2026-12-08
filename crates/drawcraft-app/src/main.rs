@@ -2318,7 +2318,7 @@ impl DrawCraftDesktopApp {
                                 menu_w,
                                 row_h,
                                 IconId::Library,
-                                "Add to library",
+                                "Add to Library",
                                 "",
                                 chrome_s,
                                 false,

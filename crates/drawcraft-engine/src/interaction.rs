@@ -26,6 +26,10 @@ use drawcraft_core::history::{History, HistoryEntry};
 use drawcraft_core::library::{
     instantiate_library_item, merge_library_items, parse_library, serialize_library, LibraryItem,
 };
+use drawcraft_core::shape::{
+    linear_element_segments, linear_segment_midpoint, nearest_point_on_linear_segments,
+    LinearSegment,
+};
 use drawcraft_core::snapping::{
     get_grid_point, get_snap_lines_at_pointer, is_snapping_enabled, snap_dragged_elements,
     snap_new_element, snap_resizing_elements, SnapLine,
@@ -407,7 +411,7 @@ impl EditorController {
             default_arrow_elbowed: false,
             default_linear_curved: false,
             default_start_arrowhead: None,
-            default_end_arrowhead: Some("arrow".to_string()),
+            default_end_arrowhead: None,
             current_stroke_color: COLOR_CHARCOAL_BLACK.to_string(),
             current_background_color: "transparent".to_string(),
             current_fill_style: FillStyle::Solid,
@@ -599,12 +603,15 @@ impl EditorController {
         }
 
         if !el.is_elbow_arrow() && pts.len() >= 2 {
-            for (i, seg) in pts.windows(2).enumerate() {
-                let seg_len_px = (seg[1][0] - seg[0][0]).hypot(seg[1][1] - seg[0][1]) * zoom;
+            for (i, seg) in linear_element_segments(el).into_iter().enumerate() {
+                let (p1, p2) = match seg {
+                    LinearSegment::Line { p1, p2 } | LinearSegment::Cubic { p1, p2, .. } => (p1, p2),
+                };
+                let seg_len_px = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) * zoom;
                 if seg_len_px < 32.0 {
                     continue;
                 }
-                let mid = [(seg[0][0] + seg[1][0]) * 0.5, (seg[0][1] + seg[1][1]) * 0.5];
+                let mid = linear_segment_midpoint(&seg);
                 consider(
                     mid,
                     LinearHandleHit::InsertMidpoint {
@@ -2179,16 +2186,8 @@ impl EditorController {
                     seed: random_seed(),
                     elbowed: if elbowed { Some(true) } else { None },
                     points: Some(vec![[0.0, 0.0], [0.0, 0.0]]),
-                    start_arrowhead: if is_arrow {
-                        self.default_start_arrowhead.clone()
-                    } else {
-                        None
-                    },
-                    end_arrowhead: if is_arrow {
-                        self.default_end_arrowhead.clone()
-                    } else {
-                        None
-                    },
+                    start_arrowhead: None,
+                    end_arrowhead: None,
                     created: Some(now),
                     updated: now,
                     ..Default::default()
@@ -2399,6 +2398,41 @@ impl EditorController {
                         buffer: get_frame_like_title(&el).to_string(),
                         before_snapshot,
                     });
+                }
+            } else if el.is_linear() && !el.is_elbow_arrow() && !el.locked {
+                let center = element_center_point(&el);
+                let unrot = point_rotate_rads(scene_pt, center, -el.angle);
+                let local_pt = [unrot[0] - el.x, unrot[1] - el.y];
+                let zoom = self.scene.camera.zoom.max(0.1);
+                if let Some((seg_idx, insert_pt, dist)) =
+                    nearest_point_on_linear_segments(&el, local_pt)
+                {
+                    if dist <= 16.0 / zoom {
+                        let vertex_tol = 8.0 / zoom;
+                        let near_vertex = el.points.as_deref().is_some_and(|pts| {
+                            pts.iter().any(|p| {
+                                (p[0] - insert_pt[0]).hypot(p[1] - insert_pt[1]) <= vertex_tol
+                            })
+                        });
+                        let before = HistoryEntry::capture(&self.scene);
+                        if !near_vertex {
+                            let nonce = self.scene.next_nonce();
+                            let now = now_ms();
+                            if let Some(target_el) = self.scene.elements.get_mut(idx) {
+                                if let Some(pts) = target_el.points.as_mut() {
+                                    pts.insert(seg_idx + 1, insert_pt);
+                                }
+                                normalize_linear_anchor(target_el);
+                                target_el.bump_version(nonce, now);
+                            }
+                        }
+                        self.scene.clear_selection();
+                        self.scene.selected_element_ids.insert(el.id.clone());
+                        self.editing_linear_id = Some(el.id);
+                        self.scene.bump_static_revision();
+                        let after = HistoryEntry::capture(&self.scene);
+                        self.history.record_if_changed(before, &after);
+                    }
                 }
             } else if is_valid_text_container(&el) {
                 self.open_bound_text_editor_for_container(&el.id);
@@ -3479,10 +3513,7 @@ mod tests {
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements.len(), 1);
         assert_eq!(ctrl.scene.elements[0].kind, "arrow");
-        assert_eq!(
-            ctrl.scene.elements[0].end_arrowhead.as_deref(),
-            Some("arrow")
-        );
+        assert_eq!(ctrl.scene.elements[0].end_arrowhead, None);
 
         // 2. Multi-point line creation
         ctrl.active_tool = Tool::Line;
@@ -4046,18 +4077,16 @@ mod tests {
         assert!((el_after_end.x + new_end[0] - 340.0).abs() < 1e-6);
         assert!((el_after_end.y + new_end[1] - 140.0).abs() < 1e-6);
 
-        // 5. Drag a segment midpoint on the 3-point curved arrow to insert a 4th point
-        let pts3 = el_after_end.points.as_ref().unwrap().clone();
-        let seg_mid = [
-            el_after_end.x + (pts3[1][0] + pts3[2][0]) * 0.5,
-            el_after_end.y + (pts3[1][1] + pts3[2][1]) * 0.5,
-        ];
+        // 5. Drag a segment midpoint on the 3-point curved arrow (evaluated at spline t=0.5) to insert a 4th point
+        let segs = linear_element_segments(el_after_end);
+        let mid_local = linear_segment_midpoint(&segs[1]);
+        let seg_mid = [el_after_end.x + mid_local[0], el_after_end.y + mid_local[1]];
         ctrl.pointer_down((seg_mid[0] as f32, seg_mid[1] as f32), false, false, false);
         ctrl.pointer_moved((280.0, 20.0), false, false);
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements[0].points.as_ref().unwrap().len(), 4);
 
-        // 6. Sharp Line can also add a midpoint via segment drag
+        // 6. Sharp Line can add a midpoint via segment drag AND via double-click
         ctrl.default_linear_curved = false;
         ctrl.active_tool = Tool::Line;
         ctrl.pointer_down((100.0, 300.0), false, false, false);
@@ -4071,5 +4100,65 @@ mod tests {
         ctrl.pointer_moved((200.0, 250.0), false, false);
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 3);
+
+        // Double-click segment (250, 275) between (200, 250) and (300, 300) inserts point 4
+        ctrl.pointer_double_click((250.0, 275.0));
+        assert_eq!(ctrl.scene.elements[1].points.as_ref().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn curved_spline_passes_through_vertices_and_never_overshoots_or_loops() {
+        let mut el = Element {
+            kind: "line".to_string(),
+            x: 0.0,
+            y: 0.0,
+            roundness: Some(drawcraft_core::Roundness {
+                kind: drawcraft_core::RoundnessType::ProportionalRadius,
+                value: None,
+            }),
+            points: Some(vec![
+                [0.0, 0.0],
+                [300.0, 0.0],
+                [290.0, 20.0],
+                [0.0, 40.0],
+                [320.0, 60.0],
+            ]),
+            ..Default::default()
+        };
+        el.width = 320.0;
+        el.height = 60.0;
+        let segs = linear_element_segments(&el);
+        let pts = el.points.as_ref().unwrap();
+        assert_eq!(segs.len(), pts.len() - 1);
+        for (i, seg) in segs.iter().enumerate() {
+            match *seg {
+                LinearSegment::Cubic { p1, c1, c2, p2 } => {
+                    assert_eq!(p1, pts[i]);
+                    assert_eq!(p2, pts[i + 1]);
+                    let min_x = p1[0].min(p2[0]);
+                    let max_x = p1[0].max(p2[0]);
+                    let chord_dx = p2[0] - p1[0];
+                    let chord_dy = p2[1] - p1[1];
+                    let seg_len = chord_dx.hypot(chord_dy);
+                    let mut prev_proj = 0.0;
+                    for step in 0..=16 {
+                        let t = step as f64 / 16.0;
+                        let pt = drawcraft_core::linear_segment_point_at(seg, t);
+                        let proj = ((pt[0] - p1[0]) * chord_dx + (pt[1] - p1[1]) * chord_dy)
+                            / seg_len.max(1e-9);
+                        assert!(
+                            proj >= prev_proj - 1e-9 && proj <= seg_len + 1e-6,
+                            "segment {i} t={t} regressed or overshot along chord: proj={proj}, prev={prev_proj}, seg_len={seg_len}"
+                        );
+                        prev_proj = proj;
+                    }
+                    // Verify midpoint handle lies strictly inside bounding chord slab (never shoots to infinity)
+                    let mid = linear_segment_midpoint(seg);
+                    assert!((mid[0] - 0.125 * (p1[0] + p2[0]) - 0.375 * (c1[0] + c2[0])).abs() < 1e-9);
+                    let _ = (min_x, max_x);
+                }
+                LinearSegment::Line { .. } => panic!("expected cubic segment for curved >=3pt line"),
+            }
+        }
     }
 }

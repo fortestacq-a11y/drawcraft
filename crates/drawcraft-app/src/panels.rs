@@ -353,8 +353,9 @@ fn render_color_popover(
     let fam_idx = picker.active_family_idx.min(FULL_COLOR_FAMILIES.len() - 1);
     let (_, active_shades) = FULL_COLOR_FAMILIES[fam_idx];
 
-    let max_y = (ctx.available_rect().bottom() - 410.0).max(popover_y.min(60.0));
-    let clamped_y = popover_y.min(max_y).max(ctx.available_rect().top() + 8.0);
+    let screen = ctx.screen_rect();
+    let max_y = (screen.bottom() - 410.0).max(popover_y.min(60.0));
+    let clamped_y = popover_y.min(max_y).max(screen.top() + 8.0);
 
     let area_resp = egui::Area::new(egui::Id::new("drawcraft_color_picker_popover"))
         .fixed_pos([popover_x, clamped_y])
@@ -720,7 +721,7 @@ pub fn render_properties_panel(
 
     // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
-    let avail_h = (ctx.available_rect().bottom() - panel_y - 72.0).max(200.0);
+    let avail_h = (ctx.screen_rect().bottom() - panel_y - 16.0).max(200.0);
     let mut base_est_h = 460.0_f32;
     if selected_frame.is_some() {
         base_est_h += 76.0;
@@ -1268,12 +1269,12 @@ pub fn render_library_panel(
         rename_item: None,
     };
 
-    let avail = ctx.available_rect();
+    let screen = ctx.screen_rect();
     let lib_y = metrics.panel_top;
     let h_scale = metrics.chrome_scale;
     let lib_s = (h_scale / 1.40).clamp(0.58, 1.05);
     let panel_outer_w = (330.0 * lib_s)
-        .min((avail.width() * 0.36).max(240.0))
+        .min((screen.width() * 0.36).max(240.0))
         .round()
         .clamp(240.0, 352.0);
     let eff_s = (panel_outer_w / 330.0).clamp(0.58, 1.05);
@@ -1283,10 +1284,11 @@ pub fn render_library_panel(
     let gap_x = metrics.cluster.chip_gap;
     let gap_y = gap_x;
     let btn_h = metrics.cluster.chip_height;
-    let max_panel_h = (avail.bottom() - lib_y - 16.0).max(200.0);
+    let max_panel_h = (screen.bottom() - lib_y - 16.0).max(160.0);
 
     egui::Area::new(egui::Id::new("library_panel"))
         .anchor(egui::Align2::RIGHT_TOP, [-16.0, lib_y])
+        .default_size(egui::vec2(panel_outer_w, max_panel_h))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             t.island_frame(RADIUS_PANEL, Margin::symmetric(pad_x, pad_y))
@@ -1744,6 +1746,8 @@ fn render_library_tile_grid(
             ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
             egui::ScrollArea::vertical()
                 .id_salt("library_tiles_scroll")
+                .auto_shrink([false, true])
+                .min_scrolled_height(max_height)
                 .max_height(max_height)
                 .show(ui, render_rows);
         });
@@ -2136,5 +2140,81 @@ mod tests {
 
         el.is_deleted = true;
         assert!(render_library_thumbnail_image(&[el], false, 1.0).is_none());
+    }
+
+    #[test]
+    fn library_panel_hugs_rows_and_only_scrolls_at_window_bottom() {
+        let mut heights = Vec::new();
+        let vw = 1440.0_f32;
+        let vh = 900.0_f32;
+        let metrics = UiMetrics::compute(vw, vh, 38.0);
+        let t = ThemePalette::for_dark_mode(false);
+
+        for count in [3usize, 6, 9, 30] {
+            let ctx = egui::Context::default();
+            let mut ctrl = EditorController::new();
+            for i in 0..count {
+                ctrl.library_items.push(drawcraft_core::library::LibraryItem {
+                    id: format!("item-{i}"),
+                    status: "unpublished".to_string(),
+                    elements: vec![drawcraft_core::Element {
+                        kind: "rectangle".to_string(),
+                        width: 40.0,
+                        height: 30.0,
+                        stroke_color: "#1e1e1e".to_string(),
+                        ..Default::default()
+                    }],
+                    created: i as i64,
+                    name: Some(format!("Item {}", i + 1)),
+                });
+            }
+            let mut icons = IconCache::default();
+            let mut lib_state = LibraryPanelState::default();
+            let mut thumbs = LibraryThumbCache::new();
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(vw, vh),
+                )),
+                ..Default::default()
+            };
+            let mut panel_rect = egui::Rect::NOTHING;
+            for _ in 0..2 {
+                let _ = ctx.run(raw_input.clone(), |ctx| {
+                    // Simulate app layout where CentralPanel runs before floating Library panel.
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                        });
+                    render_library_panel(
+                        ctx,
+                        &ctrl,
+                        &mut icons,
+                        &t,
+                        &metrics,
+                        &mut lib_state,
+                        &mut thumbs,
+                    );
+                    if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                        panel_rect = r;
+                    }
+                });
+            }
+            heights.push((count, panel_rect));
+        }
+
+        let (_, r3) = heights[0];
+        let (_, r6) = heights[1];
+        let (_, r9) = heights[2];
+        let (_, r30) = heights[3];
+
+        assert!(r6.height() > r3.height() + 60.0, "6 items should be taller than 3: {r3:?} vs {r6:?}");
+        assert!(r9.height() > r6.height() + 60.0, "9 items should be taller than 6: {r6:?} vs {r9:?}");
+        assert!(r9.bottom() < vh - 16.0, "9 items must fit above bottom margin: {r9:?}");
+        assert!(
+            r30.bottom() <= vh - 14.0 && r30.bottom() >= vh - 24.0,
+            "30 items should stop near bottom-16px and scroll: {r30:?}"
+        );
     }
 }
