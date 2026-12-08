@@ -118,7 +118,9 @@ pub fn linear_element_segments(element: &Element) -> Vec<LinearSegment> {
 /// Evaluates `seg` at parameter `t` in `[0, 1]`.
 pub fn linear_segment_point_at(seg: &LinearSegment, t: f64) -> [f64; 2] {
     match *seg {
-        LinearSegment::Line { p1, p2 } => [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t],
+        LinearSegment::Line { p1, p2 } => {
+            [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t]
+        }
         LinearSegment::Cubic { p1, c1, c2, p2 } => {
             let u = 1.0 - t;
             let w0 = u * u * u;
@@ -1022,7 +1024,10 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
                 }
             };
 
-            let arrowhead = if element.is_arrow() && points.len() >= 2 {
+            let arrowhead = if element.is_arrow()
+                && points.len() >= 2
+                && element.end_arrowhead.as_deref() != Some("none")
+            {
                 let head_kind = element.end_arrowhead.as_deref().unwrap_or("arrow");
                 get_arrowhead_points(
                     element,
@@ -1084,12 +1089,23 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
 
 /// Primary `roughjs`-equivalent `Drawable` (backward-compatible helper).
 pub fn generate_element_shape(element: &Element) -> Option<Drawable> {
-    generate_element_shapes(element)
-        .into_iter()
-        .find_map(|item| match item {
-            GeneratedShapeItem::Rough { drawable, .. } => Some(drawable),
-            GeneratedShapeItem::FreedrawStroke { .. } => None,
-        })
+    let mut fallback = None;
+    for item in generate_element_shapes(element) {
+        if let GeneratedShapeItem::Rough {
+            drawable,
+            is_arrowhead: false,
+            ..
+        } = item
+        {
+            if drawable.sets.iter().any(|s| s.kind == OpSetKind::Path) {
+                return Some(drawable);
+            }
+            if fallback.is_none() {
+                fallback = Some(drawable);
+            }
+        }
+    }
+    fallback
 }
 
 /// Generates collision path operations for `line`, `arrow`, and `freedraw` elements
@@ -1164,9 +1180,7 @@ pub fn generate_linear_collision_ops(element: &Element, center: [f64; 2]) -> Vec
                             let rc1 = rotate_local(c1[0], c1[1]);
                             let rc2 = rotate_local(c2[0], c2[1]);
                             let rp2 = rotate_local(p2[0], p2[1]);
-                            ops.push(Op::BCurveTo(
-                                rc1[0], rc1[1], rc2[0], rc2[1], rp2[0], rp2[1],
-                            ));
+                            ops.push(Op::BCurveTo(rc1[0], rc1[1], rc2[0], rc2[1], rp2[0], rp2[1]));
                         }
                     }
                 }

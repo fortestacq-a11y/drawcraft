@@ -63,10 +63,14 @@ pub use frame::{
     FRAME_STROKE_COLOR, FRAME_STROKE_WIDTH,
 };
 pub use history::{History, HistoryEntry, DEFAULT_HISTORY_LIMIT};
-pub use io::{parse_scene, serialize_scene, BinaryFileData, IoError, LoadedScene};
+pub use io::{
+    parse_scene, serialize_scene, try_serialize_scene, BinaryFileData, IoError, LoadedScene,
+    MAX_SCENE_JSON_BYTES,
+};
 pub use library::{
-    instantiate_library_item, merge_library_items, parse_library, serialize_library, LibraryItem,
-    DRAWCRAFT_LIBRARY_TYPE, DRAWCRAFT_LIBRARY_VERSION, LEGACY_LIBRARY_TYPE,
+    instantiate_library_item, merge_library_items, parse_library, serialize_library,
+    try_serialize_library, LibraryItem, DRAWCRAFT_LIBRARY_TYPE, DRAWCRAFT_LIBRARY_VERSION,
+    LEGACY_LIBRARY_TYPE,
 };
 pub use scene::{Camera, Scene};
 pub use shape::{

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::bounds::get_common_bounds;
 use crate::duplicate::{duplicate_elements, translate_elements};
 use crate::element::Element;
-use crate::io::{restore_element, IoError, MAX_SCENE_JSON_BYTES};
+use crate::io::{restore_element, IoError, MAX_SCENE_ELEMENTS, MAX_SCENE_JSON_BYTES};
 
 pub const DRAWCRAFT_LIBRARY_TYPE: &str = "drawcraftlib";
 pub const LEGACY_LIBRARY_TYPE: &str = "excalidrawlib";
@@ -74,9 +74,10 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
         return Err(IoError::UnsupportedType(doc.kind));
     }
     let mut items = Vec::new();
+    let mut total_elements = 0usize;
     match doc.version {
         1 => {
-            let groups = doc.library.unwrap_or_default();
+            let groups = doc.library.ok_or(IoError::InvalidElements)?;
             if groups.len() > MAX_LIBRARY_ITEMS {
                 return Err(IoError::InputTooLarge(format!(
                     "library exceeds {} items",
@@ -84,6 +85,13 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
                 )));
             }
             for (idx, group) in groups.into_iter().enumerate() {
+                total_elements = total_elements.saturating_add(group.len());
+                if total_elements > MAX_SCENE_ELEMENTS {
+                    return Err(IoError::InputTooLarge(format!(
+                        "library exceeds {} total elements",
+                        MAX_SCENE_ELEMENTS
+                    )));
+                }
                 let elements: Vec<Element> = group
                     .into_iter()
                     .filter(|e| !e.is_deleted)
@@ -101,7 +109,7 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
             }
         }
         2 => {
-            let raw_entries = doc.library_items.unwrap_or_default();
+            let raw_entries = doc.library_items.ok_or(IoError::InvalidElements)?;
             if raw_entries.len() > MAX_LIBRARY_ITEMS {
                 return Err(IoError::InputTooLarge(format!(
                     "library exceeds {} items",
@@ -111,6 +119,13 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
             for (idx, entry) in raw_entries.into_iter().enumerate() {
                 match entry {
                     RawLibraryItemEntry::V2(mut item) => {
+                        total_elements = total_elements.saturating_add(item.elements.len());
+                        if total_elements > MAX_SCENE_ELEMENTS {
+                            return Err(IoError::InputTooLarge(format!(
+                                "library exceeds {} total elements",
+                                MAX_SCENE_ELEMENTS
+                            )));
+                        }
                         item.elements = item
                             .elements
                             .into_iter()
@@ -118,13 +133,20 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
                             .map(restore_element)
                             .collect();
                         if !item.elements.is_empty() {
-                            if item.id.is_empty() {
+                            if item.id.trim().is_empty() {
                                 item.id = format!("lib-v2-{idx}-{}", item.elements[0].id);
                             }
                             items.push(item);
                         }
                     }
                     RawLibraryItemEntry::V1Elements(els) => {
+                        total_elements = total_elements.saturating_add(els.len());
+                        if total_elements > MAX_SCENE_ELEMENTS {
+                            return Err(IoError::InputTooLarge(format!(
+                                "library exceeds {} total elements",
+                                MAX_SCENE_ELEMENTS
+                            )));
+                        }
                         let elements: Vec<Element> = els
                             .into_iter()
                             .filter(|e| !e.is_deleted)
@@ -148,14 +170,18 @@ pub fn parse_library(json: &str) -> Result<Vec<LibraryItem>, IoError> {
     Ok(items)
 }
 
-pub fn serialize_library(items: &[LibraryItem]) -> String {
+pub fn try_serialize_library(items: &[LibraryItem]) -> Result<String, IoError> {
     let doc = SerializedLibraryDoc {
         kind: LEGACY_LIBRARY_TYPE,
         version: DRAWCRAFT_LIBRARY_VERSION,
         source: "https://drawcraft.app",
         library_items: items,
     };
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string())
+    Ok(serde_json::to_string_pretty(&doc)?)
+}
+
+pub fn serialize_library(items: &[LibraryItem]) -> String {
+    try_serialize_library(items).unwrap_or_else(|_| "{}".to_string())
 }
 
 fn is_unique_library_item(existing: &[LibraryItem], candidate: &LibraryItem) -> bool {
@@ -224,4 +250,46 @@ pub fn instantiate_library_item(
         );
     }
     dup.duplicated_elements
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_library_rejects_corrupt_or_wrong_schema_and_sanitizes_ids() {
+        assert!(matches!(
+            parse_library(r#"{"type":"excalidrawlib","version":2}"#),
+            Err(IoError::InvalidElements)
+        ));
+        assert!(matches!(
+            parse_library(r#"{"type":"excalidrawlib","version":1}"#),
+            Err(IoError::InvalidElements)
+        ));
+        assert!(matches!(
+            parse_library(r#"{"type":"excalidraw","version":2,"elements":[]}"#),
+            Err(IoError::UnsupportedType(_))
+        ));
+        assert!(matches!(
+            parse_library(r#"{"type":"drawcraftlib","version":99,"libraryItems":[]}"#),
+            Err(IoError::UnsupportedVersion(99))
+        ));
+        assert!(parse_library("{not-json").is_err());
+
+        let blank_id_doc = r#"{
+            "type": "drawcraftlib",
+            "version": 2,
+            "libraryItems": [
+                {
+                    "id": "   ",
+                    "status": "unpublished",
+                    "elements": [{"id":"r1","type":"rectangle","width":40,"height":30,"strokeWidth":-5}]
+                }
+            ]
+        }"#;
+        let parsed = parse_library(blank_id_doc).expect("blank id is repaired");
+        assert_eq!(parsed.len(), 1);
+        assert!(!parsed[0].id.trim().is_empty());
+        assert_eq!(parsed[0].elements[0].stroke_width, 2.0);
+    }
 }

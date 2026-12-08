@@ -116,6 +116,52 @@ pub fn restore_element(mut el: Element) -> Element {
     }
     if el.stroke_width <= 0.0 {
         el.stroke_width = 2.0;
+    } else {
+        el.stroke_width = el.stroke_width.clamp(0.1, 500.0);
+    }
+    if let Some(ref mut r) = el.roundness {
+        if let Some(v) = r.value {
+            r.value = if v.is_finite() && v >= 0.0 {
+                Some(v.min(10_000.0))
+            } else {
+                None
+            };
+        }
+    }
+    if let Some(lp) = el.label_position {
+        el.label_position = if lp.is_finite() {
+            Some(lp.clamp(0.0, 1.0))
+        } else {
+            None
+        };
+    }
+    if let Some([sx, sy]) = el.scale {
+        el.scale = Some([
+            if sx.is_finite() && sx.abs() > 1e-6 {
+                sx.clamp(-100.0, 100.0)
+            } else {
+                1.0
+            },
+            if sy.is_finite() && sy.abs() > 1e-6 {
+                sy.clamp(-100.0, 100.0)
+            } else {
+                1.0
+            },
+        ]);
+    }
+    if let Some(ref mut c) = el.crop {
+        c.x = finite_or(c.x, 0.0).max(0.0);
+        c.y = finite_or(c.y, 0.0).max(0.0);
+        c.width = finite_or(c.width, 0.0).max(0.0);
+        c.height = finite_or(c.height, 0.0).max(0.0);
+        c.natural_width = finite_or(c.natural_width, 0.0).max(0.0);
+        c.natural_height = finite_or(c.natural_height, 0.0).max(0.0);
+    }
+    if let Some(ref mut pressures) = el.pressures {
+        pressures.truncate(MAX_POINTS_PER_ELEMENT);
+        for p in pressures.iter_mut() {
+            *p = finite_or(*p, 0.5).clamp(0.0, 1.0);
+        }
     }
     if el.kind == "draw" {
         el.kind = "freedraw".to_string();
@@ -155,12 +201,18 @@ pub fn restore_element(mut el: Element) -> Element {
     if el.is_text() {
         let ff = el.font_family.unwrap_or(DEFAULT_FONT_FAMILY);
         el.font_family = Some(ff);
-        if el.font_size.is_none() {
-            el.font_size = Some(DEFAULT_FONT_SIZE);
-        }
-        if el.line_height.is_none() {
-            el.line_height = Some(get_line_height(ff));
-        }
+        let fs = el
+            .font_size
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.clamp(1.0, 2000.0))
+            .unwrap_or(DEFAULT_FONT_SIZE);
+        el.font_size = Some(fs);
+        let lh = el
+            .line_height
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.clamp(0.5, 10.0))
+            .unwrap_or_else(|| get_line_height(ff));
+        el.line_height = Some(lh);
         if el.text_align.is_none() {
             el.text_align = Some(DEFAULT_TEXT_ALIGN.to_string());
         }
@@ -273,7 +325,7 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
     })
 }
 
-pub fn serialize_scene(scene: &Scene) -> String {
+pub fn try_serialize_scene(scene: &Scene) -> Result<String, IoError> {
     let elements: Vec<&Element> = scene.elements.iter().filter(|e| !e.is_deleted).collect();
     let exported = ExportedScene {
         kind: FILE_TYPE,
@@ -289,7 +341,11 @@ pub fn serialize_scene(scene: &Scene) -> String {
         },
         files: &scene.files,
     };
-    serde_json::to_string_pretty(&exported).unwrap_or_default()
+    Ok(serde_json::to_string_pretty(&exported)?)
+}
+
+pub fn serialize_scene(scene: &Scene) -> String {
+    try_serialize_scene(scene).unwrap_or_default()
 }
 
 #[cfg(test)]
