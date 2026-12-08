@@ -19,7 +19,7 @@ use drawcraft_core::text::{
     normalize_text, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
 };
 use drawcraft_core::zindex::ZOrderAction;
-use drawcraft_core::serialize_scene;
+use drawcraft_core::{try_serialize_scene, MAX_SCENE_JSON_BYTES};
 use drawcraft_render::{
     export_to_png_bytes, export_to_svg_string, extract_png_scene_metadata,
     extract_svg_scene_metadata, ExportConfig, InteractiveOverlay, Renderer, DEFAULT_EXPORT_PADDING,
@@ -165,6 +165,21 @@ impl DrawCraftDesktopApp {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        let max_bytes = if ext == "png" {
+            256 * 1024 * 1024
+        } else {
+            MAX_SCENE_JSON_BYTES as u64
+        };
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.len() > max_bytes {
+                self.ctrl.status_message = Some(format!(
+                    "File too large to open ({} bytes; limit {} bytes)",
+                    meta.len(),
+                    max_bytes
+                ));
+                return;
+            }
+        }
         let json_res: Result<String, String> = match ext.as_str() {
             "png" => std::fs::read(path)
                 .map_err(|e| format!("Read failed: {e}"))
@@ -183,6 +198,8 @@ impl DrawCraftDesktopApp {
         match json_res {
             Ok(json) => match self.ctrl.load_scene_str(&json, viewport_w, viewport_h) {
                 Ok(()) => {
+                    self.renderer.clear_caches();
+                    self.last_canvas_rgba = None;
                     self.export_dark_mode = self.ctrl.scene.dark_mode;
                     self.current_file_path = Some(path.to_path_buf());
                     self.saved_static_revision = self.ctrl.scene.static_revision;
@@ -288,7 +305,13 @@ impl DrawCraftDesktopApp {
     }
 
     fn write_scene_to_path(&mut self, path: &std::path::Path) {
-        let json = serialize_scene(&self.ctrl.scene);
+        let json = match try_serialize_scene(&self.ctrl.scene) {
+            Ok(j) => j,
+            Err(e) => {
+                self.ctrl.status_message = Some(format!("Save failed: {e}"));
+                return;
+            }
+        };
         match std::fs::write(path, json) {
             Ok(()) => {
                 self.current_file_path = Some(path.to_path_buf());
@@ -417,9 +440,21 @@ impl DrawCraftDesktopApp {
             )
             .pick_file()
         {
+            if let Ok(meta) = std::fs::metadata(&path) {
+                if meta.len() > MAX_SCENE_JSON_BYTES as u64 {
+                    self.ctrl.status_message = Some(format!(
+                        "Library file too large ({} bytes; limit {} bytes)",
+                        meta.len(),
+                        MAX_SCENE_JSON_BYTES
+                    ));
+                    return;
+                }
+            }
             match std::fs::read_to_string(&path) {
                 Ok(json) => match self.ctrl.load_library_str(&json) {
                     Ok(added) => {
+                        self.library_state.render_error = None;
+                        self.library_thumbs.clear();
                         self.ctrl.status_message = Some(format!("Added {added} library item(s)"));
                     }
                     Err(e) => {
@@ -439,7 +474,13 @@ impl DrawCraftDesktopApp {
             .set_file_name("library.drawcraftlib")
             .save_file()
         {
-            let json = self.ctrl.save_library_str();
+            let json = match self.ctrl.try_save_library_str() {
+                Ok(j) => j,
+                Err(e) => {
+                    self.ctrl.status_message = Some(format!("Library save failed: {e}"));
+                    return;
+                }
+            };
             match std::fs::write(&path, json) {
                 Ok(()) => {
                     self.ctrl.status_message = Some(format!("Saved library {}", path.display()));
@@ -1951,11 +1992,7 @@ impl DrawCraftDesktopApp {
                 if !modal_blocking && response.secondary_clicked() {
                     if let Some(pos) = hover_pos.or(latest_pos) {
                         let local = (pos.x - rect.min.x, pos.y - rect.min.y);
-                        let scene_pt = self
-                            .ctrl
-                            .scene
-                            .camera
-                            .screen_to_scene(local.0, local.1);
+                        let scene_pt = self.ctrl.scene.camera.screen_to_scene(local.0, local.1);
                         if let Some(idx) = self.ctrl.scene.hit_test_topmost(scene_pt) {
                             let hit_id = self.ctrl.scene.elements[idx].id.clone();
                             if !self.ctrl.scene.selected_element_ids.contains(&hit_id) {
@@ -2005,7 +2042,11 @@ impl DrawCraftDesktopApp {
                     rect.height(),
                     dpr,
                 ) {
-                    self.last_canvas_rgba = Some((pm.width(), pm.height(), pm.data().to_vec()));
+                    if self.color_picker.eyedropper_target.is_some() {
+                        self.last_canvas_rgba = Some((pm.width(), pm.height(), pm.data().to_vec()));
+                    } else {
+                        self.last_canvas_rgba = None;
+                    }
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [pm.width() as usize, pm.height() as usize],
                         pm.data(),
@@ -2178,25 +2219,22 @@ impl DrawCraftDesktopApp {
             let item_gap = cluster.chip_gap;
             let menu_w = (206.0 * chrome_s / 1.40).round().clamp(176.0, 232.0);
             let row_h = cluster.chip_height.clamp(26.0, 34.0);
-            let sel_snapshot: Vec<drawcraft_core::Element> = self
-                .ctrl
-                .scene
-                .selected_elements()
-                .into_iter()
-                .cloned()
-                .collect();
-            let has_sel = !sel_snapshot.is_empty();
-            let locked = has_sel && sel_snapshot.iter().all(|e| e.locked);
-            let can_ungroup = has_sel && sel_snapshot.iter().any(|e| !e.group_ids.is_empty());
+            let selected = self.ctrl.scene.selected_elements();
+            let has_sel = !selected.is_empty();
+            let locked = has_sel && selected.iter().all(|e| e.locked);
+            let can_ungroup = has_sel && selected.iter().any(|e| !e.group_ids.is_empty());
+            drop(selected);
 
             let est_rows = if has_sel { 9.0 } else { 3.0 };
             let est_h = est_rows * (row_h + item_gap) + f32::from(menu_pad) * 2.0 + 18.0;
-            let anchor_x = ctx_pos
-                .x
-                .clamp(12.0, (viewport_w - menu_w - f32::from(menu_pad) * 2.0 - 12.0).max(12.0));
-            let anchor_y = ctx_pos
-                .y
-                .clamp(top_offset + 8.0, (viewport_h - est_h - 12.0).max(top_offset + 8.0));
+            let anchor_x = ctx_pos.x.clamp(
+                12.0,
+                (viewport_w - menu_w - f32::from(menu_pad) * 2.0 - 12.0).max(12.0),
+            );
+            let anchor_y = ctx_pos.y.clamp(
+                top_offset + 8.0,
+                (viewport_h - est_h - 12.0).max(top_offset + 8.0),
+            );
 
             let area_resp = egui::Area::new(egui::Id::new("canvas_context_menu"))
                 .fixed_pos([anchor_x, anchor_y])
@@ -2281,7 +2319,11 @@ impl DrawCraftDesktopApp {
                                     IconId::Group
                                 },
                                 if can_ungroup { "Ungroup" } else { "Group" },
-                                if can_ungroup { "Ctrl+Shift+G" } else { "Ctrl+G" },
+                                if can_ungroup {
+                                    "Ctrl+Shift+G"
+                                } else {
+                                    "Ctrl+G"
+                                },
                                 chrome_s,
                                 false,
                             )
@@ -2428,86 +2470,88 @@ impl DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette.island_frame(RADIUS_PANEL, Margin::same(5)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        if icon_tile_button(
-                            ui,
-                            &mut self.icons,
-                            &palette,
-                            IconId::ZoomOut,
-                            false,
-                            egui::vec2(btm_h - 2.0, btm_h),
-                            btm_icon_sz,
-                            false,
-                        )
-                        .on_hover_text("Zoom out (Ctrl+-)")
-                        .clicked()
-                        {
-                            self.ctrl
-                                .scene
-                                .camera
-                                .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
-                        }
-                        let zoom_pct = (self.ctrl.scene.camera.zoom * 100.0).round() as i32;
-                        if seg_button(
-                            ui,
-                            &mut self.icons,
-                            &palette,
-                            None,
-                            &format!("{zoom_pct}%"),
-                            false,
-                            false,
-                            egui::vec2((54.0 * chrome_s).round(), btm_h),
-                        )
-                        .on_hover_text("Reset zoom to 100% (Ctrl+0)")
-                        .clicked()
-                        {
-                            self.ctrl
-                                .scene
-                                .camera
-                                .set_zoom_at(1.0, (viewport_w / 2.0, viewport_h / 2.0));
-                        }
-                        if icon_tile_button(
-                            ui,
-                            &mut self.icons,
-                            &palette,
-                            IconId::ZoomIn,
-                            false,
-                            egui::vec2(btm_h - 2.0, btm_h),
-                            btm_icon_sz,
-                            false,
-                        )
-                        .on_hover_text("Zoom in (Ctrl++)")
-                        .clicked()
-                        {
-                            self.ctrl
-                                .scene
-                                .camera
-                                .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
-                        }
-                        if icon_tile_button(
-                            ui,
-                            &mut self.icons,
-                            &palette,
-                            IconId::ZoomReset,
-                            false,
-                            egui::vec2(btm_h, btm_h),
-                            btm_icon_sz,
-                            false,
-                        )
-                        .on_hover_text("Zoom to fit scene (Shift+1)")
-                        .clicked()
-                        {
-                            if let Some(b) = self.ctrl.scene.content_bounds() {
+                palette
+                    .island_frame(RADIUS_PANEL, Margin::same(5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            if icon_tile_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                IconId::ZoomOut,
+                                false,
+                                egui::vec2(btm_h - 2.0, btm_h),
+                                btm_icon_sz,
+                                false,
+                            )
+                            .on_hover_text("Zoom out (Ctrl+-)")
+                            .clicked()
+                            {
                                 self.ctrl
                                     .scene
                                     .camera
-                                    .zoom_to_rect(b, viewport_w, viewport_h);
+                                    .zoom_at(1.0 / 1.1, (viewport_w / 2.0, viewport_h / 2.0));
                             }
-                        }
+                            let zoom_pct = (self.ctrl.scene.camera.zoom * 100.0).round() as i32;
+                            if seg_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                None,
+                                &format!("{zoom_pct}%"),
+                                false,
+                                false,
+                                egui::vec2((54.0 * chrome_s).round(), btm_h),
+                            )
+                            .on_hover_text("Reset zoom to 100% (Ctrl+0)")
+                            .clicked()
+                            {
+                                self.ctrl
+                                    .scene
+                                    .camera
+                                    .set_zoom_at(1.0, (viewport_w / 2.0, viewport_h / 2.0));
+                            }
+                            if icon_tile_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                IconId::ZoomIn,
+                                false,
+                                egui::vec2(btm_h - 2.0, btm_h),
+                                btm_icon_sz,
+                                false,
+                            )
+                            .on_hover_text("Zoom in (Ctrl++)")
+                            .clicked()
+                            {
+                                self.ctrl
+                                    .scene
+                                    .camera
+                                    .zoom_at(1.1, (viewport_w / 2.0, viewport_h / 2.0));
+                            }
+                            if icon_tile_button(
+                                ui,
+                                &mut self.icons,
+                                &palette,
+                                IconId::ZoomReset,
+                                false,
+                                egui::vec2(btm_h, btm_h),
+                                btm_icon_sz,
+                                false,
+                            )
+                            .on_hover_text("Zoom to fit scene (Shift+1)")
+                            .clicked()
+                            {
+                                if let Some(b) = self.ctrl.scene.content_bounds() {
+                                    self.ctrl
+                                        .scene
+                                        .camera
+                                        .zoom_to_rect(b, viewport_w, viewport_h);
+                                }
+                            }
+                        });
                     });
-                });
             });
 
         let history_x = (zoom_resp.response.rect.right() + 12.0).max(200.0);
@@ -2515,45 +2559,47 @@ impl DrawCraftDesktopApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [history_x, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                palette.island_frame(RADIUS_PANEL, Margin::same(5)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.add_enabled_ui(self.ctrl.history.can_undo(), |ui| {
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Undo,
-                                false,
-                                egui::vec2(btm_h, btm_h),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Undo (Ctrl+Z)")
-                            .clicked()
-                            {
-                                self.ctrl.undo();
-                            }
-                        });
-                        ui.add_enabled_ui(self.ctrl.history.can_redo(), |ui| {
-                            if icon_tile_button(
-                                ui,
-                                &mut self.icons,
-                                &palette,
-                                IconId::Redo,
-                                false,
-                                egui::vec2(btm_h, btm_h),
-                                btm_icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Redo (Ctrl+Shift+Z)")
-                            .clicked()
-                            {
-                                self.ctrl.redo();
-                            }
+                palette
+                    .island_frame(RADIUS_PANEL, Margin::same(5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.add_enabled_ui(self.ctrl.history.can_undo(), |ui| {
+                                if icon_tile_button(
+                                    ui,
+                                    &mut self.icons,
+                                    &palette,
+                                    IconId::Undo,
+                                    false,
+                                    egui::vec2(btm_h, btm_h),
+                                    btm_icon_sz,
+                                    false,
+                                )
+                                .on_hover_text("Undo (Ctrl+Z)")
+                                .clicked()
+                                {
+                                    self.ctrl.undo();
+                                }
+                            });
+                            ui.add_enabled_ui(self.ctrl.history.can_redo(), |ui| {
+                                if icon_tile_button(
+                                    ui,
+                                    &mut self.icons,
+                                    &palette,
+                                    IconId::Redo,
+                                    false,
+                                    egui::vec2(btm_h, btm_h),
+                                    btm_icon_sz,
+                                    false,
+                                )
+                                .on_hover_text("Redo (Ctrl+Shift+Z)")
+                                .clicked()
+                                {
+                                    self.ctrl.redo();
+                                }
+                            });
                         });
                     });
-                });
             });
 
         // Left Properties Inspector & Right Library Drawer
@@ -2620,7 +2666,6 @@ impl DrawCraftDesktopApp {
                     panels::LibraryUiAction {
                         open_library: false,
                         save_library: false,
-                        add_selection: false,
                         insert_id: None,
                         delete_id: None,
                         rename_item: None,
@@ -2633,16 +2678,12 @@ impl DrawCraftDesktopApp {
             if act.save_library {
                 self.save_library_dialog();
             }
-            if act.add_selection {
-                if let Err(err) = self.ctrl.add_selection_to_library() {
-                    self.ctrl.status_message = Some(err);
-                }
-            }
             if let Some(id) = act.insert_id {
                 self.ctrl.insert_library_item(&id, viewport_w, viewport_h);
             }
             if let Some(id) = act.delete_id {
                 self.ctrl.delete_library_item(&id);
+                self.library_thumbs.retain(|(tid, _, _), _| tid != &id);
             }
             if let Some((id, name)) = act.rename_item {
                 self.ctrl.rename_library_item(&id, &name);
@@ -2669,18 +2710,20 @@ impl DrawCraftDesktopApp {
                     ])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
-                        palette.island_frame(RADIUS_KEYCAP, Margin::same(2)).show(ui, |ui| {
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut buf).desired_width(
-                                    (frame.width as f32 * self.ctrl.scene.camera.zoom as f32)
-                                        .clamp(120.0, 260.0),
-                                ),
-                            );
-                            resp.request_focus();
-                            if resp.changed() {
-                                changed = true;
-                            }
-                        });
+                        palette
+                            .island_frame(RADIUS_KEYCAP, Margin::same(2))
+                            .show(ui, |ui| {
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut buf).desired_width(
+                                        (frame.width as f32 * self.ctrl.scene.camera.zoom as f32)
+                                            .clamp(120.0, 260.0),
+                                    ),
+                                );
+                                resp.request_focus();
+                                if resp.changed() {
+                                    changed = true;
+                                }
+                            });
                     });
                 if changed {
                     self.ctrl.update_frame_edit(buf);
@@ -2791,22 +2834,25 @@ impl DrawCraftDesktopApp {
                                 );
                             });
 
-                            palette.input_frame(Margin::same(4), palette.island_alt)
-                            .show(ui, |ui| {
-                                let (pr, _) = ui
-                                    .allocate_exact_size(egui::vec2(370.0, 120.0), Sense::hover());
-                                if let Some((_, tex)) = &self.export_preview_tex {
-                                    ui.painter().image(
-                                        tex.id(),
-                                        pr,
-                                        egui::Rect::from_min_max(
-                                            egui::pos2(0.0, 0.0),
-                                            egui::pos2(1.0, 1.0),
-                                        ),
-                                        Color32::WHITE,
+                            palette
+                                .input_frame(Margin::same(4), palette.island_alt)
+                                .show(ui, |ui| {
+                                    let (pr, _) = ui.allocate_exact_size(
+                                        egui::vec2(370.0, 120.0),
+                                        Sense::hover(),
                                     );
-                                }
-                            });
+                                    if let Some((_, tex)) = &self.export_preview_tex {
+                                        ui.painter().image(
+                                            tex.id(),
+                                            pr,
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            Color32::WHITE,
+                                        );
+                                    }
+                                });
 
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 20.0;
@@ -3493,16 +3539,7 @@ fn paint_menu_row(
     let label_offset = icon_center_offset + icon_sz * 0.5 + (8.0 * chrome_s / 1.40).round();
 
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(menu_w, row_h), Sense::click());
-    let base_fg = paint_chip_chrome(
-        ui,
-        rect,
-        &resp,
-        palette,
-        RADIUS_WIDGET,
-        false,
-        false,
-        false,
-    );
+    let base_fg = paint_chip_chrome(ui, rect, &resp, palette, RADIUS_WIDGET, false, false, false);
     let fg = if danger { palette.danger } else { base_fg };
     icons.draw(
         ui,

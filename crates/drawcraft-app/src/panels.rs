@@ -25,7 +25,6 @@ pub type LibraryThumbCache = HashMap<(String, bool, u32), Option<egui::TextureHa
 pub struct LibraryUiAction {
     pub open_library: bool,
     pub save_library: bool,
-    pub add_selection: bool,
     pub insert_id: Option<String>,
     pub delete_id: Option<String>,
     pub rename_item: Option<(String, String)>,
@@ -452,47 +451,48 @@ fn render_color_popover(
                         .color(t.text),
                 );
                 t.input_frame(Margin::symmetric(10, 6), t.island_alt)
-                .show(ui, |ui| {
-                    ui.set_width(194.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
-                        let edit_resp = ui.add(
-                            egui::TextEdit::singleline(&mut picker.hex_input)
-                                .frame(false)
-                                .font(FontId::proportional(14.5))
-                                .desired_width(116.0),
-                        );
-                        hex_focused = edit_resp.has_focus();
-                        if edit_resp.changed() {
-                            if let Some(valid) = normalize_hex_input(&picker.hex_input) {
-                                picker.synced_hex = valid.clone();
-                                on_pick(&valid);
-                                picker.record_custom_color(&valid);
-                                if let Some(fi) = find_family_index_for_color(&valid) {
-                                    picker.active_family_idx = fi;
+                    .show(ui, |ui| {
+                        ui.set_width(194.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
+                            let edit_resp = ui.add(
+                                egui::TextEdit::singleline(&mut picker.hex_input)
+                                    .frame(false)
+                                    .font(FontId::proportional(14.5))
+                                    .desired_width(116.0),
+                            );
+                            hex_focused = edit_resp.has_focus();
+                            if edit_resp.changed() {
+                                if let Some(valid) = normalize_hex_input(&picker.hex_input) {
+                                    picker.synced_hex = valid.clone();
+                                    on_pick(&valid);
+                                    picker.record_custom_color(&valid);
+                                    if let Some(fi) = find_family_index_for_color(&valid) {
+                                        picker.active_family_idx = fi;
+                                    }
                                 }
                             }
-                        }
-                        vertical_divider(ui, t, 20.0);
-                        let eye_active = picker.eyedropper_target == Some(target);
-                        if icon_tile_button(
-                            ui,
-                            icons,
-                            t,
-                            IconId::Eyedropper,
-                            eye_active,
-                            egui::vec2(28.0, 26.0),
-                            16.0,
-                            !eye_active,
-                        )
-                        .on_hover_text("Pick color from canvas")
-                        .clicked()
-                        {
-                            picker.eyedropper_target = if eye_active { None } else { Some(target) };
-                        }
+                            vertical_divider(ui, t, 20.0);
+                            let eye_active = picker.eyedropper_target == Some(target);
+                            if icon_tile_button(
+                                ui,
+                                icons,
+                                t,
+                                IconId::Eyedropper,
+                                eye_active,
+                                egui::vec2(28.0, 26.0),
+                                16.0,
+                                !eye_active,
+                            )
+                            .on_hover_text("Pick color from canvas")
+                            .clicked()
+                            {
+                                picker.eyedropper_target =
+                                    if eye_active { None } else { Some(target) };
+                            }
+                        });
                     });
-                });
 
                 // Support letter shortcuts (q..b) and digit shortcuts while popover open & hex unfocused
                 if !hex_focused {
@@ -608,15 +608,8 @@ pub fn render_properties_panel(
     metrics: &UiMetrics,
     picker: &mut ColorPickerState,
 ) {
-    let sel_snapshot: Vec<drawcraft_core::Element> = ctrl
-        .scene
-        .selected_elements()
-        .into_iter()
-        .cloned()
-        .collect();
-    let has_sel = !sel_snapshot.is_empty();
-    let _ = has_sel;
-    let first = sel_snapshot.first();
+    let selected = ctrl.scene.selected_elements();
+    let first = selected.first().copied();
 
     let eff_stroke = first
         .map(|e| e.stroke_color.clone())
@@ -640,13 +633,13 @@ pub fn render_properties_panel(
         .unwrap_or(!ctrl.current_roundness_sharp);
 
     let show_text = ctrl.active_tool == Tool::Text
-        || sel_snapshot.iter().any(|e| {
+        || selected.iter().any(|e| {
             e.is_text()
                 || e.bound_elements
                     .as_ref()
                     .is_some_and(|b| b.iter().any(|be| be.kind == "text"))
         });
-    let eff_ff = sel_snapshot
+    let eff_ff = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -657,7 +650,7 @@ pub fn render_properties_panel(
             }
         })
         .unwrap_or(ctrl.current_font_family);
-    let eff_fs = sel_snapshot
+    let eff_fs = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -668,7 +661,7 @@ pub fn render_properties_panel(
             }
         })
         .unwrap_or(ctrl.current_font_size);
-    let eff_align = sel_snapshot
+    let eff_align = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -680,26 +673,24 @@ pub fn render_properties_panel(
         })
         .unwrap_or_else(|| ctrl.current_text_align.clone());
 
-    let selected_frame = if sel_snapshot.len() == 1 && sel_snapshot[0].is_frame_like() {
-        Some(sel_snapshot[0].clone())
+    let selected_frame_title = if selected.len() == 1 && selected[0].is_frame_like() {
+        Some(get_frame_like_title(selected[0]).to_string())
     } else {
         None
     };
 
-    let selected_linear: Vec<&drawcraft_core::Element> = sel_snapshot
-        .iter()
-        .filter(|e| e.is_linear())
-        .collect();
+    let selected_linear: Vec<&drawcraft_core::Element> =
+        selected.iter().copied().filter(|e| e.is_linear()).collect();
     let show_linear = ctrl.active_tool == Tool::Arrow
         || ctrl.active_tool == Tool::Line
         || !selected_linear.is_empty();
-    let linear_has_arrow = ctrl.active_tool == Tool::Arrow
-        || selected_linear.iter().any(|e| e.is_arrow());
-    let single_arrow_label_id = if sel_snapshot.len() == 1
-        && sel_snapshot[0].is_arrow()
-        && drawcraft_core::is_valid_text_container(&sel_snapshot[0])
+    let linear_has_arrow =
+        ctrl.active_tool == Tool::Arrow || selected_linear.iter().any(|e| e.is_arrow());
+    let single_arrow_label_id = if selected.len() == 1
+        && selected[0].is_arrow()
+        && drawcraft_core::is_valid_text_container(selected[0])
     {
-        Some(sel_snapshot[0].id.clone())
+        Some(selected[0].id.clone())
     } else {
         None
     };
@@ -718,12 +709,13 @@ pub fn render_properties_panel(
     } else {
         "sharp"
     };
+    drop(selected);
 
     // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
     let avail_h = (ctx.screen_rect().bottom() - panel_y - 16.0).max(200.0);
     let mut base_est_h = 460.0_f32;
-    if selected_frame.is_some() {
+    if selected_frame_title.is_some() {
         base_est_h += 76.0;
     }
     if show_linear {
@@ -769,9 +761,9 @@ pub fn render_properties_panel(
                     ui.set_width(panel_w);
                     ui.spacing_mut().item_spacing.y = gap_y;
 
-                    if let Some(frame) = &selected_frame {
+                    if let Some(frame_title) = &selected_frame_title {
                         section_label_sized(ui, t, "Frame", lbl_sz);
-                        let mut name_buf = get_frame_like_title(frame).to_string();
+                        let mut name_buf = frame_title.clone();
                         if ui.text_edit_singleline(&mut name_buf).changed() {
                             ctrl.set_selected_frame_name(&name_buf);
                         }
@@ -1058,8 +1050,10 @@ pub fn render_properties_panel(
                         });
 
                         if let Some(cid) = &single_arrow_label_id {
-                            let (lbl_rect, lbl_resp) =
-                                ui.allocate_exact_size(egui::vec2(panel_w, small_btn_h), Sense::click());
+                            let (lbl_rect, lbl_resp) = ui.allocate_exact_size(
+                                egui::vec2(panel_w, small_btn_h),
+                                Sense::click(),
+                            );
                             let fg = paint_chip_chrome(
                                 ui,
                                 lbl_rect,
@@ -1263,7 +1257,6 @@ pub fn render_library_panel(
     let mut act = LibraryUiAction {
         open_library: false,
         save_library: false,
-        add_selection: false,
         insert_id: None,
         delete_id: None,
         rename_item: None,
@@ -1341,7 +1334,13 @@ pub fn render_library_panel(
                         .collect();
 
                     let used_top = btn_h + 1.0 + gap_y * 2.0;
-                    let body_max_h = (max_panel_h - pad_y as f32 * 2.0 - used_top).max(110.0);
+                    let error_banner_h = if state.render_error.is_some() {
+                        (38.0 * eff_s).round() + gap_y
+                    } else {
+                        0.0
+                    };
+                    let body_max_h =
+                        (max_panel_h - pad_y as f32 * 2.0 - used_top - error_banner_h).max(110.0);
 
                     if let Some(err) = &state.render_error {
                         ui.label(
@@ -1352,9 +1351,7 @@ pub fn render_library_panel(
                         ui.add_space((4.0 * eff_s).round());
                     }
 
-                    if indexed_items.is_empty()
-                        && (state.render_error.is_some() || !valid_items.is_empty())
-                    {
+                    if valid_items.is_empty() && state.render_error.is_some() {
                         render_library_error_state(
                             ui,
                             icons,
@@ -1373,7 +1370,7 @@ pub fn render_library_panel(
                             inner_w,
                             btn_h,
                             eff_s,
-                            !ctrl.library_items.is_empty(),
+                            !valid_items.is_empty(),
                             state,
                         );
                     } else {
@@ -2154,19 +2151,20 @@ mod tests {
             let ctx = egui::Context::default();
             let mut ctrl = EditorController::new();
             for i in 0..count {
-                ctrl.library_items.push(drawcraft_core::library::LibraryItem {
-                    id: format!("item-{i}"),
-                    status: "unpublished".to_string(),
-                    elements: vec![drawcraft_core::Element {
-                        kind: "rectangle".to_string(),
-                        width: 40.0,
-                        height: 30.0,
-                        stroke_color: "#1e1e1e".to_string(),
-                        ..Default::default()
-                    }],
-                    created: i as i64,
-                    name: Some(format!("Item {}", i + 1)),
-                });
+                ctrl.library_items
+                    .push(drawcraft_core::library::LibraryItem {
+                        id: format!("item-{i}"),
+                        status: "unpublished".to_string(),
+                        elements: vec![drawcraft_core::Element {
+                            kind: "rectangle".to_string(),
+                            width: 40.0,
+                            height: 30.0,
+                            stroke_color: "#1e1e1e".to_string(),
+                            ..Default::default()
+                        }],
+                        created: i as i64,
+                        name: Some(format!("Item {}", i + 1)),
+                    });
             }
             let mut icons = IconCache::default();
             let mut lib_state = LibraryPanelState::default();
@@ -2209,12 +2207,126 @@ mod tests {
         let (_, r9) = heights[2];
         let (_, r30) = heights[3];
 
-        assert!(r6.height() > r3.height() + 60.0, "6 items should be taller than 3: {r3:?} vs {r6:?}");
-        assert!(r9.height() > r6.height() + 60.0, "9 items should be taller than 6: {r6:?} vs {r9:?}");
-        assert!(r9.bottom() < vh - 16.0, "9 items must fit above bottom margin: {r9:?}");
+        assert!(
+            r6.height() > r3.height() + 60.0,
+            "6 items should be taller than 3: {r3:?} vs {r6:?}"
+        );
+        assert!(
+            r9.height() > r6.height() + 60.0,
+            "9 items should be taller than 6: {r6:?} vs {r9:?}"
+        );
+        assert!(
+            r9.bottom() < vh - 16.0,
+            "9 items must fit above bottom margin: {r9:?}"
+        );
         assert!(
             r30.bottom() <= vh - 14.0 && r30.bottom() >= vh - 24.0,
             "30 items should stop near bottom-16px and scroll: {r30:?}"
+        );
+    }
+
+    #[test]
+    fn library_search_empty_and_damaged_item_banner_respect_layout() {
+        let vw = 1440.0_f32;
+        let vh = 900.0_f32;
+        let metrics = UiMetrics::compute(vw, vh, 38.0);
+        let t = ThemePalette::for_dark_mode(false);
+        let ctx = egui::Context::default();
+        let mut ctrl = EditorController::new();
+        for i in 0..30 {
+            ctrl.library_items
+                .push(drawcraft_core::library::LibraryItem {
+                    id: format!("item-{i}"),
+                    status: "unpublished".to_string(),
+                    elements: vec![drawcraft_core::Element {
+                        kind: "rectangle".to_string(),
+                        width: 40.0,
+                        height: 30.0,
+                        stroke_color: "#1e1e1e".to_string(),
+                        ..Default::default()
+                    }],
+                    created: i as i64,
+                    name: Some(format!("Item {}", i + 1)),
+                });
+        }
+        // Add one damaged item (empty elements) so render_error banner displays
+        ctrl.library_items
+            .push(drawcraft_core::library::LibraryItem {
+                id: "bad-item".to_string(),
+                status: "unpublished".to_string(),
+                elements: Vec::new(),
+                created: 0,
+                name: Some("Broken".to_string()),
+            });
+
+        let mut icons = IconCache::default();
+        let mut lib_state = LibraryPanelState::default();
+        let mut thumbs = LibraryThumbCache::new();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(vw, vh),
+            )),
+            ..Default::default()
+        };
+        let mut panel_rect = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let _ = ctx.run(raw_input.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    });
+                render_library_panel(
+                    ctx,
+                    &ctrl,
+                    &mut icons,
+                    &t,
+                    &metrics,
+                    &mut lib_state,
+                    &mut thumbs,
+                );
+                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                    panel_rect = r;
+                }
+            });
+        }
+        assert!(lib_state.render_error.is_some());
+        assert!(
+            panel_rect.bottom() <= vh - 12.0,
+            "30 items with error banner must still respect bottom margin: {panel_rect:?}"
+        );
+
+        // Non-matching search on a valid library must keep render_error = None and shrink panel
+        lib_state.render_error = None;
+        ctrl.library_items.pop();
+        lib_state.search_query = "zzz-no-match".to_string();
+        let mut search_empty_rect = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let _ = ctx.run(raw_input.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    });
+                render_library_panel(
+                    ctx,
+                    &ctrl,
+                    &mut icons,
+                    &t,
+                    &metrics,
+                    &mut lib_state,
+                    &mut thumbs,
+                );
+                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                    search_empty_rect = r;
+                }
+            });
+        }
+        assert!(lib_state.render_error.is_none());
+        assert!(
+            search_empty_rect.height() < 260.0,
+            "empty search state should hug compactly: {search_empty_rect:?}"
         );
     }
 }
