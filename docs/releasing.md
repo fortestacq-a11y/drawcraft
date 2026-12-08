@@ -11,7 +11,7 @@ Releases are automated in [`.github/workflows/release.yml`](../.github/workflows
 | Platform | Artifacts |
 | :--- | :--- |
 | **Windows** (`x64`, `arm64`) | WiX v5 installer (`.msi`) and portable archive (`.zip`) with `drawcraft.exe` + `drawcraft-cli.exe` |
-| **macOS** (Universal `x86_64` + `arm64`) | Signed/ad-hoc `.dmg` + `.app` bundle + CLI `.zip` |
+| **macOS** (Universal `x86_64` + `arm64`) | Signed/ad-hoc `.dmg` + `.tar.gz` (`.app` bundle + CLI) + CLI `.zip` |
 | **Linux** (`x86_64`, `aarch64`) | `.deb` package, `.rpm` package, `.AppImage`, and portable `.tar.gz` |
 | **Checksums** | `SHA256SUMS.txt` covering every downloadable archive |
 

@@ -41,6 +41,7 @@ DIST="${DIST:-$ROOT/dist}"
 WORK="$TARGET_DIR/macos-package-$ARCH"
 APP="$WORK/DrawCraft.app"
 DMG="$DIST/drawcraft-$VERSION-macos-$ARCH.dmg"
+TAR_GZ="$DIST/drawcraft-$VERSION-macos-$ARCH.tar.gz"
 CLI_ZIP="$DIST/drawcraft-cli-$VERSION-macos-$ARCH.zip"
 
 mkdir -p "$DIST"
@@ -126,4 +127,12 @@ cp "$ROOT/LICENSE" "$ROOT/README.md" "$ROOT/THIRD_PARTY_NOTICES" "$ROOT/ATTRIBUT
 rm -f "$CLI_ZIP"
 ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
 
-ls -lh "$DMG" "$CLI_ZIP"
+TAR_STAGE="$WORK/drawcraft-$VERSION-macos-$ARCH"
+mkdir -p "$TAR_STAGE"
+ditto "$APP" "$TAR_STAGE/DrawCraft.app"
+cp "$WORK/bin/drawcraft-cli" "$TAR_STAGE/"
+cp "$ROOT/LICENSE" "$ROOT/README.md" "$ROOT/THIRD_PARTY_NOTICES" "$ROOT/ATTRIBUTION.md" "$TAR_STAGE/"
+rm -f "$TAR_GZ"
+tar -C "$WORK" -czf "$TAR_GZ" "drawcraft-$VERSION-macos-$ARCH"
+
+ls -lh "$DMG" "$TAR_GZ" "$CLI_ZIP"
