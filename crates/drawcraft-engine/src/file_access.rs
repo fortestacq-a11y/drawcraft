@@ -138,25 +138,44 @@ fn resolve(path: &Path) -> Result<PathBuf, String> {
     if path.exists() {
         return std::fs::canonicalize(path).map_err(|e| e.to_string());
     }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while !cur.as_os_str().is_empty() && !cur.exists() {
-        let Some(last) = cur.components().next_back() else {
-            break;
-        };
-        match last {
-            Component::Normal(name) => tail.push(name.to_os_string()),
-            _ => return Err("invalid path component".into()),
-        }
-        cur = cur.parent().unwrap_or_else(|| Path::new(""));
-    }
-    let base = if cur.as_os_str().is_empty() {
-        std::env::current_dir().map_err(|e| e.to_string())?
+    let mut existing = if path.is_absolute() {
+        PathBuf::new()
     } else {
-        cur.to_path_buf()
+        std::env::current_dir().map_err(|e| e.to_string())?
     };
-    let mut resolved = std::fs::canonicalize(&base).map_err(|e| e.to_string())?;
-    for seg in tail.into_iter().rev() {
+    let mut tail = Vec::new();
+    let mut missing_seen = false;
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(prefix) => existing.push(prefix.as_os_str()),
+            Component::RootDir => existing.push(comp.as_os_str()),
+            Component::CurDir => {
+                if missing_seen {
+                    return Err("invalid path component".into());
+                }
+            }
+            Component::ParentDir => {
+                if missing_seen || !existing.is_dir() {
+                    return Err("invalid path component".into());
+                }
+                existing.push("..");
+            }
+            Component::Normal(name) => {
+                if missing_seen {
+                    tail.push(name.to_os_string());
+                } else {
+                    existing.push(name);
+                    if !existing.exists() {
+                        existing.pop();
+                        missing_seen = true;
+                        tail.push(name.to_os_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut resolved = std::fs::canonicalize(&existing).map_err(|e| e.to_string())?;
+    for seg in tail {
         resolved.push(seg);
     }
     Ok(resolved)
