@@ -135,26 +135,27 @@ fn inside_as_far_as_it_exists(path: &Path, roots: &[&PathBuf]) -> bool {
 }
 
 fn resolve(path: &Path) -> Result<PathBuf, String> {
-    let abs = std::path::absolute(path).map_err(|e| e.to_string())?;
-    if abs.exists() {
-        return std::fs::canonicalize(&abs).map_err(|e| e.to_string());
+    if path.exists() {
+        return std::fs::canonicalize(path).map_err(|e| e.to_string());
     }
     let mut tail = Vec::new();
-    let mut cur = abs.as_path();
-    while !cur.exists() {
-        let name = cur
-            .file_name()
-            .ok_or_else(|| "cannot resolve non-existent root".to_string())?;
-        let comp = Path::new(name).components().next();
-        match comp {
-            Some(Component::Normal(_)) => tail.push(name.to_os_string()),
+    let mut cur = path;
+    while !cur.as_os_str().is_empty() && !cur.exists() {
+        let Some(last) = cur.components().next_back() else {
+            break;
+        };
+        match last {
+            Component::Normal(name) => tail.push(name.to_os_string()),
             _ => return Err("invalid path component".into()),
         }
-        cur = cur
-            .parent()
-            .ok_or_else(|| "cannot resolve path parent".to_string())?;
+        cur = cur.parent().unwrap_or_else(|| Path::new(""));
     }
-    let mut resolved = std::fs::canonicalize(cur).map_err(|e| e.to_string())?;
+    let base = if cur.as_os_str().is_empty() {
+        std::env::current_dir().map_err(|e| e.to_string())?
+    } else {
+        cur.to_path_buf()
+    };
+    let mut resolved = std::fs::canonicalize(&base).map_err(|e| e.to_string())?;
     for seg in tail.into_iter().rev() {
         resolved.push(seg);
     }
