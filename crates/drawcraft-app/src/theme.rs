@@ -11,6 +11,7 @@ pub struct ThemePalette {
     pub text: Color32,
     pub muted: Color32,
     /// Low-contrast color for subtle keybinding badges inside tool chips.
+    #[allow(dead_code)]
     pub hint_text: Color32,
     pub primary: Color32,
     pub primary_soft: Color32,
@@ -30,6 +31,13 @@ pub struct ThemePalette {
     pub focus_outline: Color32,
     pub backdrop: Color32,
     pub shadow_color: Color32,
+    /// Subtle well/card background for previews and empty vignettes.
+    pub card_well: Color32,
+    pub card_well_hover: Color32,
+    pub card_dot: Color32,
+    pub checker_cell: Color32,
+    /// Subtle translucent focus ring painted around focused input fields.
+    pub focus_ring: Color32,
     #[allow(dead_code)]
     pub danger: Color32,
 }
@@ -76,6 +84,10 @@ pub struct FloatingClusterStyle {
     pub padding: Margin,
     pub chip_gap: f32,
     pub chip_height: f32,
+    pub left_chip_width: f32,
+    pub tool_chip_width: f32,
+    pub icon_size: f32,
+    pub hint_size: f32,
 }
 
 impl ThemePalette {
@@ -104,6 +116,11 @@ impl ThemePalette {
         focus_outline: Color32::from_rgb(0x49, 0x50, 0x57),
         backdrop: Color32::from_rgba_premultiplied(12, 12, 14, 85),
         shadow_color: Color32::from_rgba_premultiplied(0, 0, 0, 22),
+        card_well: Color32::from_rgb(0xf5, 0xf6, 0xfa),
+        card_well_hover: Color32::from_rgb(0xe9, 0xec, 0xef),
+        card_dot: Color32::from_rgb(0xdc, 0xdd, 0xe8),
+        checker_cell: Color32::from_rgb(225, 225, 232),
+        focus_ring: Color32::from_rgba_premultiplied(73, 80, 87, 46),
         danger: Color32::from_rgb(0xe0, 0x31, 0x31),
     };
 
@@ -130,6 +147,11 @@ impl ThemePalette {
         focus_outline: Color32::from_rgb(0xd0, 0xd4, 0xdc),
         backdrop: Color32::from_rgba_premultiplied(8, 8, 10, 125),
         shadow_color: Color32::from_rgba_premultiplied(0, 0, 0, 90),
+        card_well: Color32::from_rgb(0x1b, 0x1b, 0x22),
+        card_well_hover: Color32::from_rgb(0x2e, 0x2e, 0x37),
+        card_dot: Color32::from_rgb(0x2e, 0x2e, 0x3b),
+        checker_cell: Color32::from_rgb(64, 64, 74),
+        focus_ring: Color32::from_rgba_premultiplied(208, 212, 220, 46),
         danger: Color32::from_rgb(0xff, 0x6b, 0x6b),
     };
 
@@ -225,31 +247,60 @@ impl ThemePalette {
         ChipColors { bg, fg, border }
     }
 
+    /// Shared popup/dialog surface using the exact same corner radius, border,
+    /// fill, and shadow as the floating top clusters and Props panel.
     pub fn modal_frame(&self, margin: Margin) -> egui::Frame {
-        egui::Frame {
-            inner_margin: margin,
-            corner_radius: CornerRadius::same(RADIUS_MODAL),
-            fill: self.island,
-            stroke: Stroke::new(1.0_f32, self.border),
-            shadow: Shadow {
-                offset: [0, 8],
-                blur: 24,
-                spread: 0,
-                color: self.shadow_color,
-            },
-            ..Default::default()
-        }
+        self.island_frame(RADIUS_PANEL, margin)
     }
 
     /// Shared text-input surface (hex field, preview well, palette search):
-    /// `island_alt` fill (or caller-supplied), 1px `border`, radius 8.
-    /// Extracted verbatim from the existing hand-built input frames.
+    /// `island_alt` fill (or caller-supplied), 1px `border`, `RADIUS_INPUT` corner radius.
     pub fn input_frame(&self, margin: Margin, fill: Color32) -> egui::Frame {
         egui::Frame {
             inner_margin: margin,
             corner_radius: CornerRadius::same(RADIUS_INPUT),
             fill,
-            stroke: Stroke::new(1.0_f32, self.border),
+            stroke: Stroke::new(BORDER_WIDTH, self.border),
+            ..Default::default()
+        }
+    }
+
+    /// Shared search/input surface with thin soft grey border when unfocused
+    /// and a subtle outline when focused.
+    pub fn search_input_frame(&self, margin: Margin, focused: bool) -> egui::Frame {
+        egui::Frame {
+            inner_margin: margin,
+            corner_radius: CornerRadius::same(RADIUS_INPUT),
+            fill: self.island_alt,
+            stroke: Stroke::new(
+                BORDER_WIDTH,
+                if focused {
+                    self.selected_outline
+                } else {
+                    self.border
+                },
+            ),
+            ..Default::default()
+        }
+    }
+
+    /// Paints a subtle translucent focus ring outside `rect` when an input is focused.
+    pub fn paint_focus_ring(&self, painter: &egui::Painter, rect: egui::Rect, radius: u8) {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(radius.saturating_add(1)),
+            Stroke::new(2.0_f32, self.focus_ring),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// Shared shortcut keycap chip surface matching the lighter rounded button palette.
+    pub fn keycap_frame(&self) -> egui::Frame {
+        egui::Frame {
+            inner_margin: Margin::symmetric(6, 2),
+            corner_radius: CornerRadius::same(RADIUS_KEYCAP),
+            fill: self.btn_bg,
+            stroke: Stroke::new(BORDER_WIDTH, self.border),
             ..Default::default()
         }
     }
@@ -305,14 +356,25 @@ pub const UI_SCALE: f32 = 1.40;
 pub const TITLE_BAR_HEIGHT: f32 = 36.0;
 pub const CLUSTER_CORNER_RADIUS: u8 = 10;
 pub const CHIP_CORNER_RADIUS: u8 = 7;
-/// Radius tokens (see DESIGN_SYSTEM.md §4). Values extracted verbatim from
-/// existing call sites; referencing them does not change any visuals.
+pub const BORDER_WIDTH: f32 = 1.0;
+
+/// Radius tokens shared across all floating clusters, panels, popups, and controls.
 pub const RADIUS_PANEL: u8 = CLUSTER_CORNER_RADIUS;
-pub const RADIUS_MODAL: u8 = 12;
+#[allow(dead_code)]
+pub const RADIUS_MODAL: u8 = RADIUS_PANEL;
 pub const RADIUS_INPUT: u8 = 8;
 pub const RADIUS_KEYCAP: u8 = 4;
-pub const RADIUS_WIDGET: u8 = 7;
+pub const RADIUS_WIDGET: u8 = CHIP_CORNER_RADIUS;
 pub const RADIUS_WIDGET_FLAT: u8 = 6;
+
+/// Shared typography tokens so popups, menus, and panels use consistent sizes.
+pub const FONT_TITLE: f32 = 16.0;
+#[allow(dead_code)]
+pub const FONT_SUBTITLE: f32 = 15.0;
+pub const FONT_HEADING: f32 = 13.5;
+pub const FONT_BODY: f32 = 12.5;
+pub const FONT_CAPTION: f32 = 11.5;
+pub const FONT_KEYCAP: f32 = 10.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct UiMetrics {
@@ -320,9 +382,6 @@ pub struct UiMetrics {
     pub island_top: f32,
     pub panel_top: f32,
     pub cluster: FloatingClusterStyle,
-    pub tool_icon_size: f32,
-    pub tool_hint_size: f32,
-    pub top_icon_size: f32,
     pub bottom_btn_h: f32,
 }
 
@@ -333,11 +392,17 @@ impl UiMetrics {
         let window_factor = (viewport_w / 1680.0)
             .min(viewport_h / 960.0)
             .clamp(0.48, 1.02);
-        let max_top_fit = ((viewport_w - 48.0) / 1060.0).clamp(0.55, 1.45);
+        let max_top_fit = ((viewport_w - 48.0) / 1280.0).clamp(0.55, 1.45);
         let chrome_scale = (UI_SCALE * window_factor)
             .min(max_top_fit)
             .clamp(0.58, 1.42);
         let top_btn_h = (34.0 * chrome_scale).round().clamp(24.0, 44.0);
+        let wide_lerp = ((viewport_w - 760.0) / 560.0).clamp(0.0, 1.0);
+        let left_ratio = 1.58 + ((67.0 / 38.0) - 1.58) * wide_lerp;
+        let tool_ratio = 1.00 + ((50.0 / 38.0) - 1.00) * wide_lerp;
+        let left_chip_width = (top_btn_h * left_ratio).round();
+        let tool_chip_width = (top_btn_h * tool_ratio).round();
+        let top_icon_size = (15.0 * chrome_scale).round().clamp(12.0, 21.0);
         let island_pad = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 6.0) as i8;
         let chip_gap = (5.0 * chrome_scale / 1.40).round().clamp(3.0, 5.0);
         let island_top = top_offset + (14.0 * (chrome_scale / 1.40)).round().clamp(8.0, 14.0);
@@ -347,15 +412,16 @@ impl UiMetrics {
             padding: Margin::same(island_pad),
             chip_gap,
             chip_height: top_btn_h,
+            left_chip_width,
+            tool_chip_width,
+            icon_size: top_icon_size,
+            hint_size: (8.0 * chrome_scale).clamp(7.5, 10.5),
         };
         Self {
             chrome_scale,
             island_top,
             panel_top: island_top + top_row_h + 10.0,
             cluster,
-            tool_icon_size: (15.5 * chrome_scale).round().clamp(12.0, 21.0),
-            tool_hint_size: (7.2 * chrome_scale).clamp(6.5, 9.5),
-            top_icon_size: (15.0 * chrome_scale).round().clamp(12.0, 21.0),
             bottom_btn_h: (30.0 * chrome_scale).round().clamp(24.0, 42.0),
         }
     }

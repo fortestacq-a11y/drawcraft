@@ -184,7 +184,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 json!({
                     "type": {
                         "type": "string",
-                        "enum": ["rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "frame", "stickynote"],
+                        "enum": ["rectangle", "triangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "frame", "stickynote"],
                     },
                     "x": num_schema("Left scene coordinate (default 0)"),
                     "y": num_schema("Top scene coordinate (default 0)"),

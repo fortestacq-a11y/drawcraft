@@ -3,11 +3,11 @@ use std::collections::HashSet;
 use drawcraft_core::{
     build_text_outline_ops, element_center_point, get_binding_gap, get_element_absolute_coords,
     get_frame_like_title, get_line_height_in_px, get_transform_handles,
-    get_transform_handles_from_coords, truncate_frame_title, Bounds, Scene, SnapDirection,
-    SnapLine, TrailPoint, DEFAULT_TRANSFORM_HANDLE_SPACING, FONT_FAMILY_HELVETICA,
-    FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT,
-    FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_WIDTH, SELECTION_COLOR_DARK,
-    SELECTION_COLOR_LIGHT,
+    get_transform_handles_from_coords, linear_element_segments, linear_segment_midpoint,
+    truncate_frame_title, Bounds, LinearSegment, Scene, SnapDirection, SnapLine, TrailPoint,
+    DEFAULT_TRANSFORM_HANDLE_SPACING, FONT_FAMILY_HELVETICA, FRAME_NAME_COLOR_DARK,
+    FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y,
+    FRAME_RADIUS, FRAME_STROKE_WIDTH, SELECTION_COLOR_DARK, SELECTION_COLOR_LIGHT,
 };
 use drawcraft_math::point_rotate_rads;
 use tiny_skia::{Color, PathBuilder, Rect, Stroke};
@@ -79,6 +79,16 @@ pub fn render_interactive_scene(
                             if let Some(path) = PathBuilder::from_oval(r) {
                                 painter.stroke(&path, bind_color, &stroke);
                             }
+                        }
+                    }
+                    "triangle" => {
+                        let mut pb = PathBuilder::new();
+                        pb.move_to(x + w / 2.0, y);
+                        pb.line_to(x + w, y + h);
+                        pb.line_to(x, y + h);
+                        pb.close();
+                        if let Some(path) = pb.finish() {
+                            painter.stroke(&path, bind_color, &stroke);
                         }
                     }
                     "diamond" => {
@@ -177,45 +187,86 @@ pub fn render_interactive_scene(
 
     if selected.len() == 1 {
         let el = selected[0];
-        let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(el);
-        let pad = (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.0) as f32 / zoom;
-        painter.save();
-        painter.translate(cx as f32, cy as f32);
-        painter.rotate(el.angle as f32);
-        painter.translate(-cx as f32, -cy as f32);
-        painter.stroke_rect_dashed(
-            x1 as f32 - pad,
-            y1 as f32 - pad,
-            (x2 - x1) as f32 + pad * 2.0,
-            (y2 - y1) as f32 + pad * 2.0,
-            sel_color,
-            1.0 / zoom,
-            None,
-        );
-        painter.restore();
-
-        let handles = get_transform_handles(el, scene.camera.zoom);
-        draw_handles(painter, &handles, sel_color, zoom);
-
-        if overlay
-            .editing_linear_element_id
-            .as_deref()
-            .is_some_and(|id| id == el.id)
-        {
+        if el.is_linear() {
             if let Some(pts) = &el.points {
-                let center = element_center_point(el);
-                let white = Color::from_rgba8(255, 255, 255, 255);
-                let stroke = Stroke {
-                    width: 1.5 / zoom,
-                    ..Default::default()
-                };
-                let r = 5.0 / zoom;
-                for p in pts {
-                    let gp = point_rotate_rads([el.x + p[0], el.y + p[1]], center, el.angle);
-                    painter.fill_circle(gp[0] as f32, gp[1] as f32, r, white);
-                    painter.stroke_circle(gp[0] as f32, gp[1] as f32, r, sel_color, &stroke);
+                if !pts.is_empty() {
+                    let center = element_center_point(el);
+                    let white = Color::from_rgba8(255, 255, 255, 255);
+                    let stroke = Stroke {
+                        width: 1.5 / zoom,
+                        ..Default::default()
+                    };
+                    let end_r = 5.0 / zoom;
+                    let mid_r = 5.5 / zoom;
+                    let insert_r = 3.8 / zoom;
+
+                    // Show segment midpoint insert handles on non-elbow lines & arrows
+                    // using the exact rendered geometry so handles always sit directly on the stroke.
+                    if !el.is_elbow_arrow() && pts.len() >= 2 {
+                        let insert_stroke = Stroke {
+                            width: 1.2 / zoom,
+                            ..Default::default()
+                        };
+                        let insert_fill = Color::from_rgba8(255, 255, 255, 215);
+                        for seg in linear_element_segments(el) {
+                            let (p1, p2) = match seg {
+                                LinearSegment::Line { p1, p2 }
+                                | LinearSegment::Cubic { p1, p2, .. } => (p1, p2),
+                            };
+                            let seg_len_px = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) as f32 * zoom;
+                            if seg_len_px < 32.0 {
+                                continue;
+                            }
+                            let mid_local = linear_segment_midpoint(&seg);
+                            let gp = point_rotate_rads(
+                                [el.x + mid_local[0], el.y + mid_local[1]],
+                                center,
+                                el.angle,
+                            );
+                            painter.fill_circle(gp[0] as f32, gp[1] as f32, insert_r, insert_fill);
+                            painter.stroke_circle(
+                                gp[0] as f32,
+                                gp[1] as f32,
+                                insert_r,
+                                sel_color,
+                                &insert_stroke,
+                            );
+                        }
+                    }
+
+                    let last_idx = pts.len() - 1;
+                    for (pi, pt) in pts.iter().enumerate() {
+                        let gp = point_rotate_rads([el.x + pt[0], el.y + pt[1]], center, el.angle);
+                        let is_interior = pi > 0 && pi < last_idx;
+                        let r = if is_interior { mid_r } else { end_r };
+                        painter.fill_circle(gp[0] as f32, gp[1] as f32, r, white);
+                        painter.stroke_circle(gp[0] as f32, gp[1] as f32, r, sel_color, &stroke);
+                        if is_interior {
+                            painter.fill_circle(gp[0] as f32, gp[1] as f32, 2.2 / zoom, sel_color);
+                        }
+                    }
                 }
             }
+        } else {
+            let [x1, y1, x2, y2, cx, cy] = get_element_absolute_coords(el);
+            let pad = (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.0) as f32 / zoom;
+            painter.save();
+            painter.translate(cx as f32, cy as f32);
+            painter.rotate(el.angle as f32);
+            painter.translate(-cx as f32, -cy as f32);
+            painter.stroke_rect_dashed(
+                x1 as f32 - pad,
+                y1 as f32 - pad,
+                (x2 - x1) as f32 + pad * 2.0,
+                (y2 - y1) as f32 + pad * 2.0,
+                sel_color,
+                1.0 / zoom,
+                None,
+            );
+            painter.restore();
+
+            let handles = get_transform_handles(el, scene.camera.zoom);
+            draw_handles(painter, &handles, sel_color, zoom);
         }
     } else {
         // Individual dashed outlines for selected elements (matching DrawCraft multi-select)

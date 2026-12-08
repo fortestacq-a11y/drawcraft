@@ -59,7 +59,10 @@ pub struct Roundness {
 pub enum FillStyle {
     #[default]
     Hachure,
+    Backslash,
     CrossHatch,
+    Horizontal,
+    Vertical,
     Solid,
     Zigzag,
 }
@@ -68,7 +71,10 @@ impl FillStyle {
     pub fn as_rough_fill(self) -> drawcraft_rough::FillStyle {
         match self {
             Self::Hachure => drawcraft_rough::FillStyle::Hachure,
+            Self::Backslash => drawcraft_rough::FillStyle::Backslash,
             Self::CrossHatch => drawcraft_rough::FillStyle::CrossHatch,
+            Self::Horizontal => drawcraft_rough::FillStyle::Horizontal,
+            Self::Vertical => drawcraft_rough::FillStyle::Vertical,
             Self::Solid => drawcraft_rough::FillStyle::Solid,
             Self::Zigzag => drawcraft_rough::FillStyle::Zigzag,
         }
@@ -341,6 +347,7 @@ impl Element {
             "rectangle"
                 | "iframe"
                 | "embeddable"
+                | "triangle"
                 | "diamond"
                 | "ellipse"
                 | "line"
@@ -352,7 +359,14 @@ impl Element {
     pub fn can_change_roundness(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "rectangle" | "iframe" | "embeddable" | "diamond" | "line" | "arrow" | "image"
+            "rectangle"
+                | "iframe"
+                | "embeddable"
+                | "triangle"
+                | "diamond"
+                | "line"
+                | "arrow"
+                | "image"
         )
     }
 

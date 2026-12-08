@@ -1,7 +1,10 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FillStyle {
     Hachure,
+    Backslash,
     CrossHatch,
+    Horizontal,
+    Vertical,
     Solid,
     Zigzag,
     Dots,
@@ -13,7 +16,10 @@ impl FillStyle {
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
+            "backslash" => Self::Backslash,
             "cross-hatch" => Self::CrossHatch,
+            "horizontal" => Self::Horizontal,
+            "vertical" => Self::Vertical,
             "solid" => Self::Solid,
             "zigzag" => Self::Zigzag,
             "dots" => Self::Dots,
@@ -26,7 +32,10 @@ impl FillStyle {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Hachure => "hachure",
+            Self::Backslash => "backslash",
             Self::CrossHatch => "cross-hatch",
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
             Self::Solid => "solid",
             Self::Zigzag => "zigzag",
             Self::Dots => "dots",

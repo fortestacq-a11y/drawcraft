@@ -84,8 +84,10 @@ fn new_base_element(session: &mut Session, kind: &str) -> Element {
         created: Some(now_ms()),
         ..Default::default()
     };
-    if matches!(kind, "rectangle" | "diamond" | "line" | "arrow")
-        && !session.ctrl.current_roundness_sharp
+    if matches!(
+        kind,
+        "rectangle" | "triangle" | "diamond" | "line" | "arrow"
+    ) && !session.ctrl.current_roundness_sharp
     {
         el.roundness = Some(Roundness {
             kind: RoundnessType::AdaptiveRadius,
@@ -104,6 +106,7 @@ fn create_element(session: &mut Session, p: &Value) -> Result<Value, String> {
     let raw_kind = str_req(p, "element.create", "type")?;
     let kind = match raw_kind.to_ascii_lowercase().as_str() {
         "rect" | "rectangle" => "rectangle",
+        "triangle" => "triangle",
         "diamond" => "diamond",
         "ellipse" | "circle" => "ellipse",
         "arrow" => "arrow",

@@ -78,11 +78,14 @@ pub fn targets(scene: &Scene, p: &Value, cmd: &str) -> Result<Vec<String>, Strin
 pub fn parse_fill_style(s: &str) -> Result<FillStyle, String> {
     match s.to_ascii_lowercase().as_str() {
         "hachure" => Ok(FillStyle::Hachure),
+        "backslash" => Ok(FillStyle::Backslash),
         "cross-hatch" | "crosshatch" | "cross_hatch" => Ok(FillStyle::CrossHatch),
+        "horizontal" => Ok(FillStyle::Horizontal),
+        "vertical" => Ok(FillStyle::Vertical),
         "solid" => Ok(FillStyle::Solid),
         "zigzag" => Ok(FillStyle::Zigzag),
         _ => Err(format!(
-            "unknown fillStyle `{s}` (hachure|cross-hatch|solid|zigzag)"
+            "unknown fillStyle `{s}` (hachure|backslash|cross-hatch|horizontal|vertical|solid|zigzag)"
         )),
     }
 }

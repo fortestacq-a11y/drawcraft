@@ -211,7 +211,19 @@ pub fn get_elements_corners(
         let half_w = (x2 - x1) / 2.0;
         let half_h = (y2 - y1) / 2.0;
 
-        if (element.kind == "diamond" || element.kind == "ellipse") && !bounding_box_corners {
+        if element.kind == "triangle" && !bounding_box_corners {
+            result.push(point_rotate_rads(
+                [x1 + half_w, y1],
+                [cx, cy],
+                element.angle,
+            ));
+            result.push(point_rotate_rads([x2, y2], [cx, cy], element.angle));
+            result.push(point_rotate_rads([x1, y2], [cx, cy], element.angle));
+            if !omit_center {
+                result.push([cx, cy]);
+            }
+        } else if (element.kind == "diamond" || element.kind == "ellipse") && !bounding_box_corners
+        {
             result.push(point_rotate_rads(
                 [x1, y1 + half_h],
                 [cx, cy],

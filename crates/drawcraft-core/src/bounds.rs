@@ -100,6 +100,18 @@ impl TransformHandles {
     }
 }
 
+/// Vertices of a triangle element in local coordinates `[top_x, top_y, right_x, right_y, left_x, left_y]`.
+pub fn get_triangle_points(element: &Element) -> [f64; 6] {
+    [
+        element.width / 2.0,
+        0.0,
+        element.width,
+        element.height,
+        0.0,
+        element.height,
+    ]
+}
+
 /// Port of `getDiamondPoints` from `packages/element/src/bounds.ts`.
 pub fn get_diamond_points(element: &Element) -> [f64; 8] {
     let top_x = (element.width / 2.0).floor() + 1.0;
@@ -336,6 +348,15 @@ pub fn get_element_bounds(element: &Element, non_rotated: bool) -> Bounds {
             }
             rotate_rect_corners_bounds(x1, y1, x2, y2, center, angle)
         }
+        "triangle" => {
+            let [tx, ty, rx, ry, lx, ly] = get_triangle_points(element);
+            let pts = [
+                point_rotate_rads([element.x + tx, element.y + ty], center, angle),
+                point_rotate_rads([element.x + rx, element.y + ry], center, angle),
+                point_rotate_rads([element.x + lx, element.y + ly], center, angle),
+            ];
+            bounds_of_points(&pts)
+        }
         "diamond" => {
             let pts = [
                 point_rotate_rads([cx, y1], center, angle),
@@ -544,6 +565,42 @@ pub fn deconstruct_rectanguloid_element(
     };
 
     (sides, corners.into_iter().flatten().collect())
+}
+
+/// Deconstructs a triangle element into its 3 edges (with optional outward `offset` for binding).
+pub fn deconstruct_triangle_element(
+    element: &Element,
+    offset: f64,
+) -> (Vec<LineSegment>, Vec<Curve>) {
+    let [tx, ty, rx, ry, lx, ly] = get_triangle_points(element);
+    let centroid = [
+        element.x + (tx + rx + lx) / 3.0,
+        element.y + (ty + ry + ly) / 3.0,
+    ];
+    let expand = |p: Point| -> Point {
+        if offset == 0.0 {
+            return p;
+        }
+        let dx = p[0] - centroid[0];
+        let dy = p[1] - centroid[1];
+        let len = dx.hypot(dy);
+        if len < 1e-6 {
+            p
+        } else {
+            [p[0] + dx / len * offset, p[1] + dy / len * offset]
+        }
+    };
+    let top = expand([element.x + tx, element.y + ty]);
+    let right = expand([element.x + rx, element.y + ry]);
+    let left = expand([element.x + lx, element.y + ly]);
+    (
+        vec![
+            line_segment(top, right),
+            line_segment(right, left),
+            line_segment(left, top),
+        ],
+        Vec::new(),
+    )
 }
 
 /// Port of `deconstructDiamondElement` from `packages/element/src/utils.ts`.
@@ -811,6 +868,11 @@ pub fn is_inside_transform_handle(h: TransformHandle, x: f64, y: f64) -> bool {
     x >= h[0] && x <= h[0] + h[2] && y >= h[1] && y <= h[1] + h[3]
 }
 
+#[inline]
+fn is_near_transform_handle(h: TransformHandle, x: f64, y: f64, pad: f64) -> bool {
+    x >= h[0] - pad && x <= h[0] + h[2] + pad && y >= h[1] - pad && y <= h[1] + h[3] + pad
+}
+
 /// Port of `resizeTest` from `packages/element/src/resizeTest.ts` for arbitrary
 /// `[x1, y1, x2, y2, cx, cy]` + `angle` (single element or common selection box).
 pub fn hit_test_transform_handles(
@@ -823,13 +885,15 @@ pub fn hit_test_transform_handles(
     spacing: f64,
     allow_sides: bool,
 ) -> Option<TransformHandleType> {
+    let hit_pad = 5.0 / zoom.max(0.1);
     if let Some(rot) = handles.rotation {
-        if is_inside_transform_handle(rot, scene_x, scene_y) {
+        if is_near_transform_handle(rot, scene_x, scene_y, hit_pad) {
             return Some(TransformHandleType::Rotation);
         }
     }
     for (kind, h) in handles.iter() {
-        if kind != TransformHandleType::Rotation && is_inside_transform_handle(h, scene_x, scene_y)
+        if kind != TransformHandleType::Rotation
+            && is_near_transform_handle(h, scene_x, scene_y, hit_pad)
         {
             return Some(kind);
         }
@@ -954,6 +1018,10 @@ pub fn get_element_line_segments(element: &Element, all_elements: &[Element]) ->
                 })
                 .collect();
             pts.windows(2).map(|w| line_segment(w[0], w[1])).collect()
+        }
+        "triangle" => {
+            let (sides, _) = deconstruct_triangle_element(element, 0.0);
+            rotate_segments(&sides, center, element.angle)
         }
         "diamond" => {
             let (sides, corners) = deconstruct_diamond_element(element, 0.0);

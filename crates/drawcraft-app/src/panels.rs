@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use drawcraft_core::zindex::ZOrderAction;
 use drawcraft_core::{
     get_common_bounds, get_frame_like_title, is_transparent, FillStyle, Scene, StrokeStyle,
     COLOR_BLUE, COLOR_BRONZE, COLOR_CYAN, COLOR_GRAPE, COLOR_GRAY, COLOR_GREEN, COLOR_ORANGE,
@@ -14,14 +13,18 @@ use drawcraft_render::color::parse_hex_color;
 use drawcraft_render::{InteractiveOverlay, Renderer};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Sense, Stroke};
 
-use crate::icons::{icon_tile_button, seg_button, IconCache, IconId};
+use crate::icons::{icon_tile_button, paint_chip_chrome, seg_button, IconCache, IconId};
 use crate::interaction::{EditorController, Tool};
-use crate::theme::{CHIP_CORNER_RADIUS, RADIUS_PANEL, ThemePalette, UiMetrics};
+use crate::theme::{
+    ThemePalette, UiMetrics, BORDER_WIDTH, CHIP_CORNER_RADIUS, FONT_BODY, FONT_CAPTION,
+    FONT_HEADING, FONT_KEYCAP, RADIUS_INPUT, RADIUS_KEYCAP, RADIUS_PANEL, RADIUS_WIDGET,
+};
+
+pub type LibraryThumbCache = HashMap<(String, bool, u32), Option<egui::TextureHandle>>;
 
 pub struct LibraryUiAction {
     pub open_library: bool,
     pub save_library: bool,
-    pub add_selection: bool,
     pub insert_id: Option<String>,
     pub delete_id: Option<String>,
     pub rename_item: Option<(String, String)>,
@@ -172,11 +175,7 @@ fn paint_transparent_checker(
     let cells = 3;
     let step_x = rect.width() / cells as f32;
     let step_y = rect.height() / cells as f32;
-    let check_col = if t.dark_mode {
-        Color32::from_rgb(64, 64, 74)
-    } else {
-        Color32::from_rgb(225, 225, 232)
-    };
+    let check_col = t.checker_cell;
     for r in 0..cells {
         for c in 0..cells {
             if (r + c) % 2 == 0 {
@@ -242,6 +241,11 @@ fn vertical_divider(ui: &mut egui::Ui, t: &ThemePalette, h: f32) {
     ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
 }
 
+fn horizontal_divider(ui: &mut egui::Ui, t: &ThemePalette, w: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
+}
+
 fn section_label_sized(ui: &mut egui::Ui, t: &ThemePalette, label: &str, size: f32) {
     ui.label(
         egui::RichText::new(label)
@@ -275,6 +279,7 @@ fn normalize_hex_input(raw: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn color_picker_row(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     t: &ThemePalette,
     target: ColorTarget,
     picks: &[&str],
@@ -301,8 +306,17 @@ fn color_picker_row(
             }
         }
         vertical_divider(ui, t, (swatch_size - 4.0).max(14.0));
-        let trigger_resp = color_swatch_button(ui, t, current, is_open, swatch_size, None)
-            .on_hover_text("More colors");
+        let trigger_resp = icon_tile_button(
+            ui,
+            icons,
+            t,
+            IconId::Eyedropper,
+            is_open,
+            egui::vec2(swatch_size, swatch_size),
+            (swatch_size * 0.56).clamp(11.0, 17.0),
+            false,
+        )
+        .on_hover_text("Custom color");
         if trigger_resp.clicked() {
             if is_open {
                 picker.open_target = None;
@@ -338,8 +352,9 @@ fn render_color_popover(
     let fam_idx = picker.active_family_idx.min(FULL_COLOR_FAMILIES.len() - 1);
     let (_, active_shades) = FULL_COLOR_FAMILIES[fam_idx];
 
-    let max_y = (ctx.available_rect().bottom() - 410.0).max(popover_y.min(60.0));
-    let clamped_y = popover_y.min(max_y).max(ctx.available_rect().top() + 8.0);
+    let screen = ctx.screen_rect();
+    let max_y = (screen.bottom() - 410.0).max(popover_y.min(60.0));
+    let clamped_y = popover_y.min(max_y).max(screen.top() + 8.0);
 
     let area_resp = egui::Area::new(egui::Id::new("drawcraft_color_picker_popover"))
         .fixed_pos([popover_x, clamped_y])
@@ -352,7 +367,7 @@ fn render_color_popover(
                 // 1. Most used custom colors
                 ui.label(
                     egui::RichText::new("Most used custom colors")
-                        .size(13.5)
+                        .size(FONT_HEADING)
                         .strong()
                         .color(t.text),
                 );
@@ -374,7 +389,7 @@ fn render_color_popover(
                 // 2. Colors 3x5 grid with shortcut letters
                 ui.label(
                     egui::RichText::new("Colors")
-                        .size(13.5)
+                        .size(FONT_HEADING)
                         .strong()
                         .color(t.text),
                 );
@@ -407,14 +422,14 @@ fn render_color_popover(
                 // 3. Shades row
                 ui.label(
                     egui::RichText::new("Shades")
-                        .size(13.5)
+                        .size(FONT_HEADING)
                         .strong()
                         .color(t.text),
                 );
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     for (idx, shade_hex) in active_shades.iter().enumerate() {
-                        let hint = format!("↑{}", idx + 1);
+                        let hint = format!("S{}", idx + 1);
                         let active = shade_hex.eq_ignore_ascii_case(current);
                         if color_swatch_button(ui, t, shade_hex, active, 36.0, Some(&hint))
                             .clicked()
@@ -431,52 +446,53 @@ fn render_color_popover(
                 // 4. Hex code field + Eyedropper button
                 ui.label(
                     egui::RichText::new("Hex code")
-                        .size(13.5)
+                        .size(FONT_HEADING)
                         .strong()
                         .color(t.text),
                 );
                 t.input_frame(Margin::symmetric(10, 6), t.island_alt)
-                .show(ui, |ui| {
-                    ui.set_width(194.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
-                        let edit_resp = ui.add(
-                            egui::TextEdit::singleline(&mut picker.hex_input)
-                                .frame(false)
-                                .font(FontId::proportional(14.5))
-                                .desired_width(116.0),
-                        );
-                        hex_focused = edit_resp.has_focus();
-                        if edit_resp.changed() {
-                            if let Some(valid) = normalize_hex_input(&picker.hex_input) {
-                                picker.synced_hex = valid.clone();
-                                on_pick(&valid);
-                                picker.record_custom_color(&valid);
-                                if let Some(fi) = find_family_index_for_color(&valid) {
-                                    picker.active_family_idx = fi;
+                    .show(ui, |ui| {
+                        ui.set_width(194.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
+                            let edit_resp = ui.add(
+                                egui::TextEdit::singleline(&mut picker.hex_input)
+                                    .frame(false)
+                                    .font(FontId::proportional(14.5))
+                                    .desired_width(116.0),
+                            );
+                            hex_focused = edit_resp.has_focus();
+                            if edit_resp.changed() {
+                                if let Some(valid) = normalize_hex_input(&picker.hex_input) {
+                                    picker.synced_hex = valid.clone();
+                                    on_pick(&valid);
+                                    picker.record_custom_color(&valid);
+                                    if let Some(fi) = find_family_index_for_color(&valid) {
+                                        picker.active_family_idx = fi;
+                                    }
                                 }
                             }
-                        }
-                        vertical_divider(ui, t, 20.0);
-                        let eye_active = picker.eyedropper_target == Some(target);
-                        if icon_tile_button(
-                            ui,
-                            icons,
-                            t,
-                            IconId::Eyedropper,
-                            eye_active,
-                            egui::vec2(28.0, 26.0),
-                            16.0,
-                            !eye_active,
-                        )
-                        .on_hover_text("Pick color from canvas")
-                        .clicked()
-                        {
-                            picker.eyedropper_target = if eye_active { None } else { Some(target) };
-                        }
+                            vertical_divider(ui, t, 20.0);
+                            let eye_active = picker.eyedropper_target == Some(target);
+                            if icon_tile_button(
+                                ui,
+                                icons,
+                                t,
+                                IconId::Eyedropper,
+                                eye_active,
+                                egui::vec2(28.0, 26.0),
+                                16.0,
+                                !eye_active,
+                            )
+                            .on_hover_text("Pick color from canvas")
+                            .clicked()
+                            {
+                                picker.eyedropper_target =
+                                    if eye_active { None } else { Some(target) };
+                            }
+                        });
                     });
-                });
 
                 // Support letter shortcuts (q..b) and digit shortcuts while popover open & hex unfocused
                 if !hex_focused {
@@ -592,14 +608,8 @@ pub fn render_properties_panel(
     metrics: &UiMetrics,
     picker: &mut ColorPickerState,
 ) {
-    let sel_snapshot: Vec<drawcraft_core::Element> = ctrl
-        .scene
-        .selected_elements()
-        .into_iter()
-        .cloned()
-        .collect();
-    let has_sel = !sel_snapshot.is_empty();
-    let first = sel_snapshot.first();
+    let selected = ctrl.scene.selected_elements();
+    let first = selected.first().copied();
 
     let eff_stroke = first
         .map(|e| e.stroke_color.clone())
@@ -623,13 +633,13 @@ pub fn render_properties_panel(
         .unwrap_or(!ctrl.current_roundness_sharp);
 
     let show_text = ctrl.active_tool == Tool::Text
-        || sel_snapshot.iter().any(|e| {
+        || selected.iter().any(|e| {
             e.is_text()
                 || e.bound_elements
                     .as_ref()
                     .is_some_and(|b| b.iter().any(|be| be.kind == "text"))
         });
-    let eff_ff = sel_snapshot
+    let eff_ff = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -640,7 +650,7 @@ pub fn render_properties_panel(
             }
         })
         .unwrap_or(ctrl.current_font_family);
-    let eff_fs = sel_snapshot
+    let eff_fs = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -651,7 +661,7 @@ pub fn render_properties_panel(
             }
         })
         .unwrap_or(ctrl.current_font_size);
-    let eff_align = sel_snapshot
+    let eff_align = selected
         .iter()
         .find_map(|e| {
             if e.is_text() {
@@ -663,42 +673,77 @@ pub fn render_properties_panel(
         })
         .unwrap_or_else(|| ctrl.current_text_align.clone());
 
-    let selected_frame = if sel_snapshot.len() == 1 && sel_snapshot[0].is_frame_like() {
-        Some(sel_snapshot[0].clone())
+    let selected_frame_title = if selected.len() == 1 && selected[0].is_frame_like() {
+        Some(get_frame_like_title(selected[0]).to_string())
     } else {
         None
     };
 
-    // Scale Props cleanly ~1.4x on spacious screens while fitting vertically on smaller windows with zero scrollbar
+    let selected_linear: Vec<&drawcraft_core::Element> =
+        selected.iter().copied().filter(|e| e.is_linear()).collect();
+    let show_linear = ctrl.active_tool == Tool::Arrow
+        || ctrl.active_tool == Tool::Line
+        || !selected_linear.is_empty();
+    let linear_has_arrow =
+        ctrl.active_tool == Tool::Arrow || selected_linear.iter().any(|e| e.is_arrow());
+    let single_arrow_label_id = if selected.len() == 1
+        && selected[0].is_arrow()
+        && drawcraft_core::is_valid_text_container(selected[0])
+    {
+        Some(selected[0].id.clone())
+    } else {
+        None
+    };
+    let eff_linear_style = if let Some(el) = selected_linear.first() {
+        if el.is_elbow_arrow() {
+            "elbow"
+        } else if el.roundness.is_some() {
+            "curved"
+        } else {
+            "sharp"
+        }
+    } else if ctrl.active_tool == Tool::Arrow && ctrl.default_arrow_elbowed {
+        "elbow"
+    } else if ctrl.default_linear_curved {
+        "curved"
+    } else {
+        "sharp"
+    };
+    drop(selected);
+
+    // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
-    let avail_h = (ctx.available_rect().bottom() - panel_y - 72.0).max(200.0);
-    let mut base_est_h = 450.0_f32;
-    if selected_frame.is_some() {
+    let avail_h = (ctx.screen_rect().bottom() - panel_y - 16.0).max(200.0);
+    let mut base_est_h = 460.0_f32;
+    if selected_frame_title.is_some() {
+        base_est_h += 76.0;
+    }
+    if show_linear {
         base_est_h += 76.0;
     }
     if show_text {
         base_est_h += 148.0;
-    }
-    if has_sel {
-        base_est_h += 128.0;
     }
     let desired_scale = metrics.chrome_scale;
     let max_fit_scale = avail_h / base_est_h;
     let scale = desired_scale.min(max_fit_scale).clamp(0.55, 1.45);
 
     let h_scale = metrics.chrome_scale;
-    let panel_w = (202.0 * h_scale).round().clamp(210.0, 286.0);
-    let pad_x = (10.0 * h_scale).round().clamp(10.0, 15.0) as i8;
-    let pad_y = (10.0 * scale).round().clamp(6.0, 14.0) as i8;
-    let gap_x = (6.0 * h_scale).round().clamp(5.0, 8.0);
-    let gap_y = (5.0 * scale).clamp(2.0, 7.5);
-    let lbl_sz = (11.0 * scale).clamp(9.5, 15.0);
-    let btn_h = (28.0 * scale).round().clamp(19.0, 40.0);
-    let small_btn_h = (25.0 * scale).round().clamp(17.0, 35.0);
-    let swatch_sz = (23.0 * scale).round().clamp(16.0, 32.0);
+    let left_cluster_w = metrics.cluster.left_chip_width * 3.0
+        + metrics.cluster.chip_gap * 2.0
+        + f32::from(metrics.cluster.padding.left + metrics.cluster.padding.right);
+    let pad_x = (8.0 * (h_scale / 1.15)).round().clamp(6.0, 11.0) as i8;
+    let panel_w = (left_cluster_w - f32::from(pad_x) * 2.0).max(176.0);
+    let pad_y = (10.0 * scale).round().clamp(6.0, 12.0) as i8;
+    let gap_x = (5.0 * h_scale).round().clamp(4.0, 7.0);
+    let gap_y = (4.0 * scale).clamp(2.0, 6.5);
+    let lbl_sz = (11.0 * scale).clamp(9.5, 14.0);
+    let btn_h = (28.0 * scale).round().clamp(19.0, 38.0);
+    let small_btn_h = (25.0 * scale).round().clamp(17.0, 34.0);
+    let swatch_sz = (23.0 * scale).round().clamp(16.0, 30.0);
     let swatch_fit_w = ((panel_w - gap_x * 6.0 - 4.0) / 6.0).floor();
     let swatch_sz = swatch_sz.min(swatch_fit_w);
-    let icon_sz = (15.0 * scale).round().clamp(11.5, 21.0);
+    let icon_sz = (15.0 * scale).round().clamp(11.5, 20.0);
 
     let col3_w = ((panel_w - gap_x * 2.0) / 3.0).floor();
     let col2_w = ((panel_w - gap_x) / 2.0).floor();
@@ -716,9 +761,9 @@ pub fn render_properties_panel(
                     ui.set_width(panel_w);
                     ui.spacing_mut().item_spacing.y = gap_y;
 
-                    if let Some(frame) = &selected_frame {
+                    if let Some(frame_title) = &selected_frame_title {
                         section_label_sized(ui, t, "Frame", lbl_sz);
-                        let mut name_buf = get_frame_like_title(frame).to_string();
+                        let mut name_buf = frame_title.clone();
                         if ui.text_edit_singleline(&mut name_buf).changed() {
                             ctrl.set_selected_frame_name(&name_buf);
                         }
@@ -742,6 +787,7 @@ pub fn render_properties_panel(
                     stroke_row_y = ui.cursor().top();
                     color_picker_row(
                         ui,
+                        icons,
                         t,
                         ColorTarget::Stroke,
                         &DEFAULT_ELEMENT_STROKE_PICKS,
@@ -756,6 +802,7 @@ pub fn render_properties_panel(
                     bg_row_y = ui.cursor().top();
                     color_picker_row(
                         ui,
+                        icons,
                         t,
                         ColorTarget::Background,
                         &DEFAULT_ELEMENT_BACKGROUND_PICKS,
@@ -766,31 +813,54 @@ pub fn render_properties_panel(
                         &mut |hex| ctrl.update_selected_background_color(hex),
                     );
 
+                    horizontal_divider(ui, t, panel_w);
+
                     section_label_sized(ui, t, "Fill", lbl_sz);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap_x;
-                        for (fill, icon, tip) in [
-                            (FillStyle::Hachure, IconId::Hachure, "Hachure"),
-                            (FillStyle::CrossHatch, IconId::CrossHatch, "Cross-hatch"),
+                    for row in [
+                        [
+                            (FillStyle::Hachure, IconId::Hachure, "Hachure (////)"),
+                            (
+                                FillStyle::Backslash,
+                                IconId::FillBackslash,
+                                "Backslash (\\\\\\\\)",
+                            ),
+                            (
+                                FillStyle::CrossHatch,
+                                IconId::CrossHatch,
+                                "Cross-hatch (XXXX)",
+                            ),
+                        ],
+                        [
+                            (
+                                FillStyle::Horizontal,
+                                IconId::FillHorizontal,
+                                "Horizontal (----)",
+                            ),
+                            (FillStyle::Vertical, IconId::FillVertical, "Vertical (||||)"),
                             (FillStyle::Solid, IconId::SolidFill, "Solid"),
-                        ] {
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                icon,
-                                eff_fill == fill,
-                                egui::vec2(col3_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text(tip)
-                            .clicked()
-                            {
-                                ctrl.update_selected_fill_style(fill);
+                        ],
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap_x;
+                            for (fill, icon, tip) in row {
+                                if icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    icon,
+                                    eff_fill == fill,
+                                    egui::vec2(col3_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text(tip)
+                                .clicked()
+                                {
+                                    ctrl.update_selected_fill_style(fill);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
 
                     section_label_sized(ui, t, "Stroke width", lbl_sz);
                     ui.horizontal(|ui| {
@@ -841,6 +911,8 @@ pub fn render_properties_panel(
                             }
                         }
                     });
+
+                    horizontal_divider(ui, t, panel_w);
 
                     section_label_sized(ui, t, "Sloppiness", lbl_sz);
                     ui.horizontal(|ui| {
@@ -903,6 +975,8 @@ pub fn render_properties_panel(
                         }
                     });
 
+                    horizontal_divider(ui, t, panel_w);
+
                     ui.horizontal(|ui| {
                         section_label_sized(ui, t, "Opacity", lbl_sz);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -921,6 +995,123 @@ pub fn render_properties_panel(
                         .changed()
                     {
                         ctrl.update_selected_opacity(op as i64);
+                    }
+
+                    if show_linear {
+                        section_label_sized(
+                            ui,
+                            t,
+                            if linear_has_arrow {
+                                "Arrow type"
+                            } else {
+                                "Line type"
+                            },
+                            lbl_sz,
+                        );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap_x;
+                            let type_w = if linear_has_arrow { col3_w } else { col2_w };
+                            for (style_id, icon, tip) in [
+                                ("sharp", IconId::ArrowSharp, "Sharp"),
+                                ("curved", IconId::ArrowCurved, "Curved"),
+                            ] {
+                                if icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    icon,
+                                    eff_linear_style == style_id,
+                                    egui::vec2(type_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text(tip)
+                                .clicked()
+                                {
+                                    ctrl.set_linear_style(style_id);
+                                }
+                            }
+                            if linear_has_arrow
+                                && icon_tile_button(
+                                    ui,
+                                    icons,
+                                    t,
+                                    IconId::ArrowElbow,
+                                    eff_linear_style == "elbow",
+                                    egui::vec2(type_w, btn_h),
+                                    icon_sz,
+                                    false,
+                                )
+                                .on_hover_text("Elbow")
+                                .clicked()
+                            {
+                                ctrl.set_linear_style("elbow");
+                            }
+                        });
+
+                        if let Some(cid) = &single_arrow_label_id {
+                            let (lbl_rect, lbl_resp) = ui.allocate_exact_size(
+                                egui::vec2(panel_w, small_btn_h),
+                                Sense::click(),
+                            );
+                            let fg = paint_chip_chrome(
+                                ui,
+                                lbl_rect,
+                                &lbl_resp,
+                                t,
+                                RADIUS_WIDGET,
+                                false,
+                                false,
+                                false,
+                            );
+                            let btn_font = (small_btn_h * 0.38).clamp(10.5, FONT_BODY);
+                            ui.painter().text(
+                                egui::pos2(lbl_rect.left() + 10.0, lbl_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Label",
+                                FontId::proportional(btn_font),
+                                fg,
+                            );
+                            let hint_galley = ui.painter().layout_no_wrap(
+                                "Enter".to_string(),
+                                FontId::proportional((FONT_KEYCAP * scale).clamp(8.5, FONT_KEYCAP)),
+                                t.muted,
+                            );
+                            let chip_w = hint_galley.size().x + 10.0;
+                            let chip_h = (small_btn_h * 0.68).clamp(14.0, 19.0);
+                            let chip_rect = egui::Rect::from_min_size(
+                                egui::pos2(
+                                    lbl_rect.right() - 6.0 - chip_w,
+                                    lbl_rect.center().y - chip_h * 0.5,
+                                ),
+                                egui::vec2(chip_w, chip_h),
+                            );
+                            ui.painter().rect_filled(
+                                chip_rect,
+                                CornerRadius::same(RADIUS_KEYCAP),
+                                t.island,
+                            );
+                            ui.painter().rect_stroke(
+                                chip_rect,
+                                CornerRadius::same(RADIUS_KEYCAP),
+                                Stroke::new(BORDER_WIDTH, t.border),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().galley(
+                                egui::pos2(
+                                    chip_rect.center().x - hint_galley.size().x * 0.5,
+                                    chip_rect.center().y - hint_galley.size().y * 0.5,
+                                ),
+                                hint_galley,
+                                t.muted,
+                            );
+                            if lbl_resp
+                                .on_hover_text("Add or edit label (Enter)")
+                                .clicked()
+                            {
+                                ctrl.open_bound_text_editor_for_container(cid);
+                            }
+                        }
                     }
 
                     if show_text {
@@ -995,151 +1186,7 @@ pub fn render_properties_panel(
                         });
                     }
 
-                    if has_sel {
-                        section_label_sized(ui, t, "Layers", lbl_sz);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap_x;
-                            for (act, icon, tip) in [
-                                (
-                                    ZOrderAction::SendToBack,
-                                    IconId::SendToBack,
-                                    "Send to back (Ctrl+Shift+[)",
-                                ),
-                                (
-                                    ZOrderAction::SendBackward,
-                                    IconId::SendBackward,
-                                    "Send backward (Ctrl+[)",
-                                ),
-                                (
-                                    ZOrderAction::BringForward,
-                                    IconId::BringForward,
-                                    "Bring forward (Ctrl+])",
-                                ),
-                                (
-                                    ZOrderAction::BringToFront,
-                                    IconId::BringToFront,
-                                    "Bring to front (Ctrl+Shift+])",
-                                ),
-                            ] {
-                                if icon_tile_button(
-                                    ui,
-                                    icons,
-                                    t,
-                                    icon,
-                                    false,
-                                    egui::vec2(col4_w, btn_h),
-                                    icon_sz,
-                                    false,
-                                )
-                                .on_hover_text(tip)
-                                .clicked()
-                                {
-                                    ctrl.zindex_action(act);
-                                }
-                            }
-                        });
-
-                        section_label_sized(ui, t, "Actions", lbl_sz);
-                        let locked = sel_snapshot.iter().all(|e| e.locked);
-                        let can_ungroup = sel_snapshot.iter().any(|e| !e.group_ids.is_empty());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap_x;
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Duplicate,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Duplicate (Ctrl+D)")
-                            .clicked()
-                            {
-                                ctrl.duplicate_selected(10.0, 10.0);
-                            }
-                            if can_ungroup {
-                                if icon_tile_button(
-                                    ui,
-                                    icons,
-                                    t,
-                                    IconId::Ungroup,
-                                    true,
-                                    egui::vec2(col4_w, btn_h),
-                                    icon_sz,
-                                    false,
-                                )
-                                .on_hover_text("Ungroup (Ctrl+Shift+G)")
-                                .clicked()
-                                {
-                                    ctrl.ungroup_selected();
-                                }
-                            } else if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Group,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Group (Ctrl+G)")
-                            .clicked()
-                            {
-                                ctrl.group_selected();
-                            }
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                if locked { IconId::Lock } else { IconId::Unlock },
-                                locked,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text(if locked { "Unlock" } else { "Lock" })
-                            .clicked()
-                            {
-                                ctrl.toggle_selected_locked();
-                            }
-                            if icon_tile_button(
-                                ui,
-                                icons,
-                                t,
-                                IconId::Trash,
-                                false,
-                                egui::vec2(col4_w, btn_h),
-                                icon_sz,
-                                false,
-                            )
-                            .on_hover_text("Delete (Del)")
-                            .clicked()
-                            {
-                                ctrl.delete_selected();
-                            }
-                        });
-
-                        if seg_button(
-                            ui,
-                            icons,
-                            t,
-                            None,
-                            "+ Add selection to library",
-                            true,
-                            false,
-                            egui::vec2(panel_w, small_btn_h),
-                        )
-                        .clicked()
-                        {
-                            if let Err(err) = ctrl.add_selection_to_library() {
-                                ctrl.status_message = Some(err);
-                            }
-                        }
-                    }
-
+                    horizontal_divider(ui, t, panel_w);
                     section_label_sized(ui, t, "Canvas background", lbl_sz);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap_x;
@@ -1205,366 +1252,299 @@ pub fn render_library_panel(
     t: &ThemePalette,
     metrics: &UiMetrics,
     state: &mut LibraryPanelState,
-    thumb_cache: &mut HashMap<(String, bool), egui::TextureHandle>,
+    thumb_cache: &mut LibraryThumbCache,
 ) -> LibraryUiAction {
     let mut act = LibraryUiAction {
         open_library: false,
         save_library: false,
-        add_selection: false,
         insert_id: None,
         delete_id: None,
         rename_item: None,
     };
 
-    let avail = ctx.available_rect();
+    let screen = ctx.screen_rect();
     let lib_y = metrics.panel_top;
-    let lib_s = (metrics.chrome_scale / 1.40).clamp(0.58, 1.05);
-    let panel_outer_w = (380.0 * lib_s)
-        .min((avail.width() * 0.36).max(240.0))
+    let h_scale = metrics.chrome_scale;
+    let lib_s = (h_scale / 1.40).clamp(0.58, 1.05);
+    let panel_outer_w = (330.0 * lib_s)
+        .min((screen.width() * 0.36).max(240.0))
         .round()
-        .clamp(240.0, 396.0);
-    let eff_s = (panel_outer_w / 380.0).clamp(0.58, 1.05);
-    let pad = (17.0 * eff_s).round().clamp(9.0, 18.0) as i8;
-    let inner_w = (panel_outer_w - pad as f32 * 2.0).max(180.0);
-    let gap_y = (14.0 * eff_s).round().clamp(8.0, 16.0);
-    let max_h = (avail.bottom() - lib_y - 72.0).clamp(240.0, 740.0);
-    let target_h = (690.0 * eff_s).min(max_h).max(240.0);
+        .clamp(240.0, 352.0);
+    let eff_s = (panel_outer_w / 330.0).clamp(0.58, 1.05);
+    let pad_x = metrics.cluster.padding.left.clamp(4, 7);
+    let pad_y = metrics.cluster.padding.top.clamp(4, 7);
+    let inner_w = (panel_outer_w - pad_x as f32 * 2.0).max(180.0);
+    let gap_x = metrics.cluster.chip_gap;
+    let gap_y = gap_x;
+    let btn_h = metrics.cluster.chip_height;
+    let max_panel_h = (screen.bottom() - lib_y - 16.0).max(160.0);
 
     egui::Area::new(egui::Id::new("library_panel"))
         .anchor(egui::Align2::RIGHT_TOP, [-16.0, lib_y])
+        .default_size(egui::vec2(panel_outer_w, max_panel_h))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
-            t.island_frame(14, Margin::same(pad)).show(ui, |ui| {
-                ui.set_width(inner_w);
-                ui.set_min_height((target_h - pad as f32 * 2.0).max(190.0));
-                ui.spacing_mut().item_spacing.y = gap_y;
+            t.island_frame(RADIUS_PANEL, Margin::symmetric(pad_x, pad_y))
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+                    ui.spacing_mut().item_spacing.y = gap_y;
 
-                render_library_top_bar(ui, icons, t, state, inner_w, eff_s, &mut act);
+                    render_library_top_bar(
+                        ui, icons, t, state, inner_w, btn_h, gap_x, h_scale, &mut act,
+                    );
+                    horizontal_divider(ui, t, inner_w);
 
-                let selected_count = ctrl.scene.selected_element_ids.len();
-                if selected_count > 0 {
-                    render_selection_save_strip(ui, t, inner_w, eff_s, selected_count, &mut act);
-                }
-
-                let query = state.search_query.trim().to_ascii_lowercase();
-                // Defensive filter: a malformed item (empty elements, only
-                // deleted elements, or an empty id) must never reach tile
-                // rendering. Such items are skipped here and reported once.
-                let valid_items: Vec<(usize, &drawcraft_core::library::LibraryItem)> = ctrl
-                    .library_items
-                    .iter()
-                    .enumerate()
-                    .filter(|(idx, item)| {
-                        let usable = !item.id.trim().is_empty()
-                            && item.elements.iter().any(|el| !el.is_deleted);
-                        if !usable && state.render_error.is_none() {
-                            state.render_error = Some(format!(
-                                "Skipped a damaged library item ('{}'). It was left out of the list; the rest of your library is unaffected.",
-                                library_item_display_name(item, *idx)
-                            ));
-                        }
-                        usable
-                    })
-                    .collect();
-                let indexed_items: Vec<(usize, &drawcraft_core::library::LibraryItem)> = valid_items
-                    .iter()
-                    .copied()
-                    .filter(|(idx, item)| {
-                        if query.is_empty() {
-                            return true;
-                        }
-                        let name = library_item_display_name(item, *idx).to_ascii_lowercase();
-                        if name.contains(&query) {
-                            return true;
-                        }
-                        item.elements.iter().any(|el| {
-                            el.text
-                                .as_deref()
-                                .is_some_and(|txt| txt.to_ascii_lowercase().contains(&query))
+                    let query = state.search_query.trim().to_ascii_lowercase();
+                    // Defensive filter: a malformed item (empty elements, only
+                    // deleted elements, or an empty id) must never reach tile
+                    // rendering. Such items are skipped here and reported once.
+                    let valid_items: Vec<(usize, &drawcraft_core::library::LibraryItem)> = ctrl
+                        .library_items
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, item)| {
+                            let usable = !item.id.trim().is_empty()
+                                && item.elements.iter().any(|el| !el.is_deleted);
+                            if !usable && state.render_error.is_none() {
+                                state.render_error = Some(format!(
+                                    "Skipped a damaged library item ('{}'). It was left out of the list; the rest of your library is unaffected.",
+                                    library_item_display_name(item, *idx)
+                                ));
+                            }
+                            usable
                         })
-                    })
-                    .collect();
+                        .collect();
+                    let indexed_items: Vec<(usize, &drawcraft_core::library::LibraryItem)> = valid_items
+                        .iter()
+                        .copied()
+                        .filter(|(idx, item)| {
+                            if query.is_empty() {
+                                return true;
+                            }
+                            let name = library_item_display_name(item, *idx).to_ascii_lowercase();
+                            if name.contains(&query) {
+                                return true;
+                            }
+                            item.elements.iter().any(|el| {
+                                el.text
+                                    .as_deref()
+                                    .is_some_and(|txt| txt.to_ascii_lowercase().contains(&query))
+                            })
+                        })
+                        .collect();
 
-                let used_top = (36.0 * eff_s).round()
-                    + if selected_count > 0 {
-                        (34.0 * eff_s).round() + gap_y
+                    let used_top = btn_h + 1.0 + gap_y * 2.0;
+                    let error_banner_h = if state.render_error.is_some() {
+                        (38.0 * eff_s).round() + gap_y
                     } else {
                         0.0
+                    };
+                    let body_max_h =
+                        (max_panel_h - pad_y as f32 * 2.0 - used_top - error_banner_h).max(110.0);
+
+                    if let Some(err) = &state.render_error {
+                        ui.label(
+                            egui::RichText::new(err.clone())
+                                .size((FONT_CAPTION * eff_s).clamp(9.5, FONT_BODY))
+                                .color(t.danger),
+                        );
+                        ui.add_space((4.0 * eff_s).round());
                     }
-                    + gap_y * 2.0
-                    + (18.0 * eff_s);
-                let body_max_h = (max_h - pad as f32 * 2.0 - used_top).max(130.0);
 
-                if let Some(err) = &state.render_error {
-                    ui.label(
-                        egui::RichText::new(err.clone())
-                            .size((11.5 * eff_s).clamp(9.5, 12.5))
-                            .color(t.danger),
-                    );
-                    ui.add_space((4.0 * eff_s).round());
-                }
-
-                if indexed_items.is_empty() && (state.render_error.is_some() || !valid_items.is_empty()) {
-                    render_library_error_state(
-                        ui,
-                        t,
-                        inner_w,
-                        eff_s,
-                        body_max_h.min(340.0 * eff_s),
-                        &mut state.render_error,
-                    );
-                } else if indexed_items.is_empty() {
-                    render_library_empty_state(
-                        ui,
-                        t,
-                        inner_w,
-                        eff_s,
-                        body_max_h.min(340.0 * eff_s),
-                        selected_count > 0,
-                        !ctrl.library_items.is_empty(),
-                        state,
-                        &mut act,
-                    );
-                } else {
-                    render_library_tile_grid(
-                        ctx,
-                        ui,
-                        icons,
-                        t,
-                        ctrl.scene.dark_mode,
-                        eff_s,
-                        body_max_h,
-                        &indexed_items,
-                        state,
-                        thumb_cache,
-                        &mut act,
-                    );
-                }
-
-                // Bottom hairline divider matching the approved FigCraft frame
-                let rem = (ui.available_height() - (22.0 * eff_s)).max(4.0);
-                ui.add_space(rem);
-                let (div_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(inner_w, 1.0), Sense::hover());
-                ui.painter().rect_filled(div_rect, CornerRadius::ZERO, t.border);
-                ui.add_space((6.0 * eff_s).round());
-            });
+                    if valid_items.is_empty() && state.render_error.is_some() {
+                        render_library_error_state(
+                            ui,
+                            icons,
+                            t,
+                            inner_w,
+                            btn_h,
+                            eff_s,
+                            body_max_h.min(260.0 * eff_s),
+                            &mut state.render_error,
+                        );
+                    } else if indexed_items.is_empty() {
+                        render_library_empty_state(
+                            ui,
+                            icons,
+                            t,
+                            inner_w,
+                            btn_h,
+                            eff_s,
+                            !valid_items.is_empty(),
+                            state,
+                        );
+                    } else {
+                        render_library_tile_grid(
+                            ctx,
+                            ui,
+                            icons,
+                            t,
+                            ctrl.scene.dark_mode,
+                            eff_s,
+                            inner_w,
+                            gap_x,
+                            body_max_h,
+                            &indexed_items,
+                            state,
+                            thumb_cache,
+                            &mut act,
+                        );
+                    }
+                });
         });
 
     act
 }
 
-fn library_outline_button(
+fn library_action_button(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     t: &ThemePalette,
     label: &str,
     size: egui::Vec2,
-    accent: bool,
+    primary_filled: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if accent {
-        if resp.hovered() {
-            t.primary_soft
-        } else {
-            t.island
-        }
-    } else if resp.hovered() {
-        t.btn_hover
-    } else {
-        t.island
-    };
-    let stroke_col = if accent || resp.hovered() {
-        if accent {
-            t.primary
-        } else {
-            t.muted.gamma_multiply(0.75)
-        }
-    } else {
-        t.border
-    };
-    let fg = if accent { t.primary } else { t.text };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(8), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, stroke_col),
-        egui::StrokeKind::Inside,
-    );
-    let font_sz = (size.y * 0.35).clamp(10.5, 13.5);
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(font_sz),
-        fg,
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    seg_button(ui, icons, t, None, label, false, primary_filled, size)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_library_top_bar(
     ui: &mut egui::Ui,
     icons: &mut IconCache,
     t: &ThemePalette,
     state: &mut LibraryPanelState,
     inner_w: f32,
-    eff_s: f32,
+    btn_h: f32,
+    gap: f32,
+    h_scale: f32,
     act: &mut LibraryUiAction,
 ) {
-    let top_h = (36.0 * eff_s).round().clamp(26.0, 38.0);
-    let gap = (6.0 * eff_s).round().clamp(4.0, 7.0);
-    let open_w = (56.0 * eff_s).round().clamp(44.0, 62.0);
-    let save_w = (54.0 * eff_s).round().clamp(42.0, 60.0);
-    let search_w = (inner_w - open_w - save_w - gap * 2.0).max(96.0);
-    let search_fill = if t.dark_mode {
-        t.island_alt
-    } else {
-        Color32::from_rgb(0xf8, 0xf8, 0xfb)
-    };
+    let open_w = (48.0 * h_scale).round().clamp(44.0, 72.0);
+    let save_w = open_w;
+    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(inner_w, btn_h), Sense::hover());
+    let save_rect = egui::Rect::from_min_size(
+        egui::pos2(row_rect.right() - save_w, row_rect.top()),
+        egui::vec2(save_w, btn_h),
+    );
+    let open_rect = egui::Rect::from_min_size(
+        egui::pos2(save_rect.left() - gap - open_w, row_rect.top()),
+        egui::vec2(open_w, btn_h),
+    );
+    let search_rect = egui::Rect::from_min_max(
+        row_rect.min,
+        egui::pos2(
+            (open_rect.left() - gap).max(row_rect.left() + 80.0),
+            row_rect.bottom(),
+        ),
+    );
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        let (search_rect, _) = ui.allocate_exact_size(egui::vec2(search_w, top_h), Sense::hover());
-        let icon_sz = (14.0 * eff_s).clamp(11.0, 15.0);
-        let pad_x = (10.0 * eff_s).round();
-        let edit_id = ui.id().with("library_search_input");
-        let is_focused = ui.ctx().memory(|m| m.has_focus(edit_id));
-        ui.painter()
-            .rect_filled(search_rect, CornerRadius::same(9), search_fill);
-        ui.painter().rect_stroke(
-            search_rect,
-            CornerRadius::same(9),
-            Stroke::new(1.0_f32, if is_focused { t.primary } else { t.border }),
-            egui::StrokeKind::Inside,
-        );
-        icons.draw(
-            ui,
-            IconId::Search,
-            egui::pos2(
-                search_rect.left() + pad_x + icon_sz * 0.5,
-                search_rect.center().y,
-            ),
-            icon_sz,
-            t.muted,
-        );
-
-        let has_query = !state.search_query.is_empty();
-        let clear_w = if has_query {
-            (20.0 * eff_s).round()
-        } else {
-            0.0
-        };
-        let edit_left = search_rect.left() + pad_x + icon_sz + (7.0 * eff_s);
-        let edit_right = (search_rect.right() - pad_x * 0.6 - clear_w).max(edit_left + 20.0);
-        let font_sz = (12.5 * eff_s).clamp(10.5, 13.5);
-        let edit_rect = egui::Rect::from_min_max(
-            egui::pos2(edit_left, search_rect.center().y - font_sz * 0.72),
-            egui::pos2(edit_right, search_rect.center().y + font_sz * 0.72),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(edit_rect), |ui| {
-            ui.add_sized(
-                edit_rect.size(),
-                egui::TextEdit::singleline(&mut state.search_query)
-                    .id(edit_id)
-                    .frame(false)
-                    .font(FontId::proportional(font_sz))
-                    .hint_text(
-                        egui::RichText::new("Search library...")
-                            .size(font_sz)
-                            .color(t.muted),
-                    ),
-            );
-        });
-
-        if has_query {
-            let clear_rect = egui::Rect::from_center_size(
-                egui::pos2(
-                    search_rect.right() - pad_x * 0.6 - clear_w * 0.4,
-                    search_rect.center().y,
-                ),
-                egui::vec2(clear_w, clear_w),
-            );
-            let clear_resp = ui
-                .interact(
-                    clear_rect,
-                    ui.id().with("library_search_clear"),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Clear search");
-            let col = if clear_resp.hovered() {
-                t.text
+    let icon_sz = (14.0 * (h_scale / 1.15)).clamp(12.0, 16.0);
+    let pad_x = (10.0 * (h_scale / 1.15)).round().clamp(8.0, 12.0);
+    let edit_id = ui.id().with("library_search_input");
+    let is_focused = ui.ctx().memory(|m| m.has_focus(edit_id));
+    ui.painter()
+        .rect_filled(search_rect, CornerRadius::same(RADIUS_INPUT), t.island_alt);
+    ui.painter().rect_stroke(
+        search_rect,
+        CornerRadius::same(RADIUS_INPUT),
+        Stroke::new(
+            BORDER_WIDTH,
+            if is_focused {
+                t.selected_outline
             } else {
-                t.muted
-            };
-            paint_close_glyph(
-                ui.painter(),
-                clear_rect.center(),
-                3.6 * eff_s,
-                Stroke::new(1.4_f32, col),
-            );
-            if clear_resp.clicked() {
-                state.search_query.clear();
-            }
-        }
-
-        if library_outline_button(ui, t, "Open", egui::vec2(open_w, top_h), false)
-            .on_hover_text("Open library (.drawcraftlib / .excalidrawlib)")
-            .clicked()
-        {
-            act.open_library = true;
-        }
-        if library_outline_button(ui, t, "Save", egui::vec2(save_w, top_h), false)
-            .on_hover_text("Save library (.drawcraftlib)")
-            .clicked()
-        {
-            act.save_library = true;
-        }
-    });
-}
-
-fn render_selection_save_strip(
-    ui: &mut egui::Ui,
-    t: &ThemePalette,
-    inner_w: f32,
-    eff_s: f32,
-    selected_count: usize,
-    act: &mut LibraryUiAction,
-) {
-    let strip_h = (34.0 * eff_s).round().clamp(26.0, 36.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(inner_w, strip_h), Sense::click());
-    let bg = if resp.hovered() {
-        t.primary_soft
-    } else if t.dark_mode {
-        Color32::from_rgb(0x2e, 0x2e, 0x37)
-    } else {
-        Color32::from_rgb(0xe9, 0xec, 0xef)
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(9), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(9),
-        Stroke::new(1.0_f32, t.primary.gamma_multiply(0.55)),
+                t.border
+            },
+        ),
         egui::StrokeKind::Inside,
     );
-    let label = if selected_count == 1 {
-        "+ Save selected shape to library".to_string()
-    } else {
-        format!("+ Save {selected_count} selected shapes to library")
-    };
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::proportional((12.0 * eff_s).clamp(10.0, 13.0)),
-        t.primary,
+    if is_focused {
+        t.paint_focus_ring(ui.painter(), search_rect, RADIUS_INPUT);
+    }
+    icons.draw(
+        ui,
+        IconId::Search,
+        egui::pos2(
+            search_rect.left() + pad_x + icon_sz * 0.5,
+            search_rect.center().y,
+        ),
+        icon_sz,
+        t.muted,
     );
-    if resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+
+    let has_query = !state.search_query.is_empty();
+    let clear_w = if has_query {
+        (18.0 * (h_scale / 1.15)).round().clamp(16.0, 22.0)
+    } else {
+        0.0
+    };
+    let edit_left = search_rect.left() + pad_x + icon_sz + (7.0 * (h_scale / 1.15)).round();
+    let edit_right = (search_rect.right() - pad_x * 0.6 - clear_w).max(edit_left + 20.0);
+    let font_sz = (btn_h * 0.36).clamp(11.0, 15.0);
+    let edit_rect = egui::Rect::from_min_max(
+        egui::pos2(edit_left, search_rect.center().y - font_sz * 0.72),
+        egui::pos2(edit_right, search_rect.center().y + font_sz * 0.72),
+    );
+    let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
+    edit_ui.add_sized(
+        edit_rect.size(),
+        egui::TextEdit::singleline(&mut state.search_query)
+            .id(edit_id)
+            .frame(false)
+            .font(FontId::proportional(font_sz))
+            .hint_text(
+                egui::RichText::new("Search library...")
+                    .size(font_sz)
+                    .color(t.muted),
+            ),
+    );
+
+    if has_query {
+        let clear_rect = egui::Rect::from_center_size(
+            egui::pos2(
+                search_rect.right() - pad_x * 0.6 - clear_w * 0.4,
+                search_rect.center().y,
+            ),
+            egui::vec2(clear_w, clear_w),
+        );
+        let clear_resp = ui
+            .interact(
+                clear_rect,
+                ui.id().with("library_search_clear"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Clear search");
+        let col = if clear_resp.hovered() {
+            t.text
+        } else {
+            t.muted
+        };
+        paint_close_glyph(
+            ui.painter(),
+            clear_rect.center(),
+            (3.6 * (h_scale / 1.15)).clamp(3.2, 4.4),
+            Stroke::new(1.4_f32, col),
+        );
+        if clear_resp.clicked() {
+            state.search_query.clear();
+        }
+    }
+
+    let mut open_ui = ui.new_child(egui::UiBuilder::new().max_rect(open_rect));
+    if library_action_button(&mut open_ui, icons, t, "Open", open_rect.size(), false)
+        .on_hover_text("Open library (.drawcraftlib / .excalidrawlib)")
         .clicked()
     {
-        act.add_selection = true;
+        act.open_library = true;
+    }
+
+    let mut save_ui = ui.new_child(egui::UiBuilder::new().max_rect(save_rect));
+    if library_action_button(&mut save_ui, icons, t, "Save", save_rect.size(), false)
+        .on_hover_text("Save library (.drawcraftlib)")
+        .clicked()
+    {
+        act.save_library = true;
     }
 }
 
@@ -1573,8 +1553,10 @@ fn render_selection_save_strip(
 /// what happened in plain words and offers a way back, instead of crashing.
 fn render_library_error_state(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     t: &ThemePalette,
     inner_w: f32,
+    btn_h: f32,
     eff_s: f32,
     area_h: f32,
     render_error: &mut Option<String>,
@@ -1586,7 +1568,7 @@ fn render_library_error_state(
             ui.spacing_mut().item_spacing.y = (8.0 * eff_s).round();
             ui.label(
                 egui::RichText::new("Library problem")
-                    .size((13.5 * eff_s).clamp(11.0, 14.5))
+                    .size((FONT_HEADING * eff_s).clamp(11.0, 14.5))
                     .strong()
                     .color(t.danger),
             );
@@ -1595,20 +1577,21 @@ fn render_library_error_state(
                 .unwrap_or_else(|| "No usable items were found.".to_string());
             ui.label(
                 egui::RichText::new(detail)
-                    .size((11.5 * eff_s).clamp(9.5, 12.5))
+                    .size((FONT_CAPTION * eff_s).clamp(9.5, FONT_BODY))
                     .color(t.muted),
             );
             ui.label(
                 egui::RichText::new("Close the panel and keep working \u{2014} the rest of the app is unaffected. You can also try opening a different library file.")
-                    .size((11.5 * eff_s).clamp(9.5, 12.5))
+                    .size((FONT_CAPTION * eff_s).clamp(9.5, FONT_BODY))
                     .color(t.muted),
             );
             ui.add_space(4.0);
-            if library_outline_button(
+            if library_action_button(
                 ui,
+                icons,
                 t,
                 "Dismiss",
-                egui::vec2((104.0 * eff_s).round(), (30.0 * eff_s).round()),
+                egui::vec2((104.0 * eff_s).round(), btn_h),
                 false,
             )
             .clicked()
@@ -1619,40 +1602,41 @@ fn render_library_error_state(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_library_empty_state(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     t: &ThemePalette,
     inner_w: f32,
+    btn_h: f32,
     eff_s: f32,
-    area_h: f32,
-    can_add: bool,
     has_items_total: bool,
     state: &mut LibraryPanelState,
-    act: &mut LibraryUiAction,
 ) {
     ui.vertical(|ui| {
         ui.set_width(inner_w);
-        ui.add_space((area_h * 0.24).max(16.0));
+        ui.add_space((20.0 * eff_s).round());
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = (8.0 * eff_s).round();
             if has_items_total {
                 ui.label(
                     egui::RichText::new("No matching items")
-                        .size((13.5 * eff_s).clamp(11.0, 14.5))
+                        .size((FONT_HEADING * eff_s).clamp(11.0, 14.5))
                         .strong()
                         .color(t.text),
                 );
                 ui.label(
                     egui::RichText::new("Try a different search term")
-                        .size((11.5 * eff_s).clamp(10.0, 12.5))
+                        .size((FONT_CAPTION * eff_s).clamp(10.0, FONT_BODY))
                         .color(t.muted),
                 );
                 ui.add_space(4.0);
-                if library_outline_button(
+                if library_action_button(
                     ui,
+                    icons,
                     t,
                     "Clear search",
-                    egui::vec2((104.0 * eff_s).round(), (30.0 * eff_s).round()),
+                    egui::vec2((104.0 * eff_s).round(), btn_h),
                     false,
                 )
                 .clicked()
@@ -1660,128 +1644,42 @@ fn render_library_empty_state(
                     state.search_query.clear();
                 }
             } else {
-                // Subtle dotted-tile mini preview vignette matching 01 - Dotted Borderless Tiles
-                let vig_w = (116.0 * eff_s).round();
-                let vig_h = (74.0 * eff_s).round();
+                // Centered dotted vignette containing the Library book icon
+                let vig_w = (112.0 * eff_s).round().clamp(84.0, 124.0);
+                let vig_h = (74.0 * eff_s).round().clamp(56.0, 82.0);
                 let (vig_rect, _) =
                     ui.allocate_exact_size(egui::vec2(vig_w, vig_h), Sense::hover());
-                paint_empty_tile_vignette(ui.painter(), vig_rect, t, eff_s);
+                ui.painter()
+                    .rect_filled(vig_rect, CornerRadius::same(RADIUS_PANEL), t.card_well);
+                ui.painter().rect_stroke(
+                    vig_rect,
+                    CornerRadius::same(RADIUS_PANEL),
+                    Stroke::new(BORDER_WIDTH, t.border),
+                    egui::StrokeKind::Inside,
+                );
+                paint_tile_dot_grid(
+                    &ui.painter().with_clip_rect(vig_rect),
+                    vig_rect,
+                    t.card_dot,
+                    (12.0 * eff_s).clamp(9.0, 15.0),
+                );
+                icons.draw(
+                    ui,
+                    IconId::Library,
+                    vig_rect.center(),
+                    (22.0 * eff_s).clamp(16.0, 26.0),
+                    t.muted,
+                );
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new("No saved items yet")
-                        .size((13.5 * eff_s).clamp(11.0, 14.5))
-                        .strong()
-                        .color(t.text),
-                );
-                ui.label(
-                    egui::RichText::new("Select shapes on canvas to save, or open a pack")
-                        .size((11.5 * eff_s).clamp(9.5, 12.5))
+                        .size((FONT_BODY * eff_s).clamp(10.5, 13.5))
                         .color(t.muted),
                 );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let btn_h = (30.0 * eff_s).round().clamp(24.0, 32.0);
-                    let open_btn_w = (96.0 * eff_s).round();
-                    let save_sel_w = (126.0 * eff_s).round();
-                    let total_w = if can_add {
-                        save_sel_w + (8.0 * eff_s) + open_btn_w
-                    } else {
-                        open_btn_w
-                    };
-                    let lead = ((ui.available_width() - total_w) * 0.5).max(0.0);
-                    ui.add_space(lead);
-                    if can_add
-                        && library_outline_button(
-                            ui,
-                            t,
-                            "+ Save selection",
-                            egui::vec2(save_sel_w, btn_h),
-                            true,
-                        )
-                        .clicked()
-                    {
-                        act.add_selection = true;
-                    }
-                    if library_outline_button(
-                        ui,
-                        t,
-                        "Open file...",
-                        egui::vec2(open_btn_w, btn_h),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        act.open_library = true;
-                    }
-                });
             }
         });
+        ui.add_space((16.0 * eff_s).round());
     });
-}
-
-fn paint_empty_tile_vignette(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    t: &ThemePalette,
-    eff_s: f32,
-) {
-    let tile_bg = if t.dark_mode {
-        Color32::from_rgb(0x1b, 0x1b, 0x22)
-    } else {
-        Color32::from_rgb(0xf5, 0xf6, 0xfa)
-    };
-    let dot_col = if t.dark_mode {
-        Color32::from_rgb(0x2f, 0x2f, 0x3b)
-    } else {
-        Color32::from_rgb(0xdc, 0xdd, 0xe8)
-    };
-    painter.rect_filled(rect, CornerRadius::same(10), tile_bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(1.0_f32, t.border),
-        egui::StrokeKind::Inside,
-    );
-    paint_tile_dot_grid(
-        &painter.with_clip_rect(rect),
-        rect,
-        dot_col,
-        (14.0 * eff_s).clamp(10.0, 16.0),
-    );
-
-    // Tiny neutral wireframe diagram silhouettes inside the dotted vignette
-    let wire_stroke = Stroke::new(1.3_f32, t.muted.gamma_multiply(0.55));
-    let rect_a = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 18.0 * eff_s, rect.top() + 16.0 * eff_s),
-        egui::vec2(30.0 * eff_s, 18.0 * eff_s),
-    );
-    painter.rect_filled(rect_a, CornerRadius::same(4), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(
-        rect_a,
-        CornerRadius::same(4),
-        wire_stroke,
-        egui::StrokeKind::Inside,
-    );
-
-    let p1 = egui::pos2(rect_a.right(), rect_a.center().y);
-    let p2 = egui::pos2(rect_a.right() + 14.0 * eff_s, rect_a.center().y);
-    let p3 = egui::pos2(rect_a.right() + 14.0 * eff_s, rect.top() + 48.0 * eff_s);
-    let p4 = egui::pos2(rect_a.right() + 24.0 * eff_s, rect.top() + 48.0 * eff_s);
-    painter.line_segment([p1, p2], wire_stroke);
-    painter.line_segment([p2, p3], wire_stroke);
-    painter.line_segment([p3, p4], wire_stroke);
-
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(p4.x, rect.top() + 39.0 * eff_s),
-        egui::vec2(30.0 * eff_s, 18.0 * eff_s),
-    );
-    painter.rect_filled(pill, CornerRadius::same(9), t.island.gamma_multiply(0.85));
-    painter.rect_stroke(
-        pill,
-        CornerRadius::same(9),
-        wire_stroke,
-        egui::StrokeKind::Inside,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1792,47 +1690,65 @@ fn render_library_tile_grid(
     t: &ThemePalette,
     dark_mode: bool,
     eff_s: f32,
+    inner_w: f32,
+    gap_x: f32,
     max_height: f32,
     items: &[(usize, &drawcraft_core::library::LibraryItem)],
     state: &mut LibraryPanelState,
-    thumb_cache: &mut HashMap<(String, bool), egui::TextureHandle>,
+    thumb_cache: &mut LibraryThumbCache,
     act: &mut LibraryUiAction,
 ) {
-    let col_gap = (14.0 * eff_s).round().clamp(8.0, 16.0);
-    let row_gap = (14.0 * eff_s).round().clamp(8.0, 16.0);
+    let col_gap = gap_x;
+    let row_gap = gap_x;
+    let avail_w = inner_w.floor();
+    let tile_w = ((avail_w - col_gap * 2.0) / 3.0).floor().max(68.0);
+    let actual_col_gap = ((avail_w - tile_w * 3.0) * 0.5).max(col_gap);
+    let tile_h = (tile_w * (2.0 / 3.0)).round().max(46.0);
+    let title_h = (20.0 * eff_s).round().clamp(16.0, 22.0);
+    let label_gap = (5.0 * eff_s).round().clamp(4.0, 7.0);
+    let row_total_h = tile_h + label_gap + title_h + 2.0;
+    let num_rows = items.len().div_ceil(3);
+    let needed_h = num_rows as f32 * row_total_h + num_rows.saturating_sub(1) as f32 * row_gap;
 
-    egui::ScrollArea::vertical()
-        .id_salt("library_tiles_scroll")
-        .max_height(max_height)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = row_gap;
-            let avail_w = ui.available_width();
-            let tile_w = ((avail_w - col_gap) * 0.5).floor().max(84.0);
-            let tile_h = (tile_w * (106.0 / 166.0)).round().max(58.0);
+    let mut render_rows = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.y = row_gap;
+        for chunk in items.chunks(3) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = actual_col_gap;
+                for &(orig_idx, item) in chunk {
+                    render_library_tile(
+                        ctx,
+                        ui,
+                        icons,
+                        t,
+                        dark_mode,
+                        eff_s,
+                        tile_w,
+                        tile_h,
+                        orig_idx,
+                        item,
+                        state,
+                        thumb_cache,
+                        act,
+                    );
+                }
+            });
+        }
+    };
 
-            for chunk in items.chunks(2) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = col_gap;
-                    for &(orig_idx, item) in chunk {
-                        render_library_tile(
-                            ctx,
-                            ui,
-                            icons,
-                            t,
-                            dark_mode,
-                            eff_s,
-                            tile_w,
-                            tile_h,
-                            orig_idx,
-                            item,
-                            state,
-                            thumb_cache,
-                            act,
-                        );
-                    }
-                });
-            }
+    if needed_h <= max_height {
+        render_rows(ui);
+    } else {
+        ui.scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+            egui::ScrollArea::vertical()
+                .id_salt("library_tiles_scroll")
+                .auto_shrink([false, true])
+                .min_scrolled_height(max_height)
+                .max_height(max_height)
+                .show(ui, render_rows);
         });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1848,17 +1764,19 @@ fn render_library_tile(
     orig_idx: usize,
     item: &drawcraft_core::library::LibraryItem,
     state: &mut LibraryPanelState,
-    thumb_cache: &mut HashMap<(String, bool), egui::TextureHandle>,
+    thumb_cache: &mut LibraryThumbCache,
     act: &mut LibraryUiAction,
 ) {
-    let key = (item.id.clone(), dark_mode);
-    let tex = thumb_cache
+    let dpr = ctx.pixels_per_point().max(1.0);
+    let dpr_key = (dpr * 100.0).round() as u32;
+    let key = (item.id.clone(), dark_mode, dpr_key);
+    let tex_opt = thumb_cache
         .entry(key)
-        .or_insert_with(|| render_library_thumbnail(ctx, &item.elements, dark_mode, &item.id));
+        .or_insert_with(|| render_library_thumbnail(ctx, &item.elements, dark_mode, &item.id, dpr));
 
     let display_name = library_item_display_name(item, orig_idx);
     let title_h = (20.0 * eff_s).round().clamp(16.0, 22.0);
-    let label_gap = (6.0 * eff_s).round().clamp(4.0, 8.0);
+    let label_gap = (5.0 * eff_s).round().clamp(4.0, 7.0);
 
     ui.vertical(|ui| {
         ui.set_width(tile_w);
@@ -1869,143 +1787,82 @@ fn render_library_tile(
             .pointer_hover_pos()
             .is_some_and(|p| tile_rect.contains(p));
 
-        let idle_fill = if dark_mode {
-            Color32::from_rgb(0x1b, 0x1b, 0x22)
-        } else {
-            Color32::from_rgb(0xf5, 0xf6, 0xfa)
-        };
-        let hover_fill = if dark_mode {
-            Color32::from_rgb(0x2e, 0x2e, 0x37)
-        } else {
-            Color32::from_rgb(0xe9, 0xec, 0xef)
-        };
-        let dot_col = if dark_mode {
-            Color32::from_rgb(0x2e, 0x2e, 0x3b)
-        } else {
-            Color32::from_rgb(0xdc, 0xdd, 0xe8)
-        };
-
         let tile_bg = if pointer_in_tile {
-            hover_fill
+            t.card_well_hover
         } else {
-            idle_fill
+            t.card_well
+        };
+        let tile_border = if pointer_in_tile {
+            t.hover_outline
+        } else {
+            t.border
         };
         ui.painter()
-            .rect_filled(tile_rect, CornerRadius::same(10), tile_bg);
+            .rect_filled(tile_rect, CornerRadius::same(RADIUS_WIDGET), tile_bg);
         paint_tile_dot_grid(
             &ui.painter().with_clip_rect(tile_rect),
             tile_rect,
-            dot_col,
+            t.card_dot,
             (16.0 * eff_s).clamp(11.0, 18.0),
         );
 
-        let img_rect = tile_rect.shrink((6.0 * eff_s).round());
-        ui.painter().image(
-            tex.id(),
-            img_rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
-
-        if pointer_in_tile {
-            ui.painter().rect_stroke(
-                tile_rect,
-                CornerRadius::same(10),
-                Stroke::new(1.5_f32, t.primary),
-                egui::StrokeKind::Inside,
+        let img_rect = tile_rect.shrink((7.0 * eff_s).round());
+        if let Some(tex) = tex_opt.as_ref() {
+            ui.painter().image(
+                tex.id(),
+                img_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
             );
+        } else {
+            let fallback_sz = (24.0 * eff_s).clamp(18.0, 28.0);
+            icons.draw(ui, IconId::Image, img_rect.center(), fallback_sz, t.muted);
         }
 
-        // Interaction handling: allocate base tile click first, then top-right buttons cleanly
+        ui.painter().rect_stroke(
+            tile_rect,
+            CornerRadius::same(RADIUS_WIDGET),
+            Stroke::new(BORDER_WIDTH, tile_border),
+            egui::StrokeKind::Inside,
+        );
+
+        // Clean card interaction: click to insert, right-click for Rename / Remove options
         let tile_resp = ui
             .interact(
                 tile_rect,
                 ui.id().with(("lib_tile_click", &item.id)),
                 Sense::click(),
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Click to insert · Right-click for options");
 
-        let mut del_clicked = false;
-        let mut plus_clicked = false;
-        if pointer_in_tile {
-            let plus_sz = (24.0 * eff_s).round().clamp(18.0, 26.0);
-            let del_sz = (22.0 * eff_s).round().clamp(17.0, 24.0);
-            let inset = (7.0 * eff_s).round();
-            let plus_rect = egui::Rect::from_min_size(
-                egui::pos2(tile_rect.right() - inset - plus_sz, tile_rect.top() + inset),
-                egui::vec2(plus_sz, plus_sz),
-            );
-            let del_rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    plus_rect.left() - (5.0 * eff_s).round() - del_sz,
-                    tile_rect.top() + inset + (plus_sz - del_sz) * 0.5,
-                ),
-                egui::vec2(del_sz, del_sz),
-            );
-
-            let del_resp = ui
-                .interact(
-                    del_rect,
-                    ui.id().with(("lib_tile_del", &item.id)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Remove");
-            let del_bg = if del_resp.hovered() {
-                t.btn_hover
-            } else {
-                t.island
-            };
-            ui.painter()
-                .rect_filled(del_rect, CornerRadius::same(6), del_bg);
-            ui.painter().rect_stroke(
-                del_rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, t.border),
-                egui::StrokeKind::Inside,
-            );
-            icons.draw(
-                ui,
-                IconId::Trash,
-                del_rect.center(),
-                (del_sz * 0.54).clamp(10.0, 14.0),
-                t.danger,
-            );
-            del_clicked = del_resp.clicked();
-
-            let plus_resp = ui
-                .interact(
-                    plus_rect,
-                    ui.id().with(("lib_tile_plus", &item.id)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Insert on canvas");
-            let plus_bg = if plus_resp.hovered() {
-                t.primary.gamma_multiply(0.9)
-            } else {
-                t.primary
-            };
-            ui.painter()
-                .rect_filled(plus_rect, CornerRadius::same(6), plus_bg);
-            paint_plus_glyph(
-                ui.painter(),
-                plus_rect.center(),
-                (plus_sz * 0.22).clamp(4.0, 6.0),
-                Stroke::new(1.8_f32, t.on_primary),
-            );
-            plus_clicked = plus_resp.clicked();
-        }
-
-        if del_clicked {
-            act.delete_id = Some(item.id.clone());
-        } else if plus_clicked || tile_resp.clicked() {
+        if tile_resp.clicked() {
             act.insert_id = Some(item.id.clone());
         }
+        let rename_seed = display_name.clone();
+        tile_resp.context_menu(|ui| {
+            if ui.button("Insert on canvas").clicked() {
+                act.insert_id = Some(item.id.clone());
+                ui.close_menu();
+            }
+            if ui.button("Rename").clicked() {
+                state.renaming_id = Some(item.id.clone());
+                state.rename_buf = rename_seed.clone();
+                state.request_rename_focus = true;
+                ui.close_menu();
+            }
+            if ui
+                .button(egui::RichText::new("Remove").color(t.danger))
+                .clicked()
+            {
+                act.delete_id = Some(item.id.clone());
+                ui.close_menu();
+            }
+        });
 
-        // External title below tile (double-click to rename inline)
+        // External centered title below tile (double-click to rename inline)
         let is_renaming = state.renaming_id.as_deref() == Some(item.id.as_str());
-        let title_sz = (12.5 * eff_s).clamp(10.5, 13.5);
+        let title_sz = (FONT_CAPTION * eff_s).clamp(10.0, FONT_BODY);
         if is_renaming {
             let rename_id = ui.id().with(("lib_rename_edit", &item.id));
             let resp = ui.add_sized(
@@ -2037,8 +1894,8 @@ fn render_library_tile(
             };
             let clipped_painter = ui.painter().with_clip_rect(title_rect);
             clipped_painter.text(
-                egui::pos2(title_rect.left() + 3.0, title_rect.center().y),
-                egui::Align2::LEFT_CENTER,
+                title_rect.center(),
+                egui::Align2::CENTER_CENTER,
                 &display_name,
                 font,
                 title_col,
@@ -2069,17 +1926,6 @@ fn paint_tile_dot_grid(painter: &egui::Painter, rect: egui::Rect, col: Color32, 
         }
         x += step;
     }
-}
-
-fn paint_plus_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
-    painter.line_segment(
-        [egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)],
-        stroke,
-    );
-    painter.line_segment(
-        [egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)],
-        stroke,
-    );
 }
 
 fn paint_close_glyph(painter: &egui::Painter, c: egui::Pos2, arm: f32, stroke: Stroke) {
@@ -2120,6 +1966,7 @@ fn library_item_display_name(item: &drawcraft_core::library::LibraryItem, index:
         let el = &item.elements[0];
         let kind_label = match el.kind.as_str() {
             "rectangle" => "Rectangle",
+            "triangle" => "Triangle",
             "diamond" => "Diamond",
             "ellipse" => "Ellipse",
             "arrow" => "Arrow",
@@ -2135,70 +1982,81 @@ fn library_item_display_name(item: &drawcraft_core::library::LibraryItem, index:
     format!("Snippet {}", index + 1)
 }
 
-fn render_library_thumbnail(
-    ctx: &egui::Context,
+fn render_library_thumbnail_image(
     elements: &[drawcraft_core::Element],
     dark_mode: bool,
-    item_id: &str,
-) -> egui::TextureHandle {
+    dpr: f32,
+) -> Option<egui::ColorImage> {
     const TEX_W: f32 = 332.0;
     const TEX_H: f32 = 212.0;
 
     // Error boundary: a single damaged item (empty, deleted-only, or with
-    // degenerate geometry) must degrade to a blank thumbnail, never crash
-    // the whole app. The renderer runs inside catch_unwind for this reason.
-    let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // Deleted elements are never drawn; near-empty input short-circuits.
+    // degenerate geometry) degrades to None so the tile displays a fallback icon.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let live: Vec<drawcraft_core::Element> = elements
             .iter()
             .filter(|el| !el.is_deleted)
             .cloned()
             .collect();
-        if live.is_empty() {
-            return egui::ColorImage::new([1, 1], Color32::TRANSPARENT);
-        }
-        // Defensive bound: an absurdly large item is not preview-rendered
-        // (it can still be inserted on the canvas); this keeps opening the
-        // library fast and safe no matter what a pack contains.
-        if live.len() > 5_000 {
-            return egui::ColorImage::new([1, 1], Color32::TRANSPARENT);
+        if live.is_empty() || live.len() > 5_000 {
+            return None;
         }
         let mut mini = Scene::new();
         mini.elements = live;
         mini.dark_mode = dark_mode;
         mini.view_background_color = "transparent".to_string();
-        if let Some(bounds) = get_common_bounds(mini.elements.iter()) {
-            if bounds.iter().all(|v| v.is_finite()) {
-                let bw = (bounds[2] - bounds[0]).max(1.0);
-                let bh = (bounds[3] - bounds[1]).max(1.0);
-                let pad = bw.max(bh) * 0.20;
-                let eff_pad_w = (bw + pad * 2.0).max(1.0);
-                let eff_pad_h = (bh + pad * 2.0).max(1.0);
-                let zoom = (TEX_W as f64 / eff_pad_w)
-                    .min(TEX_H as f64 / eff_pad_h)
-                    .clamp(0.1, 4.0);
-                mini.camera.zoom = zoom;
-                mini.camera.scroll_x = (bounds[0] + bounds[2]) * 0.5 - TEX_W as f64 / (2.0 * zoom);
-                mini.camera.scroll_y = (bounds[1] + bounds[3]) * 0.5 - TEX_H as f64 / (2.0 * zoom);
-            }
+        let bounds = get_common_bounds(mini.elements.iter())?;
+        if !bounds.iter().all(|v| v.is_finite()) {
+            return None;
         }
+        let bw = (bounds[2] - bounds[0]).max(1.0);
+        let bh = (bounds[3] - bounds[1]).max(1.0);
+        let pad = bw.max(bh) * 0.20;
+        let eff_pad_w = (bw + pad * 2.0).max(1.0);
+        let eff_pad_h = (bh + pad * 2.0).max(1.0);
+        let zoom = (TEX_W as f64 / eff_pad_w)
+            .min(TEX_H as f64 / eff_pad_h)
+            .clamp(0.01, 4.0);
+        mini.camera.zoom = zoom;
+        // scene_to_screen(x, y) = ((x + scroll_x) * zoom, (y + scroll_y) * zoom).
+        // To center the item bounds in the thumbnail, scroll = half_view / zoom - center.
+        mini.camera.scroll_x = TEX_W as f64 / (2.0 * zoom) - (bounds[0] + bounds[2]) * 0.5;
+        mini.camera.scroll_y = TEX_H as f64 / (2.0 * zoom) - (bounds[1] + bounds[3]) * 0.5;
+
         let mut renderer = Renderer::new();
-        if let Some(pm) = renderer.render(&mini, &InteractiveOverlay::default(), TEX_W, TEX_H, 1.0)
-        {
-            egui::ColorImage::from_rgba_unmultiplied(
-                [pm.width() as usize, pm.height() as usize],
-                pm.data(),
-            )
-        } else {
-            egui::ColorImage::new([1, 1], Color32::TRANSPARENT)
+        let pm = renderer.render(
+            &mini,
+            &InteractiveOverlay::default(),
+            TEX_W,
+            TEX_H,
+            dpr.clamp(1.0, 4.0),
+        )?;
+        let has_visible_pixels = pm.data().as_chunks::<4>().0.iter().any(|px| px[3] > 0);
+        if !has_visible_pixels {
+            return None;
         }
+        Some(egui::ColorImage::from_rgba_unmultiplied(
+            [pm.width() as usize, pm.height() as usize],
+            pm.data(),
+        ))
     }))
-    .unwrap_or_else(|_| egui::ColorImage::new([1, 1], Color32::TRANSPARENT));
-    ctx.load_texture(
-        format!("lib_thumb_{item_id}_{dark_mode}"),
+    .ok()
+    .flatten()
+}
+
+fn render_library_thumbnail(
+    ctx: &egui::Context,
+    elements: &[drawcraft_core::Element],
+    dark_mode: bool,
+    item_id: &str,
+    dpr: f32,
+) -> Option<egui::TextureHandle> {
+    let image = render_library_thumbnail_image(elements, dark_mode, dpr)?;
+    Some(ctx.load_texture(
+        format!("lib_thumb_{item_id}_{dark_mode}_{:.2}", dpr),
         image,
         egui::TextureOptions::LINEAR,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -2248,5 +2106,227 @@ mod tests {
             ..single
         };
         assert_eq!(library_item_display_name(&multi, 2), "Snippet 3");
+    }
+
+    #[test]
+    fn library_thumbnails_render_centered_off_origin_and_at_hidpi() {
+        let mut el = drawcraft_core::Element {
+            kind: "rectangle".to_string(),
+            x: 21801.0,
+            y: 719.5,
+            width: 50.0,
+            height: 30.0,
+            stroke_color: "#c92a2a".to_string(),
+            background_color: "#e64980".to_string(),
+            ..Default::default()
+        };
+        for dark in [false, true] {
+            let img_1x = render_library_thumbnail_image(&[el.clone()], dark, 1.0)
+                .expect("thumbnail should render visible pixels for off-origin item");
+            assert_eq!(img_1x.size, [332, 212]);
+            let visible_1x = img_1x.pixels.iter().filter(|p| p.a() > 0).count();
+            assert!(
+                visible_1x > 100,
+                "expected >100 visible pixels in thumbnail (dark={dark}), got {visible_1x}"
+            );
+
+            let img_2x = render_library_thumbnail_image(&[el.clone()], dark, 2.0)
+                .expect("HiDPI thumbnail should render");
+            assert_eq!(img_2x.size, [664, 424]);
+        }
+
+        el.is_deleted = true;
+        assert!(render_library_thumbnail_image(&[el], false, 1.0).is_none());
+    }
+
+    #[test]
+    fn library_panel_hugs_rows_and_only_scrolls_at_window_bottom() {
+        let mut heights = Vec::new();
+        let vw = 1440.0_f32;
+        let vh = 900.0_f32;
+        let metrics = UiMetrics::compute(vw, vh, 38.0);
+        let t = ThemePalette::for_dark_mode(false);
+
+        for count in [3usize, 6, 9, 30] {
+            let ctx = egui::Context::default();
+            let mut ctrl = EditorController::new();
+            for i in 0..count {
+                ctrl.library_items
+                    .push(drawcraft_core::library::LibraryItem {
+                        id: format!("item-{i}"),
+                        status: "unpublished".to_string(),
+                        elements: vec![drawcraft_core::Element {
+                            kind: "rectangle".to_string(),
+                            width: 40.0,
+                            height: 30.0,
+                            stroke_color: "#1e1e1e".to_string(),
+                            ..Default::default()
+                        }],
+                        created: i as i64,
+                        name: Some(format!("Item {}", i + 1)),
+                    });
+            }
+            let mut icons = IconCache::default();
+            let mut lib_state = LibraryPanelState::default();
+            let mut thumbs = LibraryThumbCache::new();
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(vw, vh),
+                )),
+                ..Default::default()
+            };
+            let mut panel_rect = egui::Rect::NOTHING;
+            for _ in 0..2 {
+                let _ = ctx.run(raw_input.clone(), |ctx| {
+                    // Simulate app layout where CentralPanel runs before floating Library panel.
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                        });
+                    render_library_panel(
+                        ctx,
+                        &ctrl,
+                        &mut icons,
+                        &t,
+                        &metrics,
+                        &mut lib_state,
+                        &mut thumbs,
+                    );
+                    if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                        panel_rect = r;
+                    }
+                });
+            }
+            heights.push((count, panel_rect));
+        }
+
+        let (_, r3) = heights[0];
+        let (_, r6) = heights[1];
+        let (_, r9) = heights[2];
+        let (_, r30) = heights[3];
+
+        assert!(
+            r6.height() > r3.height() + 60.0,
+            "6 items should be taller than 3: {r3:?} vs {r6:?}"
+        );
+        assert!(
+            r9.height() > r6.height() + 60.0,
+            "9 items should be taller than 6: {r6:?} vs {r9:?}"
+        );
+        assert!(
+            r9.bottom() < vh - 16.0,
+            "9 items must fit above bottom margin: {r9:?}"
+        );
+        assert!(
+            r30.bottom() <= vh - 14.0 && r30.bottom() >= vh - 24.0,
+            "30 items should stop near bottom-16px and scroll: {r30:?}"
+        );
+    }
+
+    #[test]
+    fn library_search_empty_and_damaged_item_banner_respect_layout() {
+        let vw = 1440.0_f32;
+        let vh = 900.0_f32;
+        let metrics = UiMetrics::compute(vw, vh, 38.0);
+        let t = ThemePalette::for_dark_mode(false);
+        let ctx = egui::Context::default();
+        let mut ctrl = EditorController::new();
+        for i in 0..30 {
+            ctrl.library_items
+                .push(drawcraft_core::library::LibraryItem {
+                    id: format!("item-{i}"),
+                    status: "unpublished".to_string(),
+                    elements: vec![drawcraft_core::Element {
+                        kind: "rectangle".to_string(),
+                        width: 40.0,
+                        height: 30.0,
+                        stroke_color: "#1e1e1e".to_string(),
+                        ..Default::default()
+                    }],
+                    created: i as i64,
+                    name: Some(format!("Item {}", i + 1)),
+                });
+        }
+        // Add one damaged item (empty elements) so render_error banner displays
+        ctrl.library_items
+            .push(drawcraft_core::library::LibraryItem {
+                id: "bad-item".to_string(),
+                status: "unpublished".to_string(),
+                elements: Vec::new(),
+                created: 0,
+                name: Some("Broken".to_string()),
+            });
+
+        let mut icons = IconCache::default();
+        let mut lib_state = LibraryPanelState::default();
+        let mut thumbs = LibraryThumbCache::new();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(vw, vh),
+            )),
+            ..Default::default()
+        };
+        let mut panel_rect = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let _ = ctx.run(raw_input.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    });
+                render_library_panel(
+                    ctx,
+                    &ctrl,
+                    &mut icons,
+                    &t,
+                    &metrics,
+                    &mut lib_state,
+                    &mut thumbs,
+                );
+                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                    panel_rect = r;
+                }
+            });
+        }
+        assert!(lib_state.render_error.is_some());
+        assert!(
+            panel_rect.bottom() <= vh - 12.0,
+            "30 items with error banner must still respect bottom margin: {panel_rect:?}"
+        );
+
+        // Non-matching search on a valid library must keep render_error = None and shrink panel
+        lib_state.render_error = None;
+        ctrl.library_items.pop();
+        lib_state.search_query = "zzz-no-match".to_string();
+        let mut search_empty_rect = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let _ = ctx.run(raw_input.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    });
+                render_library_panel(
+                    ctx,
+                    &ctrl,
+                    &mut icons,
+                    &t,
+                    &metrics,
+                    &mut lib_state,
+                    &mut thumbs,
+                );
+                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                    search_empty_rect = r;
+                }
+            });
+        }
+        assert!(lib_state.render_error.is_none());
+        assert!(
+            search_empty_rect.height() < 260.0,
+            "empty search state should hug compactly: {search_empty_rect:?}"
+        );
     }
 }
