@@ -411,7 +411,7 @@ impl EditorController {
             default_arrow_elbowed: false,
             default_linear_curved: false,
             default_start_arrowhead: None,
-            default_end_arrowhead: None,
+            default_end_arrowhead: Some("arrow".to_string()),
             current_stroke_color: COLOR_CHARCOAL_BLACK.to_string(),
             current_background_color: "transparent".to_string(),
             current_fill_style: FillStyle::Solid,
@@ -2187,7 +2187,11 @@ impl EditorController {
                     elbowed: if elbowed { Some(true) } else { None },
                     points: Some(vec![[0.0, 0.0], [0.0, 0.0]]),
                     start_arrowhead: None,
-                    end_arrowhead: None,
+                    end_arrowhead: if is_arrow {
+                        self.default_end_arrowhead.clone()
+                    } else {
+                        None
+                    },
                     created: Some(now),
                     updated: now,
                     ..Default::default()
@@ -3513,7 +3517,10 @@ mod tests {
         ctrl.pointer_up();
         assert_eq!(ctrl.scene.elements.len(), 1);
         assert_eq!(ctrl.scene.elements[0].kind, "arrow");
-        assert_eq!(ctrl.scene.elements[0].end_arrowhead, None);
+        assert_eq!(
+            ctrl.scene.elements[0].end_arrowhead.as_deref(),
+            Some("arrow")
+        );
 
         // 2. Multi-point line creation
         ctrl.active_tool = Tool::Line;

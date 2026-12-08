@@ -944,7 +944,8 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
                 _ => &default_pts,
             };
 
-            if element.is_elbow_arrow() {
+            let mut items = Vec::new();
+            let shaft_drawable = if element.is_elbow_arrow() {
                 if !points
                     .iter()
                     .all(|p| p[0].abs() <= 1e6 && p[1].abs() <= 1e6)
@@ -954,50 +955,43 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
                 let mut elbow_opts = generate_rough_options(element, true);
                 elbow_opts.disable_multi_stroke = true;
                 elbow_opts.roughness = 0.0;
-                return vec![GeneratedShapeItem::Rough {
-                    drawable: rg.path(
-                        &generate_elbow_arrow_shape(points, ELBOW_ARROW_CORNER_RADIUS),
-                        &elbow_opts,
-                    ),
-                    fill_role: FillColorRole::ElementBackground,
-                    is_arrowhead: false,
-                }];
-            }
+                rg.path(
+                    &generate_elbow_arrow_shape(points, ELBOW_ARROW_CORNER_RADIUS),
+                    &elbow_opts,
+                )
+            } else {
+                let has_loop_fill = element.kind == "line"
+                    && is_path_a_loop(points)
+                    && !is_transparent(&element.background_color);
+                if has_loop_fill {
+                    let mut fill_opts = generate_rough_options(element, false);
+                    fill_opts.has_stroke = false;
+                    fill_opts.has_fill = true;
+                    fill_opts.disable_multi_stroke = true;
+                    fill_opts.disable_multi_stroke_fill = true;
+                    let fill_drawable = rg.polygon(points, &fill_opts);
+                    items.push(GeneratedShapeItem::Rough {
+                        drawable: fill_drawable,
+                        fill_role: FillColorRole::ElementBackground,
+                        is_arrowhead: false,
+                    });
+                }
 
-            let mut items = Vec::new();
-            let has_loop_fill = element.kind == "line"
-                && is_path_a_loop(points)
-                && !is_transparent(&element.background_color);
-            if has_loop_fill {
-                let mut fill_opts = generate_rough_options(element, false);
-                fill_opts.has_stroke = false;
-                fill_opts.has_fill = true;
-                fill_opts.disable_multi_stroke = true;
-                fill_opts.disable_multi_stroke_fill = true;
-                let fill_drawable = rg.polygon(points, &fill_opts);
-                items.push(GeneratedShapeItem::Rough {
-                    drawable: fill_drawable,
-                    fill_role: FillColorRole::ElementBackground,
-                    is_arrowhead: false,
-                });
-            }
-
-            let segments = linear_element_segments(element);
-            let mut ops = Vec::with_capacity(segments.len() + 1);
-            if !segments.is_empty() {
-                ops.push(Op::Move(points[0][0], points[0][1]));
-                for seg in &segments {
-                    match *seg {
-                        LinearSegment::Line { p2, .. } => ops.push(Op::LineTo(p2[0], p2[1])),
-                        LinearSegment::Cubic { c1, c2, p2, .. } => {
-                            ops.push(Op::BCurveTo(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1]))
+                let segments = linear_element_segments(element);
+                let mut ops = Vec::with_capacity(segments.len() + 1);
+                if !segments.is_empty() {
+                    ops.push(Op::Move(points[0][0], points[0][1]));
+                    for seg in &segments {
+                        match *seg {
+                            LinearSegment::Line { p2, .. } => ops.push(Op::LineTo(p2[0], p2[1])),
+                            LinearSegment::Cubic { c1, c2, p2, .. } => {
+                                ops.push(Op::BCurveTo(c1[0], c1[1], c2[0], c2[1], p2[0], p2[1]))
+                            }
                         }
                     }
                 }
-            }
-            let curved = element.roundness.is_some() && points.len() >= 3;
-            items.push(GeneratedShapeItem::Rough {
-                drawable: Drawable {
+                let curved = element.roundness.is_some() && points.len() >= 3;
+                Drawable {
                     shape: if curved { "curve" } else { "linearPath" },
                     sets: if ops.is_empty() {
                         Vec::new()
@@ -1007,10 +1001,44 @@ pub fn generate_element_shapes(element: &Element) -> Vec<GeneratedShapeItem> {
                             ops,
                         }]
                     },
-                },
+                }
+            };
+
+            let arrowhead = if element.is_arrow() && points.len() >= 2 {
+                let head_kind = element.end_arrowhead.as_deref().unwrap_or("arrow");
+                get_arrowhead_points(
+                    element,
+                    std::slice::from_ref(&shaft_drawable),
+                    "end",
+                    head_kind,
+                    0.0,
+                )
+                .and_then(|pts| match pts {
+                    ArrowheadPoints::TriangleOrArrow([tx, ty, x3, y3, x4, y4]) => Some(Drawable {
+                        shape: "linearPath",
+                        sets: vec![OpSet {
+                            kind: OpSetKind::Path,
+                            ops: vec![Op::Move(x3, y3), Op::LineTo(tx, ty), Op::LineTo(x4, y4)],
+                        }],
+                    }),
+                    _ => None,
+                })
+            } else {
+                None
+            };
+
+            items.push(GeneratedShapeItem::Rough {
+                drawable: shaft_drawable,
                 fill_role: FillColorRole::ElementBackground,
                 is_arrowhead: false,
             });
+            if let Some(head_drawable) = arrowhead {
+                items.push(GeneratedShapeItem::Rough {
+                    drawable: head_drawable,
+                    fill_role: FillColorRole::ElementStroke,
+                    is_arrowhead: true,
+                });
+            }
             items
         }
         "freedraw" => {

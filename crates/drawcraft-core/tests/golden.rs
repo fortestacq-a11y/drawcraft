@@ -344,29 +344,30 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
 
         if el.is_linear() {
             // DrawCraft renders lines/arrows with a single geometric polyline or clamped Catmull-Rom
-            // path (no RoughJS multi-stroke jitter and no arrowheads), so verify those invariants.
+            // path (no RoughJS multi-stroke jitter). Lines have plain ends; arrows have the `>` end head.
             let shapes = generate_element_shapes(el);
-            assert!(
-                shapes.iter().all(|item| match item {
-                    GeneratedShapeItem::Rough { is_arrowhead, .. } => !*is_arrowhead,
-                    GeneratedShapeItem::FreedrawStroke { .. } => false,
-                }),
-                "{}: arrows/lines must not emit arrowheads",
-                el.id
-            );
+            let arrowhead_count = shapes
+                .iter()
+                .filter(|item| matches!(item, GeneratedShapeItem::Rough { is_arrowhead: true, .. }))
+                .count();
+            if el.is_arrow() {
+                assert_eq!(arrowhead_count, 1, "{}: arrow must emit end > arrowhead", el.id);
+            } else {
+                assert_eq!(arrowhead_count, 0, "{}: line must have plain ends", el.id);
+            }
             let pts = el.points.as_deref().unwrap();
             let path_items: Vec<_> = shapes
                 .iter()
                 .filter_map(|item| match item {
-                    GeneratedShapeItem::Rough { drawable, .. }
-                        if drawable.sets.iter().any(|s| s.kind == OpSetKind::Path) =>
-                    {
-                        Some(drawable)
-                    }
+                    GeneratedShapeItem::Rough {
+                        drawable,
+                        is_arrowhead: false,
+                        ..
+                    } if drawable.sets.iter().any(|s| s.kind == OpSetKind::Path) => Some(drawable),
                     _ => None,
                 })
                 .collect();
-            assert_eq!(path_items.len(), 1, "{}: single stroke drawable", el.id);
+            assert_eq!(path_items.len(), 1, "{}: single shaft stroke drawable", el.id);
             if !el.is_elbow_arrow() {
                 let ops = &path_items[0]
                     .sets
