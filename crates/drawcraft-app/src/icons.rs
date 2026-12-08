@@ -1297,7 +1297,9 @@ const fn icon_def(id: IconId) -> IconDef {
                     default_weight: 1.7,
                     paths: &[
                         PathLayer::stroke_only("M11.5 12H20"),
-                        PathLayer::filled_and_stroked("M8 8.5A3.5 3.5 0 1 0 8 15.5A3.5 3.5 0 1 0 8 8.5Z"),
+                        PathLayer::filled_and_stroked(
+                            "M8 8.5A3.5 3.5 0 1 0 8 15.5A3.5 3.5 0 1 0 8 8.5Z",
+                        ),
                     ],
                     clip_rect: None,
                     clip_paths: &[],
@@ -1313,7 +1315,9 @@ const fn icon_def(id: IconId) -> IconDef {
                     default_weight: 1.7,
                     paths: &[
                         PathLayer::stroke_only("M4 12H12.5"),
-                        PathLayer::filled_and_stroked("M16 8.5A3.5 3.5 0 1 0 16 15.5A3.5 3.5 0 1 0 16 8.5Z"),
+                        PathLayer::filled_and_stroked(
+                            "M16 8.5A3.5 3.5 0 1 0 16 15.5A3.5 3.5 0 1 0 16 8.5Z",
+                        ),
                     ],
                     clip_rect: None,
                     clip_paths: &[],

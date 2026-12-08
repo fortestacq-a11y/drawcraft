@@ -213,8 +213,7 @@ pub fn render_interactive_scene(
                                 LinearSegment::Line { p1, p2 }
                                 | LinearSegment::Cubic { p1, p2, .. } => (p1, p2),
                             };
-                            let seg_len_px =
-                                (p2[0] - p1[0]).hypot(p2[1] - p1[1]) as f32 * zoom;
+                            let seg_len_px = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) as f32 * zoom;
                             if seg_len_px < 32.0 {
                                 continue;
                             }

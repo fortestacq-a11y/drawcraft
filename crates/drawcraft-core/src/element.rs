@@ -359,7 +359,14 @@ impl Element {
     pub fn can_change_roundness(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "rectangle" | "iframe" | "embeddable" | "triangle" | "diamond" | "line" | "arrow" | "image"
+            "rectangle"
+                | "iframe"
+                | "embeddable"
+                | "triangle"
+                | "diamond"
+                | "line"
+                | "arrow"
+                | "image"
         )
     }
 

@@ -602,11 +602,7 @@ fn matches_query(cmd: &PaletteCommand, q: &str) -> bool {
 
 fn draw_keycap_pill(ui: &mut egui::Ui, t: &ThemePalette, text: &str) {
     t.keycap_frame().show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(text)
-                .size(FONT_KEYCAP)
-                .color(t.text),
-        );
+        ui.label(egui::RichText::new(text).size(FONT_KEYCAP).color(t.text));
     });
 }
 
@@ -696,192 +692,208 @@ pub fn render_command_palette(
         .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            t.island_frame(RADIUS_PANEL, Margin::same(18)).show(ui, |ui| {
-                ui.set_width(modal_w - 36.0);
+            t.island_frame(RADIUS_PANEL, Margin::same(18))
+                .show(ui, |ui| {
+                    ui.set_width(modal_w - 36.0);
 
-                // Search Box: thin soft grey border + subtle focus ring
-                let search_id = ui.id().with("command_palette_search_input");
-                let search_focused = state.just_opened || ui.ctx().memory(|m| m.has_focus(search_id));
-                let search_resp = t
-                    .search_input_frame(Margin::symmetric(12, 9), search_focused)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (icon_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-                            icons.draw(ui, IconId::Search, icon_rect.center(), 16.0, t.muted);
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut state.query)
-                                    .id(search_id)
-                                    .desired_width(ui.available_width())
-                                    .frame(false)
-                                    .font(FontId::proportional(FONT_HEADING))
-                                    .hint_text(
-                                        egui::RichText::new(
-                                            "Search menus, commands, and discover hidden gems",
-                                        )
-                                        .color(t.muted),
-                                    ),
-                            );
-                            if state.just_opened {
-                                resp.request_focus();
-                                state.just_opened = false;
-                            }
-                            if resp.changed() {
-                                state.selected_idx = 0;
-                            }
-                        });
-                    });
-                if search_focused {
-                    t.paint_focus_ring(ui.painter(), search_resp.response.rect, RADIUS_INPUT);
-                }
-
-                ui.add_space(6.0);
-                // Keycap Hints Bar (real arrow icons + Enter label + Esc)
-                ui.horizontal(|ui| {
-                    let est_w = 248.0;
-                    let pad = ((ui.available_width() - est_w) * 0.5).max(0.0);
-                    ui.add_space(pad);
-                    draw_arrow_keycaps(ui, icons, t);
-                    ui.label(egui::RichText::new("Select").size(FONT_CAPTION).color(t.muted));
-                    ui.add_space(8.0);
-                    draw_keycap_pill(ui, t, "Enter");
-                    ui.label(egui::RichText::new("Confirm").size(FONT_CAPTION).color(t.muted));
-                    ui.add_space(8.0);
-                    draw_keycap_pill(ui, t, "Esc");
-                    ui.label(egui::RichText::new("Close").size(FONT_CAPTION).color(t.muted));
-                });
-
-                ui.add_space(8.0);
-                let groups = state.filtered_groups();
-                let list_h = (modal_max_h - 110.0).max(180.0);
-                egui::ScrollArea::vertical()
-                    .max_height(list_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if groups.is_empty() {
-                            ui.add_space(24.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    egui::RichText::new("No matching commands")
-                                        .size(FONT_BODY)
-                                        .color(t.muted),
-                                );
-                            });
-                            return;
-                        }
-
-                        let mut flat_idx = 0usize;
-                        for (gi, group) in groups.into_iter().enumerate() {
-                            if gi > 0 {
-                                ui.add_space(6.0);
-                            }
+                    // Search Box: thin soft grey border + subtle focus ring
+                    let search_id = ui.id().with("command_palette_search_input");
+                    let search_focused =
+                        state.just_opened || ui.ctx().memory(|m| m.has_focus(search_id));
+                    let search_resp = t
+                        .search_input_frame(Margin::symmetric(12, 9), search_focused)
+                        .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(group.title)
-                                        .size(FONT_BODY)
-                                        .strong()
-                                        .color(t.muted),
+                                let (icon_rect, _) =
+                                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                                icons.draw(ui, IconId::Search, icon_rect.center(), 16.0, t.muted);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut state.query)
+                                        .id(search_id)
+                                        .desired_width(ui.available_width())
+                                        .frame(false)
+                                        .font(FontId::proportional(FONT_HEADING))
+                                        .hint_text(
+                                            egui::RichText::new(
+                                                "Search menus, commands, and discover hidden gems",
+                                            )
+                                            .color(t.muted),
+                                        ),
                                 );
-                                if group.show_history_icon {
-                                    let (r, _) = ui.allocate_exact_size(
-                                        egui::vec2(16.0, 16.0),
-                                        Sense::hover(),
-                                    );
-                                    icons.draw(
-                                        ui,
-                                        IconId::HistoryCommand,
-                                        r.center(),
-                                        14.5,
-                                        t.muted,
-                                    );
+                                if state.just_opened {
+                                    resp.request_focus();
+                                    state.just_opened = false;
+                                }
+                                if resp.changed() {
+                                    state.selected_idx = 0;
                                 }
                             });
-                            ui.add_space(2.0);
+                        });
+                    if search_focused {
+                        t.paint_focus_ring(ui.painter(), search_resp.response.rect, RADIUS_INPUT);
+                    }
 
-                            for cmd in group.items {
-                                let row_idx = flat_idx;
-                                flat_idx += 1;
-                                let is_selected = row_idx == state.selected_idx;
+                    ui.add_space(6.0);
+                    // Keycap Hints Bar (real arrow icons + Enter label + Esc)
+                    ui.horizontal(|ui| {
+                        let est_w = 248.0;
+                        let pad = ((ui.available_width() - est_w) * 0.5).max(0.0);
+                        ui.add_space(pad);
+                        draw_arrow_keycaps(ui, icons, t);
+                        ui.label(
+                            egui::RichText::new("Select")
+                                .size(FONT_CAPTION)
+                                .color(t.muted),
+                        );
+                        ui.add_space(8.0);
+                        draw_keycap_pill(ui, t, "Enter");
+                        ui.label(
+                            egui::RichText::new("Confirm")
+                                .size(FONT_CAPTION)
+                                .color(t.muted),
+                        );
+                        ui.add_space(8.0);
+                        draw_keycap_pill(ui, t, "Esc");
+                        ui.label(
+                            egui::RichText::new("Close")
+                                .size(FONT_CAPTION)
+                                .color(t.muted),
+                        );
+                    });
 
-                                let desired = egui::vec2(ui.available_width(), 34.0);
-                                let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
-                                if resp.hovered() {
-                                    state.selected_idx = row_idx;
+                    ui.add_space(8.0);
+                    let groups = state.filtered_groups();
+                    let list_h = (modal_max_h - 110.0).max(180.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if groups.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("No matching commands")
+                                            .size(FONT_BODY)
+                                            .color(t.muted),
+                                    );
+                                });
+                                return;
+                            }
+
+                            let mut flat_idx = 0usize;
+                            for (gi, group) in groups.into_iter().enumerate() {
+                                if gi > 0 {
+                                    ui.add_space(6.0);
                                 }
-                                let fg = paint_chip_chrome(
-                                    ui,
-                                    rect,
-                                    &resp,
-                                    t,
-                                    RADIUS_WIDGET,
-                                    is_selected,
-                                    false,
-                                    true,
-                                );
-                                if (up || down) && is_selected {
-                                    resp.scroll_to_me(Some(egui::Align::Center));
-                                }
+                                ui.horizontal(|ui| {
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(group.title)
+                                            .size(FONT_BODY)
+                                            .strong()
+                                            .color(t.muted),
+                                    );
+                                    if group.show_history_icon {
+                                        let (r, _) = ui.allocate_exact_size(
+                                            egui::vec2(16.0, 16.0),
+                                            Sense::hover(),
+                                        );
+                                        icons.draw(
+                                            ui,
+                                            IconId::HistoryCommand,
+                                            r.center(),
+                                            14.5,
+                                            t.muted,
+                                        );
+                                    }
+                                });
+                                ui.add_space(2.0);
 
-                                let icon_center = egui::pos2(rect.left() + 18.0, rect.center().y);
-                                icons.draw(ui, cmd.icon, icon_center, 16.0, fg);
+                                for cmd in group.items {
+                                    let row_idx = flat_idx;
+                                    flat_idx += 1;
+                                    let is_selected = row_idx == state.selected_idx;
 
-                                ui.painter().text(
-                                    egui::pos2(rect.left() + 36.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    cmd.label,
-                                    FontId::proportional(FONT_HEADING),
-                                    fg,
-                                );
+                                    let desired = egui::vec2(ui.available_width(), 34.0);
+                                    let (rect, resp) =
+                                        ui.allocate_exact_size(desired, Sense::click());
+                                    if resp.hovered() {
+                                        state.selected_idx = row_idx;
+                                    }
+                                    let fg = paint_chip_chrome(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        t,
+                                        RADIUS_WIDGET,
+                                        is_selected,
+                                        false,
+                                        true,
+                                    );
+                                    if (up || down) && is_selected {
+                                        resp.scroll_to_me(Some(egui::Align::Center));
+                                    }
 
-                                // Shortcut pills right-aligned inside row
-                                if !cmd.shortcut.is_empty() {
-                                    let mut x_cursor = rect.right() - 8.0;
-                                    for &k in cmd.shortcut.iter().rev() {
-                                        let galley = ui.painter().layout_no_wrap(
-                                            k.to_string(),
-                                            FontId::proportional(FONT_KEYCAP),
-                                            t.text,
-                                        );
-                                        let pill_w = galley.size().x + 12.0;
-                                        let pill_h = 20.0;
-                                        let pill_rect = egui::Rect::from_min_size(
-                                            egui::pos2(
-                                                x_cursor - pill_w,
-                                                rect.center().y - pill_h * 0.5,
-                                            ),
-                                            egui::vec2(pill_w, pill_h),
-                                        );
-                                        ui.painter().rect_filled(
-                                            pill_rect,
-                                            CornerRadius::same(RADIUS_KEYCAP),
-                                            t.btn_bg,
-                                        );
-                                        ui.painter().rect_stroke(
-                                            pill_rect,
-                                            CornerRadius::same(RADIUS_KEYCAP),
-                                            Stroke::new(BORDER_WIDTH, t.border),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        ui.painter().galley(
-                                            egui::pos2(
-                                                pill_rect.center().x - galley.size().x * 0.5,
-                                                pill_rect.center().y - galley.size().y * 0.5,
-                                            ),
-                                            galley,
-                                            t.text,
-                                        );
-                                        x_cursor -= pill_w + 4.0;
+                                    let icon_center =
+                                        egui::pos2(rect.left() + 18.0, rect.center().y);
+                                    icons.draw(ui, cmd.icon, icon_center, 16.0, fg);
+
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 36.0, rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        cmd.label,
+                                        FontId::proportional(FONT_HEADING),
+                                        fg,
+                                    );
+
+                                    // Shortcut pills right-aligned inside row
+                                    if !cmd.shortcut.is_empty() {
+                                        let mut x_cursor = rect.right() - 8.0;
+                                        for &k in cmd.shortcut.iter().rev() {
+                                            let galley = ui.painter().layout_no_wrap(
+                                                k.to_string(),
+                                                FontId::proportional(FONT_KEYCAP),
+                                                t.text,
+                                            );
+                                            let pill_w = galley.size().x + 12.0;
+                                            let pill_h = 20.0;
+                                            let pill_rect = egui::Rect::from_min_size(
+                                                egui::pos2(
+                                                    x_cursor - pill_w,
+                                                    rect.center().y - pill_h * 0.5,
+                                                ),
+                                                egui::vec2(pill_w, pill_h),
+                                            );
+                                            ui.painter().rect_filled(
+                                                pill_rect,
+                                                CornerRadius::same(RADIUS_KEYCAP),
+                                                t.btn_bg,
+                                            );
+                                            ui.painter().rect_stroke(
+                                                pill_rect,
+                                                CornerRadius::same(RADIUS_KEYCAP),
+                                                Stroke::new(BORDER_WIDTH, t.border),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ui.painter().galley(
+                                                egui::pos2(
+                                                    pill_rect.center().x - galley.size().x * 0.5,
+                                                    pill_rect.center().y - galley.size().y * 0.5,
+                                                ),
+                                                galley,
+                                                t.text,
+                                            );
+                                            x_cursor -= pill_w + 4.0;
+                                        }
+                                    }
+
+                                    if resp.clicked() {
+                                        executed = Some((cmd.id, cmd.action));
                                     }
                                 }
-
-                                if resp.clicked() {
-                                    executed = Some((cmd.id, cmd.action));
-                                }
                             }
-                        }
-                    });
-            });
+                        });
+                });
         });
 
     if let Some((id, act)) = executed {

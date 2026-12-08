@@ -348,10 +348,22 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
             let shapes = generate_element_shapes(el);
             let arrowhead_count = shapes
                 .iter()
-                .filter(|item| matches!(item, GeneratedShapeItem::Rough { is_arrowhead: true, .. }))
+                .filter(|item| {
+                    matches!(
+                        item,
+                        GeneratedShapeItem::Rough {
+                            is_arrowhead: true,
+                            ..
+                        }
+                    )
+                })
                 .count();
             if el.is_arrow() {
-                assert_eq!(arrowhead_count, 1, "{}: arrow must emit end > arrowhead", el.id);
+                assert_eq!(
+                    arrowhead_count, 1,
+                    "{}: arrow must emit end > arrowhead",
+                    el.id
+                );
             } else {
                 assert_eq!(arrowhead_count, 0, "{}: line must have plain ends", el.id);
             }
@@ -367,7 +379,12 @@ fn matches_ts_phase2_linear_and_freedraw_golden() {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(path_items.len(), 1, "{}: single shaft stroke drawable", el.id);
+            assert_eq!(
+                path_items.len(),
+                1,
+                "{}: single shaft stroke drawable",
+                el.id
+            );
             if !el.is_elbow_arrow() {
                 let ops = &path_items[0]
                     .sets

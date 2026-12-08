@@ -222,7 +222,8 @@ pub fn get_elements_corners(
             if !omit_center {
                 result.push([cx, cy]);
             }
-        } else if (element.kind == "diamond" || element.kind == "ellipse") && !bounding_box_corners {
+        } else if (element.kind == "diamond" || element.kind == "ellipse") && !bounding_box_corners
+        {
             result.push(point_rotate_rads(
                 [x1, y1 + half_h],
                 [cx, cy],
