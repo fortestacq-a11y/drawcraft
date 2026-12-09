@@ -7,7 +7,7 @@ use crate::bounds::get_common_bounds;
 use crate::elbow::update_elbow_arrow_route;
 use crate::element::{BoundElement, Element};
 use crate::groups::get_selected_group_for_element;
-use crate::io::{restore_element, BinaryFileData};
+use crate::io::{restore_element, BinaryFileData, MAX_SCENE_ELEMENTS, MAX_SCENE_JSON_BYTES};
 use crate::snapping::get_grid_point;
 use crate::text::{get_bound_text_element, get_container_element};
 
@@ -368,7 +368,13 @@ pub fn build_clipboard_json(
 }
 
 pub fn parse_clipboard_json(raw: &str) -> Option<ClipboardData> {
+    if raw.len() > MAX_SCENE_JSON_BYTES {
+        return None;
+    }
     let mut data: ClipboardData = serde_json::from_str(raw.trim()).ok()?;
+    if data.elements.len() > MAX_SCENE_ELEMENTS {
+        return None;
+    }
     if data.kind != CLIPBOARD_TYPE
         && data.kind != LEGACY_CLIPBOARD_TYPE
         && !data.elements.is_empty()
@@ -419,4 +425,22 @@ pub fn translate_elements(
         }
     }
     update_bound_elements(elements, target_ids, nonce_gen, now_ms);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_clipboard_json_rejects_oversized_bytes_and_element_counts() {
+        let mut oversized_bytes = " ".repeat(MAX_SCENE_JSON_BYTES);
+        oversized_bytes.push_str(r#"{"type":"excalidraw/clipboard","elements":[{"id":"a"}]}"#);
+        assert!(parse_clipboard_json(&oversized_bytes).is_none());
+
+        let too_many = std::iter::repeat_n(r#"{"id":"x"}"#, MAX_SCENE_ELEMENTS + 1)
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = format!(r#"{{"type":"excalidraw/clipboard","elements":[{too_many}]}}"#);
+        assert!(parse_clipboard_json(&json).is_none());
+    }
 }
