@@ -3284,6 +3284,79 @@ fn build_native_options(renderer: eframe::Renderer) -> eframe::NativeOptions {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum GuiLaunchAction {
+    Help,
+    Version,
+    Run {
+        control_port: Option<u16>,
+        read_roots: Vec<String>,
+        write_roots: Vec<String>,
+        initial_file: Option<PathBuf>,
+    },
+}
+
+fn parse_gui_launch_args(args: &[String]) -> Result<GuiLaunchAction, String> {
+    let mut control_port: Option<u16> = None;
+    let mut read_roots: Vec<String> = Vec::new();
+    let mut write_roots: Vec<String> = Vec::new();
+    let mut initial_file: Option<PathBuf> = None;
+    let mut i = 1usize;
+    while i < args.len() {
+        let Some(a) = args.get(i).map(String::as_str) else {
+            break;
+        };
+        if let Some(val) = a.strip_prefix("--control=") {
+            control_port = Some(
+                val.parse::<u16>()
+                    .map_err(|_| format!("error: invalid --control port `{val}`"))?,
+            );
+        } else if a == "--control" {
+            i += 1;
+            let val = args
+                .get(i)
+                .ok_or_else(|| "error: --control requires a PORT".to_string())?;
+            control_port = Some(
+                val.parse::<u16>()
+                    .map_err(|_| format!("error: invalid --control port `{val}`"))?,
+            );
+        } else if let Some(dir) = a.strip_prefix("--automation-read-root=") {
+            read_roots.push(dir.to_string());
+        } else if a == "--automation-read-root" {
+            i += 1;
+            let dir = args
+                .get(i)
+                .ok_or_else(|| "error: --automation-read-root requires DIR".to_string())?;
+            read_roots.push(dir.clone());
+        } else if let Some(dir) = a.strip_prefix("--automation-write-root=") {
+            write_roots.push(dir.to_string());
+        } else if a == "--automation-write-root" {
+            i += 1;
+            let dir = args
+                .get(i)
+                .ok_or_else(|| "error: --automation-write-root requires DIR".to_string())?;
+            write_roots.push(dir.clone());
+        } else if a == "--help" || a == "-h" {
+            return Ok(GuiLaunchAction::Help);
+        } else if a == "--version" || a == "-V" {
+            return Ok(GuiLaunchAction::Version);
+        } else if a.starts_with('-') {
+            return Err(format!("error: unknown option `{a}`"));
+        } else if initial_file.is_none() {
+            initial_file = Some(PathBuf::from(a));
+        } else {
+            return Err(format!("error: unexpected argument `{a}`"));
+        }
+        i += 1;
+    }
+    Ok(GuiLaunchAction::Run {
+        control_port,
+        read_roots,
+        write_roots,
+        initial_file,
+    })
+}
+
 fn main() -> eframe::Result<()> {
     env_logger::init();
     let state_dir = crash::default_state_dir();
@@ -3311,47 +3384,8 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    let mut control_port: Option<u16> = None;
-    let mut read_roots: Vec<String> = Vec::new();
-    let mut write_roots: Vec<String> = Vec::new();
-    let mut initial_file: Option<PathBuf> = None;
-    let mut i = 1usize;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if let Some(val) = a.strip_prefix("--control=") {
-            control_port = Some(val.parse::<u16>().unwrap_or_else(|_| {
-                eprintln!("error: invalid --control port `{val}`");
-                std::process::exit(2);
-            }));
-        } else if a == "--control" {
-            i += 1;
-            let val = args.get(i).unwrap_or_else(|| {
-                eprintln!("error: --control requires a PORT");
-                std::process::exit(2);
-            });
-            control_port = Some(val.parse::<u16>().unwrap_or_else(|_| {
-                eprintln!("error: invalid --control port `{val}`");
-                std::process::exit(2);
-            }));
-        } else if let Some(dir) = a.strip_prefix("--automation-read-root=") {
-            read_roots.push(dir.to_string());
-        } else if a == "--automation-read-root" {
-            i += 1;
-            let dir = args.get(i).unwrap_or_else(|| {
-                eprintln!("error: --automation-read-root requires DIR");
-                std::process::exit(2);
-            });
-            read_roots.push(dir.clone());
-        } else if let Some(dir) = a.strip_prefix("--automation-write-root=") {
-            write_roots.push(dir.to_string());
-        } else if a == "--automation-write-root" {
-            i += 1;
-            let dir = args.get(i).unwrap_or_else(|| {
-                eprintln!("error: --automation-write-root requires DIR");
-                std::process::exit(2);
-            });
-            write_roots.push(dir.clone());
-        } else if a == "--help" || a == "-h" {
+    let (control_port, read_roots, write_roots, initial_file) = match parse_gui_launch_args(&args) {
+        Ok(GuiLaunchAction::Help) => {
             println!("DrawCraft v{}", env!("CARGO_PKG_VERSION"));
             println!("Usage: drawcraft [OPTIONS] [FILE.drawcraft|.excalidraw]");
             println!(
@@ -3364,17 +3398,22 @@ fn main() -> eframe::Result<()> {
             println!("  --automation-write-root <DIR>");
             println!("  --version, -V");
             return Ok(());
-        } else if a == "--version" || a == "-V" {
+        }
+        Ok(GuiLaunchAction::Version) => {
             println!("drawcraft {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
-        } else if a.starts_with("--") {
-            eprintln!("error: unknown option `{a}`");
-            std::process::exit(2);
-        } else if initial_file.is_none() {
-            initial_file = Some(PathBuf::from(a));
         }
-        i += 1;
-    }
+        Ok(GuiLaunchAction::Run {
+            control_port,
+            read_roots,
+            write_roots,
+            initial_file,
+        }) => (control_port, read_roots, write_roots, initial_file),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
 
     let roots = if read_roots.is_empty() && write_roots.is_empty() {
         None
@@ -3727,5 +3766,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn gui_launch_args_rejects_extra_positional_argument() {
+        let args = vec![
+            "drawcraft".to_string(),
+            "first.drawcraft".to_string(),
+            "second.drawcraft".to_string(),
+        ];
+        let err = parse_gui_launch_args(&args).unwrap_err();
+        assert!(err.contains("unexpected argument"), "{err}");
     }
 }
