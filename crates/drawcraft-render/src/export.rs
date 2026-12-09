@@ -461,16 +461,65 @@ fn color_hex_for_svg(hex: &str, dark_mode: bool) -> Option<String> {
     Some(color_to_hex(apply_dark_mode_filter(c, dark_mode)))
 }
 
+fn sanitize_svg_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            let _ = write!(out, "_x{:x}_", ch as u32);
+        }
+    }
+    if out.is_empty() {
+        "_".to_string()
+    } else {
+        out
+    }
+}
+
+fn is_safe_svg_image_data_url(url: &str) -> bool {
+    let Some((prefix, payload)) = url.split_once(',') else {
+        return false;
+    };
+    let normalized_prefix = prefix.to_ascii_lowercase();
+    let allowed = matches!(
+        normalized_prefix.as_str(),
+        "data:image/png;base64"
+            | "data:image/jpeg;base64"
+            | "data:image/jpg;base64"
+            | "data:image/webp;base64"
+            | "data:image/gif;base64"
+            | "data:image/bmp;base64"
+    );
+    allowed
+        && !payload.is_empty()
+        && payload.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'+' | b'/' | b'=' | b' ' | b'\n' | b'\r' | b'\t')
+        })
+}
+
 /// Exports the scene to standards-compliant DrawCraft SVG with bundled WOFF2 font declarations,
 /// arrow label masks, embedded image symbols, dark-mode filtering, and optional embedded scene JSON.
 pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String, String> {
-    let scale = cfg.export_scale.max(0.25);
+    let scale = if cfg.export_scale.is_finite() {
+        cfg.export_scale.clamp(MIN_EXPORT_SCALE, MAX_EXPORT_SCALE)
+    } else {
+        1.0
+    };
     let export_scene = prepare_export_scene_with_frame_labels(scene, cfg.export_with_dark_mode);
     let (min_x, min_y, logical_w, logical_h, padding) = export_bounds_and_size(&export_scene, cfg);
     let offset_x = -min_x + padding;
     let offset_y = -min_y + padding;
     let export_w = logical_w * scale;
     let export_h = logical_h * scale;
+    if !logical_w.is_finite()
+        || !logical_h.is_finite()
+        || !export_w.is_finite()
+        || !export_h.is_finite()
+    {
+        return Err("Export bounds are non-finite".to_string());
+    }
 
     let canvas_bg_hex = if is_transparent(&export_scene.view_background_color) {
         COLOR_WHITE
@@ -540,7 +589,7 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
                     .iter()
                     .find(|f| !f.is_deleted && &f.id == fid && f.is_frame_like())
                 {
-                    let cid = format!("frame-clip-{}", xml_escape(&frame.id));
+                    let cid = format!("frame-clip-{}", sanitize_svg_id(&frame.id));
                     if emitted_frame_clips.insert(frame.id.clone()) {
                         let _ = writeln!(
                             defs_body,
@@ -570,7 +619,7 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
             &mut defs_body,
             &mut body,
             &mut emitted_symbols,
-        );
+        )?;
         if let Some(bt) = get_bound_text_element(el, &export_scene.elements) {
             render_element_to_svg(
                 bt,
@@ -582,7 +631,7 @@ pub fn export_to_svg_string(scene: &Scene, cfg: &ExportConfig) -> Result<String,
                 &mut defs_body,
                 &mut body,
                 &mut emitted_symbols,
-            );
+            )?;
         }
         if clip_id_to_wrap.is_some() {
             body.push_str("  </g>\n");
@@ -626,10 +675,10 @@ fn render_element_to_svg(
     defs_body: &mut String,
     body: &mut String,
     emitted_symbols: &mut BTreeSet<String>,
-) {
+) -> Result<(), String> {
     let alpha = (el.opacity as f64 / 100.0).clamp(0.0, 1.0);
     if alpha <= 0.0 {
-        return;
+        return Ok(());
     }
 
     let (eff_x, eff_y, eff_angle) = if el.is_text() {
@@ -715,13 +764,18 @@ fn render_element_to_svg(
             fmt_num(FRAME_STROKE_WIDTH),
             opacity_attr
         );
-        return;
+        return Ok(());
     }
 
     if el.is_image() {
         if let Some(fid) = &el.file_id {
             if let Some(fdata) = scene.files.get(fid) {
-                let sym_id = format!("image-{}", xml_escape(fid));
+                if !is_safe_svg_image_data_url(&fdata.data_url) {
+                    return Err(format!(
+                        "Unsupported or unsafe image data URL for file `{fid}`"
+                    ));
+                }
+                let sym_id = format!("image-{}", sanitize_svg_id(fid));
                 if emitted_symbols.insert(fid.clone()) {
                     let _ = writeln!(
                         defs_body,
@@ -732,7 +786,7 @@ fn render_element_to_svg(
                 let clip_attr = if let Some(r) =
                     el.corner_radius(el.width.min(el.height)).checked_pos()
                 {
-                    let clip_id = format!("image-clip-{}", xml_escape(&el.id));
+                    let clip_id = format!("image-clip-{}", sanitize_svg_id(&el.id));
                     let _ = writeln!(
                         defs_body,
                         "    <clipPath id=\"{clip_id}\"><rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" rx=\"{}\" ry=\"{}\"/></clipPath>",
@@ -771,7 +825,7 @@ fn render_element_to_svg(
                 );
             }
         }
-        return;
+        return Ok(());
     }
 
     let stroke_hex = color_hex_for_svg(&el.stroke_color, dark_mode);
@@ -809,7 +863,7 @@ fn render_element_to_svg(
             );
         }
         body.push_str("  </g>\n");
-        return;
+        return Ok(());
     }
 
     let mask_attr = if el.is_arrow() {
@@ -822,7 +876,7 @@ fn render_element_to_svg(
             let mh = label.height + pad * 2.0;
             let total_w = (el.width + 200.0).max(mw + 200.0);
             let total_h = (el.height + 200.0).max(mh + 200.0);
-            let mask_id = format!("mask-{}", xml_escape(&el.id));
+            let mask_id = format!("mask-{}", sanitize_svg_id(&el.id));
             let _ = writeln!(
                 defs_body,
                 "    <mask id=\"{mask_id}\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{}\" height=\"{}\"><rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"#fff\"/><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#000\"/></mask>",
@@ -954,6 +1008,7 @@ fn render_element_to_svg(
         }
     }
     body.push_str("  </g>\n");
+    Ok(())
 }
 
 trait CheckedPos {
@@ -967,5 +1022,83 @@ impl CheckedPos for f64 {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drawcraft_core::{BinaryFileData, Element, Roundness, RoundnessType};
+    use std::collections::HashMap;
+
+    #[test]
+    fn svg_export_rejects_non_raster_data_url_and_sanitizes_scale_and_ids() {
+        let mut scene = Scene::default();
+        let bad_img = Element {
+            id: "img-bad".to_string(),
+            kind: "image".to_string(),
+            width: 40.0,
+            height: 40.0,
+            file_id: Some("file-evil".to_string()),
+            ..Default::default()
+        };
+        scene.elements.push(bad_img);
+
+        let mut files = HashMap::new();
+        files.insert(
+            "file-evil".to_string(),
+            BinaryFileData {
+                id: "file-evil".to_string(),
+                mime_type: "image/png".to_string(),
+                data_url: "https://attacker.example/track?leak=1".to_string(),
+                created: 0,
+                last_retrieved: None,
+            },
+        );
+        scene.files = files;
+
+        let cfg = ExportConfig::from_scene(&scene);
+        let res = export_to_svg_string(&scene, &cfg);
+        assert!(
+            res.is_err(),
+            "external image URL must be rejected: {:?}",
+            res.as_ref().map(|s| &s[..s.len().min(200)])
+        );
+
+        // Non-finite scale and CSS-breaking element IDs must also be safe.
+        let mut scene2 = Scene::default();
+        let frame = Element {
+            id: "f)on(click".to_string(),
+            kind: "frame".to_string(),
+            width: 100.0,
+            height: 100.0,
+            ..Default::default()
+        };
+        let rect = Element {
+            id: "r)bad".to_string(),
+            kind: "rectangle".to_string(),
+            x: 10.0,
+            y: 10.0,
+            width: 20.0,
+            height: 20.0,
+            frame_id: Some(frame.id.clone()),
+            roundness: Some(Roundness {
+                kind: RoundnessType::AdaptiveRadius,
+                value: None,
+            }),
+            ..Default::default()
+        };
+        scene2.elements.push(frame);
+        scene2.elements.push(rect);
+
+        let mut bad_scale_cfg = ExportConfig::from_scene(&scene2);
+        bad_scale_cfg.export_scale = f64::INFINITY;
+        let svg = export_to_svg_string(&scene2, &bad_scale_cfg).expect("finite fallback scale");
+        assert!(!svg.contains("width=\"inf\""), "SVG width must be finite");
+        assert!(!svg.contains("height=\"inf\""), "SVG height must be finite");
+        assert!(
+            !svg.contains("frame-clip-f)"),
+            "frame clip ID must sanitize CSS delimiter chars: {svg}"
+        );
     }
 }
