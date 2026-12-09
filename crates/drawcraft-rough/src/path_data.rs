@@ -167,21 +167,21 @@ pub fn absolutize(segments: &[Segment]) -> Vec<Segment> {
     let mut suby = 0.0;
     let mut out = Vec::with_capacity(segments.len());
     for seg in segments {
-        let d = &seg.data;
-        match seg.key {
-            'M' => {
+        let d = seg.data.as_slice();
+        match (seg.key, d) {
+            ('M', &[x, y, ..]) => {
                 out.push(Segment {
                     key: 'M',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
-                cy = d[1];
+                cx = x;
+                cy = y;
                 subx = cx;
                 suby = cy;
             }
-            'm' => {
-                cx += d[0];
-                cy += d[1];
+            ('m', &[dx, dy, ..]) => {
+                cx += dx;
+                cy += dy;
                 out.push(Segment {
                     key: 'M',
                     data: vec![cx, cy],
@@ -189,146 +189,152 @@ pub fn absolutize(segments: &[Segment]) -> Vec<Segment> {
                 subx = cx;
                 suby = cy;
             }
-            'L' => {
+            ('L', &[x, y, ..]) => {
                 out.push(Segment {
                     key: 'L',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
-                cy = d[1];
+                cx = x;
+                cy = y;
             }
-            'l' => {
-                cx += d[0];
-                cy += d[1];
+            ('l', &[dx, dy, ..]) => {
+                cx += dx;
+                cy += dy;
                 out.push(Segment {
                     key: 'L',
                     data: vec![cx, cy],
                 });
             }
-            'C' => {
+            ('C', &[_, _, _, _, x, y, ..]) => {
                 out.push(Segment {
                     key: 'C',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[4];
-                cy = d[5];
+                cx = x;
+                cy = y;
             }
-            'c' => {
+            ('c', d) if d.len() >= 6 => {
                 let newdata: Vec<f64> = d
                     .iter()
                     .enumerate()
                     .map(|(i, v)| if i % 2 == 1 { v + cy } else { v + cx })
                     .collect();
-                cx = newdata[4];
-                cy = newdata[5];
+                if let [_, _, _, _, nx, ny, ..] = newdata.as_slice() {
+                    cx = *nx;
+                    cy = *ny;
+                }
                 out.push(Segment {
                     key: 'C',
                     data: newdata,
                 });
             }
-            'Q' => {
+            ('Q', &[_, _, x, y, ..]) => {
                 out.push(Segment {
                     key: 'Q',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[2];
-                cy = d[3];
+                cx = x;
+                cy = y;
             }
-            'q' => {
+            ('q', d) if d.len() >= 4 => {
                 let newdata: Vec<f64> = d
                     .iter()
                     .enumerate()
                     .map(|(i, v)| if i % 2 == 1 { v + cy } else { v + cx })
                     .collect();
-                cx = newdata[2];
-                cy = newdata[3];
+                if let [_, _, nx, ny, ..] = newdata.as_slice() {
+                    cx = *nx;
+                    cy = *ny;
+                }
                 out.push(Segment {
                     key: 'Q',
                     data: newdata,
                 });
             }
-            'A' => {
+            ('A', &[_, _, _, _, _, x, y, ..]) => {
                 out.push(Segment {
                     key: 'A',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[5];
-                cy = d[6];
+                cx = x;
+                cy = y;
             }
-            'a' => {
-                cx += d[5];
-                cy += d[6];
+            ('a', &[rx, ry, rot, large, sweep, dx, dy, ..]) => {
+                cx += dx;
+                cy += dy;
                 out.push(Segment {
                     key: 'A',
-                    data: vec![d[0], d[1], d[2], d[3], d[4], cx, cy],
+                    data: vec![rx, ry, rot, large, sweep, cx, cy],
                 });
             }
-            'H' => {
+            ('H', &[x, ..]) => {
                 out.push(Segment {
                     key: 'H',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
+                cx = x;
             }
-            'h' => {
-                cx += d[0];
+            ('h', &[dx, ..]) => {
+                cx += dx;
                 out.push(Segment {
                     key: 'H',
                     data: vec![cx],
                 });
             }
-            'V' => {
+            ('V', &[y, ..]) => {
                 out.push(Segment {
                     key: 'V',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cy = d[0];
+                cy = y;
             }
-            'v' => {
-                cy += d[0];
+            ('v', &[dy, ..]) => {
+                cy += dy;
                 out.push(Segment {
                     key: 'V',
                     data: vec![cy],
                 });
             }
-            'S' => {
+            ('S', &[_, _, x, y, ..]) => {
                 out.push(Segment {
                     key: 'S',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[2];
-                cy = d[3];
+                cx = x;
+                cy = y;
             }
-            's' => {
+            ('s', d) if d.len() >= 4 => {
                 let newdata: Vec<f64> = d
                     .iter()
                     .enumerate()
                     .map(|(i, v)| if i % 2 == 1 { v + cy } else { v + cx })
                     .collect();
-                cx = newdata[2];
-                cy = newdata[3];
+                if let [_, _, nx, ny, ..] = newdata.as_slice() {
+                    cx = *nx;
+                    cy = *ny;
+                }
                 out.push(Segment {
                     key: 'S',
                     data: newdata,
                 });
             }
-            'T' => {
+            ('T', &[x, y, ..]) => {
                 out.push(Segment {
                     key: 'T',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
-                cy = d[1];
+                cx = x;
+                cy = y;
             }
-            't' => {
-                cx += d[0];
-                cy += d[1];
+            ('t', &[dx, dy, ..]) => {
+                cx += dx;
+                cy += dy;
                 out.push(Segment {
                     key: 'T',
                     data: vec![cx, cy],
                 });
             }
-            'Z' | 'z' => {
+            ('Z' | 'z', _) => {
                 out.push(Segment {
                     key: 'Z',
                     data: Vec::new(),
@@ -353,51 +359,52 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
     let mut lcx = 0.0;
     let mut lcy = 0.0;
     for seg in segments {
-        let d = &seg.data;
-        match seg.key {
-            'M' => {
+        let d = seg.data.as_slice();
+        let mut applied = true;
+        match (seg.key, d) {
+            ('M', &[x, y, ..]) => {
                 out.push(Segment {
                     key: 'M',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
-                cy = d[1];
+                cx = x;
+                cy = y;
                 subx = cx;
                 suby = cy;
             }
-            'C' => {
+            ('C', &[_, _, lx, ly, x, y, ..]) => {
                 out.push(Segment {
                     key: 'C',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[4];
-                cy = d[5];
-                lcx = d[2];
-                lcy = d[3];
+                cx = x;
+                cy = y;
+                lcx = lx;
+                lcy = ly;
             }
-            'L' => {
+            ('L', &[x, y, ..]) => {
                 out.push(Segment {
                     key: 'L',
-                    data: d.clone(),
+                    data: d.to_vec(),
                 });
-                cx = d[0];
-                cy = d[1];
+                cx = x;
+                cy = y;
             }
-            'H' => {
-                cx = d[0];
-                out.push(Segment {
-                    key: 'L',
-                    data: vec![cx, cy],
-                });
-            }
-            'V' => {
-                cy = d[0];
+            ('H', &[x, ..]) => {
+                cx = x;
                 out.push(Segment {
                     key: 'L',
                     data: vec![cx, cy],
                 });
             }
-            'S' => {
+            ('V', &[y, ..]) => {
+                cy = y;
+                out.push(Segment {
+                    key: 'L',
+                    data: vec![cx, cy],
+                });
+            }
+            ('S', &[x2, y2, x, y, ..]) => {
                 let (cx1, cy1) = if last_type == 'C' || last_type == 'S' {
                     (cx + (cx - lcx), cy + (cy - lcy))
                 } else {
@@ -405,15 +412,14 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
                 };
                 out.push(Segment {
                     key: 'C',
-                    data: vec![cx1, cy1, d[0], d[1], d[2], d[3]],
+                    data: vec![cx1, cy1, x2, y2, x, y],
                 });
-                lcx = d[0];
-                lcy = d[1];
-                cx = d[2];
-                cy = d[3];
+                lcx = x2;
+                lcy = y2;
+                cx = x;
+                cy = y;
             }
-            'T' => {
-                let (x, y) = (d[0], d[1]);
+            ('T', &[x, y, ..]) => {
                 let (x1, y1) = if last_type == 'Q' || last_type == 'T' {
                     (cx + (cx - lcx), cy + (cy - lcy))
                 } else {
@@ -432,8 +438,7 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
                 cx = x;
                 cy = y;
             }
-            'Q' => {
-                let (x1, y1, x, y) = (d[0], d[1], d[2], d[3]);
+            ('Q', &[x1, y1, x, y, ..]) => {
                 let cx1 = cx + 2.0 * (x1 - cx) / 3.0;
                 let cy1 = cy + 2.0 * (y1 - cy) / 3.0;
                 let cx2 = x + 2.0 * (x1 - x) / 3.0;
@@ -447,14 +452,11 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
                 cx = x;
                 cy = y;
             }
-            'A' => {
-                let r1 = d[0].abs();
-                let r2 = d[1].abs();
-                let angle = d[2];
-                let large_arc = d[3] != 0.0;
-                let sweep = d[4] != 0.0;
-                let x = d[5];
-                let y = d[6];
+            ('A', &[raw_r1, raw_r2, angle, large_val, sweep_val, x, y, ..]) => {
+                let r1 = raw_r1.abs();
+                let r2 = raw_r2.abs();
+                let large_arc = large_val != 0.0;
+                let sweep = sweep_val != 0.0;
                 if r1 == 0.0 || r2 == 0.0 {
                     out.push(Segment {
                         key: 'C',
@@ -475,7 +477,7 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
                     cy = y;
                 }
             }
-            'Z' => {
+            ('Z', _) => {
                 out.push(Segment {
                     key: 'Z',
                     data: Vec::new(),
@@ -483,9 +485,13 @@ pub fn normalize(segments: &[Segment]) -> Vec<Segment> {
                 cx = subx;
                 cy = suby;
             }
-            _ => {}
+            _ => {
+                applied = false;
+            }
         }
-        last_type = seg.key;
+        if applied {
+            last_type = seg.key;
+        }
     }
     out
 }
@@ -624,5 +630,50 @@ fn arc_to_cubic_curves(
             curves.push([r1.0, r1.1, r2.0, r2.1, r3.0, r3.1]);
         }
         curves
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolutize_and_normalize_ignore_truncated_segments_without_panicking() {
+        let malformed = vec![
+            Segment {
+                key: 'M',
+                data: vec![10.0],
+            },
+            Segment {
+                key: 'C',
+                data: vec![1.0, 2.0],
+            },
+            Segment {
+                key: 'A',
+                data: vec![5.0, 5.0, 0.0],
+            },
+            Segment {
+                key: 'S',
+                data: vec![],
+            },
+            Segment {
+                key: 'Q',
+                data: vec![1.0],
+            },
+            Segment {
+                key: 'T',
+                data: vec![],
+            },
+            Segment {
+                key: 'H',
+                data: vec![],
+            },
+            Segment {
+                key: 'V',
+                data: vec![],
+            },
+        ];
+        assert!(absolutize(&malformed).is_empty());
+        assert!(normalize(&malformed).is_empty());
     }
 }

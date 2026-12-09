@@ -163,8 +163,8 @@ fn create_element(session: &mut Session, p: &Value) -> Result<Value, String> {
                 let h = num(p, "height").unwrap_or(0.0);
                 vec![[0.0, 0.0], [w, h]]
             };
-            if pts.len() < 2 && kind != "freedraw" {
-                return Err("element.create: linear element requires at least 2 points".into());
+            if pts.is_empty() || (pts.len() < 2 && kind != "freedraw") {
+                return Err("element.create: linear/freedraw element requires points".into());
             }
             let (mut max_x, mut max_y) = (0.0_f64, 0.0_f64);
             let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
@@ -632,5 +632,15 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.contains("mimeType"), "{err}");
+    }
+
+    #[test]
+    fn freedraw_empty_points_is_rejected_and_does_not_create_infinity_coords() {
+        let mut s = Session::new();
+        let err = s
+            .execute("element.create", &json!({"type": "freedraw", "points": []}))
+            .unwrap_err();
+        assert!(err.contains("points"), "{err}");
+        assert_eq!(s.ctrl.scene.elements.len(), 0);
     }
 }

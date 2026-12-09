@@ -165,12 +165,34 @@ pub fn simplify_convex_polygon(polygon: &[Point], angle_threshold: f64) -> Vec<P
     }
 }
 
-fn normalize_turn(mut angle: f64) -> f64 {
-    while angle > PI {
-        angle -= 2.0 * PI;
+fn normalize_turn(angle: f64) -> f64 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += 2.0 * PI;
+    if (-PI..=PI).contains(&angle) {
+        return angle;
     }
-    angle
+    (angle + PI).rem_euclid(2.0 * PI) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn normalize_turn_handles_large_or_non_finite_angles() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let a = normalize_turn(1e18);
+            let b = normalize_turn(f64::INFINITY);
+            let _ = tx.send((a, b));
+        });
+        let (a, b) = rx
+            .recv_timeout(Duration::from_millis(250))
+            .expect("normalize_turn hung on huge/infinite angle");
+        assert!(a.is_finite() && (-PI..=PI).contains(&a));
+        assert!(b.is_finite());
+    }
 }
