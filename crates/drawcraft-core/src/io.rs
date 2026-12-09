@@ -312,9 +312,10 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
         .and_then(|v| v.as_i64())
         .unwrap_or(DEFAULT_GRID_STEP);
 
-    let files: HashMap<String, BinaryFileData> = files_val
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let files: HashMap<String, BinaryFileData> = match files_val {
+        None | Some(serde_json::Value::Null) => HashMap::new(),
+        Some(v) => serde_json::from_value(v)?,
+    };
 
     Ok(LoadedScene {
         elements,
@@ -403,5 +404,12 @@ mod tests {
         assert!(restored.height <= MAX_ELEMENT_EXTENT);
         assert!(restored.x.abs() <= MAX_ELEMENT_COORD);
         assert!(restored.y.abs() <= MAX_ELEMENT_COORD);
+
+        let bad_files =
+            r#"{"type":"drawcraft","version":2,"elements":[],"files":{"f1":"corrupt"}}"#;
+        assert!(
+            parse_scene(bad_files).is_err(),
+            "malformed files object must fail instead of silently discarding images"
+        );
     }
 }

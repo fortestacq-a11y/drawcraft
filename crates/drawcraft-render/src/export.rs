@@ -8,11 +8,12 @@ use drawcraft_core::{
     generate_element_shapes, get_bound_text_element, get_bound_text_position_on_arrow,
     get_common_bounds, get_container_element, get_element_absolute_coords, get_frame_like_title,
     get_line_height, get_line_height_in_px, get_vertical_offset, is_frame_clippable,
-    is_path_a_loop, is_transparent, normalize_text, serialize_scene, truncate_frame_title, Camera,
-    Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem, Scene, StrokeStyle,
-    BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILY_HELVETICA,
-    FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE, FRAME_NAME_LINE_HEIGHT,
-    FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_COLOR, FRAME_STROKE_WIDTH,
+    is_path_a_loop, is_transparent, normalize_text, truncate_frame_title, try_serialize_scene,
+    Camera, Element, FillColorRole, FontRegistry, FreehandOp, GeneratedShapeItem, Scene,
+    StrokeStyle, BOUND_TEXT_PADDING, COLOR_WHITE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    FONT_FAMILY_HELVETICA, FRAME_NAME_COLOR_DARK, FRAME_NAME_COLOR_LIGHT, FRAME_NAME_FONT_SIZE,
+    FRAME_NAME_LINE_HEIGHT, FRAME_NAME_OFFSET_Y, FRAME_RADIUS, FRAME_STROKE_COLOR,
+    FRAME_STROKE_WIDTH,
 };
 use drawcraft_rough::{Op, OpSetKind};
 use flate2::read::ZlibDecoder;
@@ -90,7 +91,8 @@ fn serialize_json_bstring_ascii(raw_bytes: &[u8]) -> String {
 pub fn encode_scene_metadata(scene: &Scene) -> Result<String, String> {
     let mut export_scene = scene.clone();
     export_scene.dark_mode = false;
-    let json = serialize_scene(&export_scene);
+    let json =
+        try_serialize_scene(&export_scene).map_err(|e| format!("scene serialize failed: {e}"))?;
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder
         .write_all(json.as_bytes())
