@@ -61,10 +61,8 @@ pub(crate) struct DrawCraftDesktopApp {
     text_cursor_id: Option<String>,
     text_cursor_pos: usize,
     initialized_viewport: bool,
-    /// Frames to wait before loading the initial scene/file. The window
-    /// paints its chrome instantly; the (heavier) scene parse + first full
-    /// render happen a couple of frames later, so startup never blocks
-    /// the first paint and no busy/loading indication lingers afterwards.
+    /// Optional 1-frame deferral when opening an external file from CLI arguments.
+    /// Default sample-scene launch uses `0` so the initial scene paints on frame 0.
     startup_frames_left: u32,
     last_click_time: Option<f64>,
     last_click_pos: Option<egui::Pos2>,
@@ -103,6 +101,7 @@ impl DrawCraftDesktopApp {
         control_queue: Option<control_server::Queue>,
         control_running: Option<control_server::Running>,
     ) -> Self {
+        let startup_frames_left = u32::from(initial_file.is_some());
         Self {
             ctrl: EditorController::new(),
             renderer: Renderer::new(),
@@ -115,7 +114,7 @@ impl DrawCraftDesktopApp {
             text_cursor_id: None,
             text_cursor_pos: 0,
             initialized_viewport: false,
-            startup_frames_left: 2,
+            startup_frames_left,
             last_click_time: None,
             last_click_pos: None,
             show_export_dialog: false,
@@ -3727,5 +3726,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn first_frame_initializes_sample_scene_and_disables_unimplemented_startup_notify() {
+        let mut app = DrawCraftDesktopApp::new(None, None, None);
+        app.load_initial_if_needed(1280.0, 800.0);
+        assert!(
+            app.initialized_viewport,
+            "default launch must load the sample scene on the very first frame"
+        );
+        assert!(!app.ctrl.scene.elements.is_empty());
+
+        let desktop = include_str!("../../../packaging/drawcraft.desktop");
+        assert!(
+            desktop.contains("StartupNotify=false"),
+            "drawcraft.desktop must set StartupNotify=false until eframe/egui-winit consumes XDG_ACTIVATION_TOKEN"
+        );
     }
 }

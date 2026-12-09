@@ -9,4 +9,6 @@ Categories=Graphics;VectorGraphics;Office;
 Keywords=drawcraft;diagram;whiteboard;sketch;drawing;
 MimeType=application/x-drawcraft;application/vnd.drawcraft+json;
 StartupWMClass=drawcraft
-StartupNotify=true
+# Disabled because eframe/egui-winit 0.31.1 does not consume XDG_ACTIVATION_TOKEN /
+# DESKTOP_STARTUP_ID, which leaves GNOME's launch spinner running ~5-7s after map.
+StartupNotify=false
