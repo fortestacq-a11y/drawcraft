@@ -528,6 +528,18 @@ fn connect_arrow(session: &mut Session, p: &Value) -> Result<Value, String> {
     Ok(json!({ "id": arrow_id, "labelId": label_id }))
 }
 
+fn normalize_image_mime(raw: &str) -> Result<String, String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif" | "image/bmp" => {
+            Ok(lower)
+        }
+        _ => Err(format!(
+            "image.place: unsupported mimeType `{raw}` (allowed: png, jpeg, webp, gif, bmp)"
+        )),
+    }
+}
+
 fn place_image(session: &mut Session, p: &Value) -> Result<Value, String> {
     let (bytes, mime) = if let Some(path) = str_opt(p, "path") {
         let bytes = file_access::read(path)?;
@@ -536,7 +548,7 @@ fn place_image(session: &mut Session, p: &Value) -> Result<Value, String> {
             .and_then(|s| s.to_str())
             .unwrap_or("png")
             .to_ascii_lowercase();
-        let mime = str_opt(p, "mimeType")
+        let raw_mime = str_opt(p, "mimeType")
             .map(str::to_string)
             .unwrap_or_else(|| match ext.as_str() {
                 "jpg" | "jpeg" => "image/jpeg".to_string(),
@@ -545,14 +557,14 @@ fn place_image(session: &mut Session, p: &Value) -> Result<Value, String> {
                 "bmp" => "image/bmp".to_string(),
                 _ => "image/png".to_string(),
             });
-        (bytes, mime)
+        (bytes, normalize_image_mime(&raw_mime)?)
     } else if let Some(b64) = str_opt(p, "data") {
         let raw = b64.split_once(',').map(|(_, b)| b).unwrap_or(b64);
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(raw.trim())
             .map_err(|e| format!("image.place: bad base64: {e}"))?;
-        let mime = str_opt(p, "mimeType").unwrap_or("image/png").to_string();
-        (bytes, mime)
+        let raw_mime = str_opt(p, "mimeType").unwrap_or("image/png");
+        (bytes, normalize_image_mime(raw_mime)?)
     } else {
         return Err("image.place: pass `path` or `data` (base64)".into());
     };
@@ -599,4 +611,26 @@ fn place_image(session: &mut Session, p: &Value) -> Result<Value, String> {
     }
     session.ctrl.scene.bump_static_revision();
     Ok(json!({ "id": id, "fileId": file_id, "width": w, "height": h }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_image_rejects_disallowed_mime_type() {
+        // Minimal valid 1x1 PNG encoded as base64.
+        let one_by_one_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let mut s = Session::new();
+        let err = s
+            .execute(
+                "image.place",
+                &json!({
+                    "data": one_by_one_png_b64,
+                    "mimeType": "image/svg+xml"
+                }),
+            )
+            .unwrap_err();
+        assert!(err.contains("mimeType"), "{err}");
+    }
 }
