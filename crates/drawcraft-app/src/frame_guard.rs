@@ -7,7 +7,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
-use drawcraft_core::serialize_scene;
+use drawcraft_core::try_serialize_scene;
 use eframe::egui::{self, CornerRadius, Margin, Sense, Stroke};
 
 use crate::crash;
@@ -147,7 +147,9 @@ fn write_scene_atomic(scene: &drawcraft_core::Scene, dest: &Path) -> bool {
             return false;
         }
     }
-    let json = serialize_scene(scene);
+    let Ok(json) = try_serialize_scene(scene) else {
+        return false;
+    };
     let tmp = dest.with_extension("drawcraft.tmp");
     if std::fs::write(&tmp, json.as_bytes()).is_err() {
         return false;

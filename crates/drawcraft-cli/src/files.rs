@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use drawcraft_core::{get_common_bounds, serialize_scene};
+use drawcraft_core::{get_common_bounds, try_serialize_scene};
 use drawcraft_engine::batch::{refuse_unknown_step_keys, step_name, BatchStep};
 use drawcraft_engine::{file_access, Session};
 use drawcraft_render::{export_to_png_bytes, export_to_svg_string, ExportConfig};
@@ -180,7 +180,9 @@ pub fn export(file: &str, out: &str, opts: &ExportOpts, io: &mut Io) -> CliResul
         "svg" => export_to_svg_string(&s.ctrl.scene, &cfg)
             .map_err(CliError::Failed)?
             .into_bytes(),
-        "drawcraft" | "excalidraw" => serialize_scene(&s.ctrl.scene).into_bytes(),
+        "drawcraft" | "excalidraw" => try_serialize_scene(&s.ctrl.scene)
+            .map_err(|e| CliError::Failed(format!("serialize failed: {e}")))?
+            .into_bytes(),
         other => return Err(CliError::Usage(format!("unsupported format `{other}`"))),
     };
     file_access::write(out, &bytes).map_err(CliError::Failed)?;

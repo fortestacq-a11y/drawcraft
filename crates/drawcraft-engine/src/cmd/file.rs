@@ -1,7 +1,7 @@
 //! File operations: `file.new`, `file.open`, `file.save`, `file.export`.
 
 use base64::Engine as _;
-use drawcraft_core::serialize_scene;
+use drawcraft_core::try_serialize_scene;
 use drawcraft_render::{export_to_png_bytes, export_to_svg_string, ExportConfig};
 use serde_json::{json, Value};
 
@@ -89,7 +89,9 @@ pub fn export_file(session: &mut Session, p: &Value) -> Result<Value, String> {
     let bytes = match fmt.as_str() {
         "png" => export_to_png_bytes(&session.ctrl.scene, &cfg)?,
         "svg" => export_to_svg_string(&session.ctrl.scene, &cfg)?.into_bytes(),
-        "drawcraft" | "excalidraw" | "json" => serialize_scene(&session.ctrl.scene).into_bytes(),
+        "drawcraft" | "excalidraw" | "json" => try_serialize_scene(&session.ctrl.scene)
+            .map_err(|e| format!("file.export: serialize failed: {e}"))?
+            .into_bytes(),
         other => {
             return Err(format!(
                 "file.export: unsupported format `{other}` (png|svg|drawcraft|excalidraw)"
