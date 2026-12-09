@@ -72,6 +72,7 @@ pub struct ExportedScene<'a> {
     pub files: &'a HashMap<String, BinaryFileData>,
 }
 
+#[derive(Clone, Debug)]
 pub struct LoadedScene {
     pub elements: Vec<Element>,
     pub view_background_color: String,
