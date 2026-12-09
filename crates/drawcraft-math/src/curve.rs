@@ -109,18 +109,32 @@ pub fn curve_closest_parameter(c: Curve, p: Point, tolerance: f64) -> f64 {
             closest_step = step;
         }
     }
+    if !p[0].is_finite()
+        || !p[1].is_finite()
+        || c.iter().any(|pt| !pt[0].is_finite() || !pt[1].is_finite())
+    {
+        return 0.0;
+    }
+    let tol = if tolerance.is_finite() {
+        tolerance.max(1e-9)
+    } else {
+        1e-4
+    };
     let mut m = ((closest_step as isize - 1) as f64 / max_steps as f64).max(0.0);
     let mut n = ((closest_step + 1) as f64 / max_steps as f64).min(1.0);
     let mut k = closest_step as f64 / max_steps as f64;
-    while n - m > tolerance {
+    const MAX_SEARCH_ITERS: usize = 64;
+    let mut iters = 0usize;
+    while n - m > tol && iters < MAX_SEARCH_ITERS {
         k = (n + m) / 2.0;
-        if point_distance(p, bezier_equation(c, k - tolerance))
-            < point_distance(p, bezier_equation(c, k + tolerance))
+        if point_distance(p, bezier_equation(c, k - tol))
+            < point_distance(p, bezier_equation(c, k + tol))
         {
             n = k;
         } else {
             m = k;
         }
+        iters += 1;
     }
     k
 }
@@ -239,4 +253,31 @@ pub fn curve_point_at_length(c: Curve, percent: f64, total_length: Option<f64>) 
         t = (t_min + t_max) / 2.0;
     }
     bezier_equation(c, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point::point_from;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn curve_closest_parameter_terminates_on_zero_tolerance() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let c = curve(
+                point_from(0.0, 0.0),
+                point_from(10.0, 40.0),
+                point_from(90.0, 40.0),
+                point_from(100.0, 0.0),
+            );
+            let t = curve_closest_parameter(c, point_from(50.0, 20.0), 0.0);
+            let _ = tx.send(t);
+        });
+        let t = rx
+            .recv_timeout(Duration::from_millis(250))
+            .expect("curve_closest_parameter hung when tolerance == 0.0");
+        assert!((0.0..=1.0).contains(&t) && t.is_finite());
+    }
 }
