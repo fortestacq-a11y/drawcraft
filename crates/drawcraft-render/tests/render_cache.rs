@@ -548,3 +548,57 @@ fn cpu_oracle_render_is_byte_deterministic_and_bounds_safe() {
     });
     assert!(export_to_png_bytes(&huge_scene, &cfg).is_err());
 }
+
+#[test]
+fn composite_revision_skips_redundant_recomposite_and_invalidates_on_overlay_or_selection_change() {
+    let json = include_str!("../../drawcraft-core/tests/sample_scene.drawcraft");
+    let loaded = parse_scene(json).unwrap();
+    let mut scene = Scene::new();
+    scene.elements = loaded.elements;
+    scene.view_background_color = loaded.view_background_color;
+
+    let mut renderer = Renderer::new();
+    let empty = InteractiveOverlay::default();
+
+    assert_eq!(renderer.composite_revision(), 0);
+    renderer.render(&scene, &empty, 800.0, 600.0, 1.0).unwrap();
+    let rev1 = renderer.composite_revision();
+    assert!(rev1 > 0);
+    assert_eq!(renderer.composite_cache_hits, 0);
+
+    // Repeating an identical render must reuse the composite pixmap without bumping revision.
+    renderer.render(&scene, &empty, 800.0, 600.0, 1.0).unwrap();
+    assert_eq!(renderer.composite_revision(), rev1);
+    assert_eq!(renderer.composite_cache_hits, 1);
+
+    // Changing selection without changing static_revision must bump composite revision.
+    scene
+        .selected_element_ids
+        .insert(scene.elements[0].id.clone());
+    renderer.render(&scene, &empty, 800.0, 600.0, 1.0).unwrap();
+    let rev2 = renderer.composite_revision();
+    assert!(rev2 > rev1);
+
+    // Idle frame with steady selection also hits composite cache.
+    renderer.render(&scene, &empty, 800.0, 600.0, 1.0).unwrap();
+    assert_eq!(renderer.composite_revision(), rev2);
+    assert_eq!(renderer.composite_cache_hits, 2);
+
+    // Non-empty overlay change must bump composite revision.
+    let marquee = InteractiveOverlay {
+        marquee: Some([10.0, 10.0, 120.0, 120.0]),
+        ..Default::default()
+    };
+    renderer
+        .render(&scene, &marquee, 800.0, 600.0, 1.0)
+        .unwrap();
+    let rev3 = renderer.composite_revision();
+    assert!(rev3 > rev2);
+
+    // Explicit invalidation must force recomposite on next render.
+    renderer.invalidate_static_cache();
+    renderer
+        .render(&scene, &marquee, 800.0, 600.0, 1.0)
+        .unwrap();
+    assert!(renderer.composite_revision() > rev3);
+}
