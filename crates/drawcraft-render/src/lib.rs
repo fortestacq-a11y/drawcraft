@@ -11,7 +11,7 @@ pub mod static_scene;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use drawcraft_core::Scene;
+use drawcraft_core::{Scene, SnapDirection, SnapLine};
 use tiny_skia::Pixmap;
 
 pub use export::{
@@ -80,6 +80,94 @@ impl StaticCacheKey {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct CompositeCacheKey {
+    static_render_count: u64,
+    pixel_w: u32,
+    pixel_h: u32,
+    selected_ids: Vec<String>,
+    marquee_bits: Option<[u64; 4]>,
+    editing_linear_element_id: Option<String>,
+    highlighted_binding_target_ids: Vec<String>,
+    snap_lines_bits: Vec<(u8, u8, Vec<[u64; 2]>)>,
+    frame_to_highlight_id: Option<String>,
+    laser_trails_bits: Vec<Vec<[u64; 3]>>,
+    eraser_trail_bits: Vec<[u64; 3]>,
+}
+
+impl CompositeCacheKey {
+    fn snap_dir_code(dir: SnapDirection) -> u8 {
+        match dir {
+            SnapDirection::Horizontal => 0,
+            SnapDirection::Vertical => 1,
+        }
+    }
+
+    fn from_scene_and_overlay(
+        static_render_count: u64,
+        scene: &Scene,
+        overlay: &InteractiveOverlay,
+        pixel_w: u32,
+        pixel_h: u32,
+    ) -> Self {
+        let mut selected_ids: Vec<String> = scene.selected_element_ids.iter().cloned().collect();
+        selected_ids.sort_unstable();
+
+        let snap_lines_bits = overlay
+            .snap_lines
+            .iter()
+            .map(|line| match line {
+                SnapLine::Points { points } => (
+                    0,
+                    0,
+                    points
+                        .iter()
+                        .map(|[x, y]| [x.to_bits(), y.to_bits()])
+                        .collect(),
+                ),
+                SnapLine::Gap { direction, points } => (
+                    1,
+                    Self::snap_dir_code(*direction),
+                    points
+                        .iter()
+                        .map(|[x, y]| [x.to_bits(), y.to_bits()])
+                        .collect(),
+                ),
+                SnapLine::Pointer { points, direction } => (
+                    2,
+                    Self::snap_dir_code(*direction),
+                    points
+                        .iter()
+                        .map(|[x, y]| [x.to_bits(), y.to_bits()])
+                        .collect(),
+                ),
+            })
+            .collect();
+
+        Self {
+            static_render_count,
+            pixel_w,
+            pixel_h,
+            selected_ids,
+            marquee_bits: overlay.marquee.map(|m| m.map(f64::to_bits)),
+            editing_linear_element_id: overlay.editing_linear_element_id.clone(),
+            highlighted_binding_target_ids: overlay.highlighted_binding_target_ids.clone(),
+            snap_lines_bits,
+            frame_to_highlight_id: overlay.frame_to_highlight_id.clone(),
+            laser_trails_bits: overlay
+                .laser_trails
+                .iter()
+                .map(|trail| trail.iter().map(|p| p.map(f64::to_bits)).collect())
+                .collect(),
+            eraser_trail_bits: overlay
+                .eraser_trail
+                .iter()
+                .map(|p| p.map(f64::to_bits))
+                .collect(),
+        }
+    }
+}
+
 /// Two-layer DrawCraft renderer:
 /// 1. Cached static scene `Pixmap` (re-rendered only when `StaticCacheKey` changes).
 /// 2. Live interactive overlay (`selection`, `handles`, `marquee`) composited on top.
@@ -89,8 +177,11 @@ pub struct Renderer {
     static_cache_key: Option<StaticCacheKey>,
     static_pixmap: Option<Pixmap>,
     composite_pixmap: Option<Pixmap>,
+    composite_cache_key: Option<CompositeCacheKey>,
+    composite_revision: u64,
     pub static_render_count: u64,
     pub static_cache_hits: u64,
+    pub composite_cache_hits: u64,
 }
 
 impl Default for Renderer {
@@ -107,19 +198,28 @@ impl Renderer {
             static_cache_key: None,
             static_pixmap: None,
             composite_pixmap: None,
+            composite_cache_key: None,
+            composite_revision: 0,
             static_render_count: 0,
             static_cache_hits: 0,
+            composite_cache_hits: 0,
         }
+    }
+
+    pub fn composite_revision(&self) -> u64 {
+        self.composite_revision
     }
 
     pub fn invalidate_static_cache(&mut self) {
         self.static_cache_key = None;
+        self.composite_cache_key = None;
     }
 
     pub fn clear_caches(&mut self) {
         self.shape_cache.clear();
         self.image_cache.clear();
         self.static_cache_key = None;
+        self.composite_cache_key = None;
     }
 
     /// Render the scene at logical viewport size `(logical_w, logical_h)` and `dpr`,
@@ -132,6 +232,20 @@ impl Renderer {
         logical_h: f32,
         dpr: f32,
     ) -> Option<&Pixmap> {
+        self.render_with_revision(scene, overlay, logical_w, logical_h, dpr)
+            .map(|(pm, _)| pm)
+    }
+
+    /// Render the scene at logical viewport size `(logical_w, logical_h)` and `dpr`,
+    /// returning the composited RGBA `Pixmap` alongside the current `composite_revision`.
+    pub fn render_with_revision(
+        &mut self,
+        scene: &Scene,
+        overlay: &InteractiveOverlay,
+        logical_w: f32,
+        logical_h: f32,
+        dpr: f32,
+    ) -> Option<(&Pixmap, u64)> {
         let dpr = if dpr.is_finite() {
             dpr.clamp(1.0, 8.0)
         } else {
@@ -160,6 +274,7 @@ impl Renderer {
         if cache_valid {
             self.static_cache_hits += 1;
         } else {
+            self.composite_cache_key = None;
             let needs_alloc = self
                 .static_pixmap
                 .as_ref()
@@ -184,6 +299,25 @@ impl Renderer {
             }
         }
 
+        let comp_key = CompositeCacheKey::from_scene_and_overlay(
+            self.static_render_count,
+            scene,
+            overlay,
+            pixel_w,
+            pixel_h,
+        );
+        let composite_valid = cache_valid
+            && self.composite_cache_key.as_ref() == Some(&comp_key)
+            && self
+                .composite_pixmap
+                .as_ref()
+                .is_some_and(|p| p.width() == pixel_w && p.height() == pixel_h);
+        if composite_valid {
+            self.composite_cache_hits += 1;
+            let rev = self.composite_revision;
+            return self.composite_pixmap.as_ref().map(|pm| (pm, rev));
+        }
+
         let static_pm = self.static_pixmap.as_ref()?;
         let comp_needs_alloc = self
             .composite_pixmap
@@ -198,6 +332,9 @@ impl Renderer {
         let mut painter = Painter::new(comp_pm, dpr);
         render_interactive_scene(&mut painter, scene, overlay);
 
-        self.composite_pixmap.as_ref()
+        self.composite_cache_key = Some(comp_key);
+        self.composite_revision = self.composite_revision.wrapping_add(1).max(1);
+        let rev = self.composite_revision;
+        self.composite_pixmap.as_ref().map(|pm| (pm, rev))
     }
 }

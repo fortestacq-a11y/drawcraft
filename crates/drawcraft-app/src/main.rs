@@ -53,6 +53,7 @@ pub(crate) struct DrawCraftDesktopApp {
     pub(crate) ctrl: EditorController,
     renderer: Renderer,
     canvas_texture: Option<egui::TextureHandle>,
+    last_uploaded_canvas_rev: Option<u64>,
     last_canvas_rgba: Option<(u32, u32, Vec<u8>)>,
     initial_file: Option<PathBuf>,
     pub(crate) current_file_path: Option<PathBuf>,
@@ -106,6 +107,7 @@ impl DrawCraftDesktopApp {
             ctrl: EditorController::new(),
             renderer: Renderer::new(),
             canvas_texture: None,
+            last_uploaded_canvas_rev: None,
             last_canvas_rgba: None,
             initial_file,
             current_file_path: None,
@@ -2034,32 +2036,50 @@ impl DrawCraftDesktopApp {
                     laser_trails,
                     eraser_trail,
                 };
-                if let Some(pm) = self.renderer.render(
+                if let Some((pm, canvas_rev)) = self.renderer.render_with_revision(
                     &self.ctrl.scene,
                     &overlay,
                     rect.width(),
                     rect.height(),
                     dpr,
                 ) {
+                    let upload_needed = should_upload_canvas_texture(
+                        self.last_uploaded_canvas_rev,
+                        canvas_rev,
+                        self.canvas_texture.is_some(),
+                    );
                     if self.color_picker.eyedropper_target.is_some() {
-                        self.last_canvas_rgba = Some((pm.width(), pm.height(), pm.data().to_vec()));
+                        if upload_needed || self.last_canvas_rgba.is_none() {
+                            self.last_canvas_rgba =
+                                Some((pm.width(), pm.height(), pm.data().to_vec()));
+                        }
                     } else {
                         self.last_canvas_rgba = None;
                     }
-                    let image = egui::ColorImage::from_rgba_unmultiplied(
-                        [pm.width() as usize, pm.height() as usize],
-                        pm.data(),
-                    );
-                    let tex = self.canvas_texture.get_or_insert_with(|| {
-                        ctx.load_texture(
-                            "drawcraft_canvas",
-                            image.clone(),
-                            egui::TextureOptions::NEAREST,
-                        )
-                    });
-                    tex.set(image, egui::TextureOptions::NEAREST);
+                    let tex_id = match (upload_needed, self.canvas_texture.as_mut()) {
+                        (false, Some(tex)) => tex.id(),
+                        (_, existing) => {
+                            let image = egui::ColorImage::from_rgba_unmultiplied(
+                                [pm.width() as usize, pm.height() as usize],
+                                pm.data(),
+                            );
+                            let tex = match existing {
+                                Some(tex) => {
+                                    tex.set(image, egui::TextureOptions::NEAREST);
+                                    tex
+                                }
+                                None => self.canvas_texture.insert(ctx.load_texture(
+                                    "drawcraft_canvas",
+                                    image,
+                                    egui::TextureOptions::NEAREST,
+                                )),
+                            };
+                            self.last_uploaded_canvas_rev = Some(canvas_rev);
+                            tex.id()
+                        }
+                    };
                     ui.painter().image(
-                        tex.id(),
+                        tex_id,
                         rect,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         egui::Color32::WHITE,
@@ -3268,6 +3288,14 @@ fn run_headless_export(
     Ok(())
 }
 
+fn should_upload_canvas_texture(
+    last_uploaded: Option<u64>,
+    current_rev: u64,
+    has_texture: bool,
+) -> bool {
+    !has_texture || last_uploaded != Some(current_rev)
+}
+
 fn build_native_options(renderer: eframe::Renderer) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -3793,5 +3821,14 @@ mod tests {
             desktop.contains("StartupNotify=false"),
             "drawcraft.desktop must set StartupNotify=false until eframe/egui-winit consumes XDG_ACTIVATION_TOKEN"
         );
+    }
+
+    #[test]
+    fn canvas_texture_upload_skipped_only_when_revision_matches_and_texture_exists() {
+        assert!(should_upload_canvas_texture(None, 1, false));
+        assert!(should_upload_canvas_texture(Some(1), 1, false));
+        assert!(should_upload_canvas_texture(None, 1, true));
+        assert!(should_upload_canvas_texture(Some(1), 2, true));
+        assert!(!should_upload_canvas_texture(Some(2), 2, true));
     }
 }
