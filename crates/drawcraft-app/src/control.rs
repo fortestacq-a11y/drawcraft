@@ -108,6 +108,7 @@ pub struct PendingScreenshot {
     pub reply: Sender<ControlReply>,
     pub state: RequestGate,
     pub roots: Option<Arc<Roots>>,
+    pub captured: Arc<std::sync::Mutex<Option<Arc<egui::ColorImage>>>>,
 }
 
 fn with_session<R>(app: &mut DrawCraftDesktopApp, f: impl FnOnce(&mut Session) -> R) -> R {
@@ -143,12 +144,13 @@ fn encode_color_image_png(image: &egui::ColorImage) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub fn handle_screenshot_events(app: &mut DrawCraftDesktopApp, ctx: &egui::Context) {
-    let captured: Option<Arc<egui::ColorImage>> = ctx.input(|i| {
-        i.events.iter().find_map(|ev| match ev {
-            egui::Event::Screenshot { image, .. } => Some(image.clone()),
-            _ => None,
-        })
+pub fn handle_screenshot_events(app: &mut DrawCraftDesktopApp, _ctx: &egui::Context) {
+    let captured = app.pending_screenshot.as_ref().and_then(|pending| {
+        pending
+            .captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     });
     let Some(img) = captured else {
         return;
@@ -217,14 +219,22 @@ pub fn drain_requests(app: &mut DrawCraftDesktopApp, ctx: &egui::Context) {
                 .get("path")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let captured = Arc::new(std::sync::Mutex::new(None));
             app.pending_screenshot = Some(PendingScreenshot {
                 id: req.id,
                 path,
                 reply: req.reply,
                 state: req.state,
                 roots: req.roots,
+                captured: Arc::clone(&captured),
             });
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            let repaint_ctx = ctx.clone();
+            ctx.request_screenshot(move |img| {
+                *captured
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(img);
+                repaint_ctx.request_repaint();
+            });
             ctx.request_repaint();
             continue;
         }

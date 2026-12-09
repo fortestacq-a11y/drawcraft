@@ -107,7 +107,7 @@ impl DrawCraftDesktopApp {
             return;
         };
         let mut dismiss = false;
-        egui::Area::new(egui::Id::new("drawcraft_crash_banner"))
+        egui::Area::new(egui::Id::unique("drawcraft_crash_banner"))
             .anchor(egui::Align2::LEFT_BOTTOM, [14.0, -54.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {

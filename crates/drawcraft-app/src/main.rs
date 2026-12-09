@@ -1187,7 +1187,8 @@ fn detect_window_resize_direction(
 }
 
 impl DrawCraftDesktopApp {
-    fn render_custom_title_bar(&self, ctx: &egui::Context, allow_drag: bool) -> f32 {
+    fn render_custom_title_bar(&self, root_ui: &mut egui::Ui, allow_drag: bool) -> f32 {
+        let ctx = root_ui.ctx().clone();
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let file_name = self.display_file_name();
         let dirty = self.has_unsaved_changes();
@@ -1202,15 +1203,15 @@ impl DrawCraftDesktopApp {
         let close_hover = Color32::from_rgb(208, 66, 70);
         let icon_col = Color32::from_rgb(236, 236, 242);
 
-        egui::TopBottomPanel::top("custom_title_bar")
-            .exact_height(TITLE_BAR_HEIGHT)
+        egui::Panel::top("custom_title_bar")
+            .exact_size(TITLE_BAR_HEIGHT)
             .frame(egui::Frame {
                 fill: bar_bg,
                 stroke: Stroke::new(1.0_f32, bar_border),
                 inner_margin: Margin::ZERO,
                 ..Default::default()
             })
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 let rect = ui.max_rect();
                 let btn_slot_w = 32.0;
                 let right_pad = 10.0;
@@ -1223,7 +1224,7 @@ impl DrawCraftDesktopApp {
                 );
                 let drag_resp = ui.interact(
                     drag_rect,
-                    egui::Id::new("title_bar_drag_strip"),
+                    egui::Id::unique("title_bar_drag_strip"),
                     Sense::click_and_drag(),
                 );
                 if allow_drag {
@@ -1243,7 +1244,7 @@ impl DrawCraftDesktopApp {
                     );
                     let resp = ui.interact(
                         slot_rect,
-                        egui::Id::new(("title_bar_btn", idx)),
+                        egui::Id::unique(("title_bar_btn", idx)),
                         Sense::click(),
                     );
                     let c = slot_rect.center();
@@ -1385,7 +1386,7 @@ impl DrawCraftDesktopApp {
                 }
             });
 
-        ctx.available_rect().top()
+        root_ui.available_rect_before_wrap().top()
     }
 
     fn render_top_bars(
@@ -1404,7 +1405,7 @@ impl DrawCraftDesktopApp {
 
         // 1. Top-Left Cluster: Menu, Props toggle, Grid toggle (3 equal-width chips)
         let left_chip_size = egui::vec2(cluster.left_chip_width, top_btn_h);
-        let left_resp = egui::Area::new(egui::Id::new("top_left_island"))
+        let left_resp = egui::Area::new(egui::Id::unique("top_left_island"))
             .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.island_top])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -1464,7 +1465,7 @@ impl DrawCraftDesktopApp {
 
         // 2. Top-Center Floating DrawCraft Tool Dock: single container with thin vertical dividers
         let tool_chip_size = egui::vec2(cluster.tool_chip_width, top_btn_h);
-        let center_resp = egui::Area::new(egui::Id::new("top_toolbar"))
+        let center_resp = egui::Area::new(egui::Id::unique("top_toolbar"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, metrics.island_top])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -1598,7 +1599,7 @@ impl DrawCraftDesktopApp {
         bounds.center_cluster = center_resp.response.rect;
 
         // 3. Top-Right Cluster: Export (primary), Theme toggle (Moon/Sun), Library
-        let right_resp = egui::Area::new(egui::Id::new("top_right_island"))
+        let right_resp = egui::Area::new(egui::Id::unique("top_right_island"))
             .anchor(egui::Align2::RIGHT_TOP, [-16.0, metrics.island_top])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -1727,13 +1728,16 @@ impl Default for TopBarBounds {
 }
 
 impl eframe::App for DrawCraftDesktopApp {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.run_guarded_frame(ctx, |app| app.update_inner(ctx, frame));
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.run_guarded_frame(&ctx, |app| app.update_inner(ui, frame));
     }
 }
 
 impl DrawCraftDesktopApp {
-    fn update_inner(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update_inner(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx_owned = root_ui.ctx().clone();
+        let ctx = &ctx_owned;
         // Lock UI chrome scale so Ctrl++/Ctrl+-/Ctrl+0 only zoom the canvas, never the UI.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if (ctx.zoom_factor() - 1.0).abs() > 1e-4 {
@@ -1741,7 +1745,7 @@ impl DrawCraftDesktopApp {
         }
         self.color_picker.opened_or_toggled_this_frame = false;
 
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = ctx.content_rect();
         let viewport_w = screen_rect.width().max(1.0);
         let viewport_h = screen_rect.height().max(1.0);
         let initial_canvas_h = (viewport_h - TITLE_BAR_HEIGHT).max(1.0);
@@ -1834,7 +1838,7 @@ impl DrawCraftDesktopApp {
         }
         let resize_blocking = resize_hit.is_some();
 
-        let top_offset = self.render_custom_title_bar(ctx, !resize_blocking);
+        let top_offset = self.render_custom_title_bar(root_ui, !resize_blocking);
         let metrics = UiMetrics::compute(viewport_w, viewport_h, top_offset);
         let mut canvas_rect =
             egui::Rect::from_min_max(egui::pos2(0.0, top_offset), screen_rect.max);
@@ -1856,7 +1860,7 @@ impl DrawCraftDesktopApp {
         // Central canvas panel
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 let (rect, response) =
                     ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
                 canvas_rect = rect;
@@ -1888,7 +1892,7 @@ impl DrawCraftDesktopApp {
                         i.modifiers.ctrl || i.modifiers.command,
                         i.modifiers.alt,
                         i.pointer.button_down(egui::PointerButton::Middle),
-                        i.raw_scroll_delta,
+                        i.smooth_scroll_delta,
                         i.zoom_delta(),
                         ctrl_wheel,
                         i.pointer.hover_pos(),
@@ -2120,7 +2124,7 @@ impl DrawCraftDesktopApp {
                 .min(max_row_h)
                 .clamp(26.0, cluster.chip_height);
 
-            egui::Area::new(egui::Id::new("main_menu_popover"))
+            egui::Area::new(egui::Id::unique("main_menu_popover"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, metrics.panel_top])
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
@@ -2255,7 +2259,7 @@ impl DrawCraftDesktopApp {
                 (viewport_h - est_h - 12.0).max(top_offset + 8.0),
             );
 
-            let area_resp = egui::Area::new(egui::Id::new("canvas_context_menu"))
+            let area_resp = egui::Area::new(egui::Id::unique("canvas_context_menu"))
                 .fixed_pos([anchor_x, anchor_y])
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
@@ -2485,7 +2489,7 @@ impl DrawCraftDesktopApp {
         // 4. Bottom-Left Split Islands: Zoom Controls + Undo/Redo
         let btm_h = metrics.bottom_btn_h;
         let btm_icon_sz = (btm_h * 0.46).round().clamp(14.0, 20.0);
-        let zoom_resp = egui::Area::new(egui::Id::new("bottom_zoom_island"))
+        let zoom_resp = egui::Area::new(egui::Id::unique("bottom_zoom_island"))
             .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -2574,7 +2578,7 @@ impl DrawCraftDesktopApp {
             });
 
         let history_x = (zoom_resp.response.rect.right() + 12.0).max(200.0);
-        egui::Area::new(egui::Id::new("bottom_history_island"))
+        egui::Area::new(egui::Id::unique("bottom_history_island"))
             .anchor(egui::Align2::LEFT_BOTTOM, [history_x, -16.0])
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -2722,7 +2726,7 @@ impl DrawCraftDesktopApp {
                 let (sx, sy) = self.ctrl.scene.camera.scene_to_screen(frame.x, frame.y);
                 let mut buf = fstate.buffer;
                 let mut changed = false;
-                egui::Area::new(egui::Id::new("inline_frame_editor"))
+                egui::Area::new(egui::Id::unique("inline_frame_editor"))
                     .fixed_pos([
                         canvas_rect.min.x + sx,
                         (canvas_rect.min.y + sy - 26.0).max(top_offset + 4.0),
@@ -2756,7 +2760,7 @@ impl DrawCraftDesktopApp {
             let mut trig_svg = false;
             let mut close_export = false;
             let mut clicked_outside = false;
-            egui::Area::new(egui::Id::new("export_modal_backdrop"))
+            egui::Area::new(egui::Id::unique("export_modal_backdrop"))
                 .fixed_pos(screen_rect.min)
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
@@ -2801,14 +2805,14 @@ impl DrawCraftDesktopApp {
                             pm.data(),
                         )
                     } else {
-                        egui::ColorImage::new([1, 1], Color32::TRANSPARENT)
+                        egui::ColorImage::filled([1, 1], Color32::TRANSPARENT)
                     };
                     let handle =
                         ctx.load_texture("export_live_preview", img, egui::TextureOptions::LINEAR);
                     self.export_preview_tex = Some((preview_key, handle));
                 }
 
-                egui::Area::new(egui::Id::new("export_modal_card"))
+                egui::Area::new(egui::Id::unique("export_modal_card"))
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
@@ -2976,7 +2980,7 @@ impl DrawCraftDesktopApp {
         // Keyboard Shortcuts Help Modal
         if self.show_shortcuts_dialog {
             let mut close_help = false;
-            egui::Area::new(egui::Id::new("shortcuts_backdrop"))
+            egui::Area::new(egui::Id::unique("shortcuts_backdrop"))
                 .fixed_pos(screen_rect.min)
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
@@ -2990,7 +2994,7 @@ impl DrawCraftDesktopApp {
             if close_help {
                 self.show_shortcuts_dialog = false;
             } else {
-                egui::Area::new(egui::Id::new("shortcuts_modal"))
+                egui::Area::new(egui::Id::unique("shortcuts_modal"))
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
@@ -3077,7 +3081,7 @@ impl DrawCraftDesktopApp {
         if self.show_about_dialog {
             let mut close_about = false;
             let logo_tex_id = self.app_logo_texture(ctx).id();
-            egui::Area::new(egui::Id::new("about_backdrop"))
+            egui::Area::new(egui::Id::unique("about_backdrop"))
                 .fixed_pos(screen_rect.min)
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
@@ -3091,7 +3095,7 @@ impl DrawCraftDesktopApp {
             if close_about {
                 self.show_about_dialog = false;
             } else {
-                egui::Area::new(egui::Id::new("about_modal"))
+                egui::Area::new(egui::Id::unique("about_modal"))
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
@@ -3696,9 +3700,10 @@ mod tests {
                 };
                 let mut bounds = TopBarBounds::default();
                 for _ in 0..2 {
-                    let _ = ctx.run(raw_input.clone(), |ctx| {
-                        bounds = app.render_top_bars(ctx, &palette, &metrics, vw, vh);
+                    let mut out = ctx.run_ui(raw_input.clone(), |ui| {
+                        bounds = app.render_top_bars(ui.ctx(), &palette, &metrics, vw, vh);
                     });
+                    out.textures_delta.clear();
                 }
 
                 let expected_top = bounds.props.top();
