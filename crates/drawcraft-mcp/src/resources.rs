@@ -93,3 +93,91 @@ pub fn read(b: &mut dyn Backend, uri: &str) -> Result<Value, ReadError> {
     }
     Err(ReadError::NotFound(uri.into()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockBackend {
+        fail_node_get: bool,
+    }
+
+    impl Backend for MockBackend {
+        fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+            match method {
+                "document.inspect" => Ok(json!({"elements": []})),
+                "engine.commands" => Ok(json!([{"id": "element.create"}])),
+                "node.get" => {
+                    if self.fail_node_get {
+                        Err("transport down".into())
+                    } else if params["id"] == "ok1" {
+                        Ok(json!({"id": "ok1"}))
+                    } else if params["id"] == "null1" {
+                        Ok(Value::Null)
+                    } else {
+                        Err("no such element".into())
+                    }
+                }
+                _ => Err("unsupported".into()),
+            }
+        }
+
+        fn has_ui(&self) -> bool {
+            false
+        }
+
+        fn describe(&self) -> String {
+            "mock".to_string()
+        }
+    }
+
+    #[test]
+    fn resources_list_templates_and_read_cover_all_paths() {
+        let listed = list();
+        assert_eq!(listed["resources"].as_array().unwrap().len(), 2);
+        let tmpls = templates();
+        assert_eq!(tmpls["resourceTemplates"].as_array().unwrap().len(), 2);
+
+        let mut backend = MockBackend {
+            fail_node_get: false,
+        };
+        assert!(read(&mut backend, SCENE_URI).is_ok());
+        assert!(read(&mut backend, COMMANDS_URI).is_ok());
+        assert_eq!(
+            read(&mut backend, "drawcraft://element/ok1")
+                .ok()
+                .and_then(|v| v["id"].as_str().map(str::to_string))
+                .as_deref(),
+            Some("ok1")
+        );
+        assert!(matches!(
+            read(&mut backend, "drawcraft://element/"),
+            Err(ReadError::NotFound(_))
+        ));
+        assert!(matches!(
+            read(&mut backend, "drawcraft://element/null1"),
+            Err(ReadError::NotFound(_))
+        ));
+        assert!(matches!(
+            read(&mut backend, "drawcraft://element/missing"),
+            Err(ReadError::NotFound(_))
+        ));
+        assert!(read(&mut backend, "drawcraft://command/element.create").is_ok());
+        assert!(matches!(
+            read(&mut backend, "drawcraft://command/nonexistent"),
+            Err(ReadError::NotFound(_))
+        ));
+        assert!(matches!(
+            read(&mut backend, "drawcraft://unknown"),
+            Err(ReadError::NotFound(_))
+        ));
+
+        let mut err_backend = MockBackend {
+            fail_node_get: true,
+        };
+        assert!(matches!(
+            read(&mut err_backend, "drawcraft://element/ok1"),
+            Err(ReadError::Backend(_))
+        ));
+    }
+}
