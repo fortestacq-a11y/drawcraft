@@ -191,16 +191,23 @@ impl RoughContext {
     }
 
     pub fn generate_ellipse_params(&mut self, width: f64, height: f64) -> (f64, f64, f64) {
-        let psq =
-            (PI * 2.0 * (((width / 2.0).powi(2) + (height / 2.0).powi(2)) / 2.0).sqrt()).sqrt();
+        const MAX_ELLIPSE_STEPS: f64 = 4096.0;
+        let w = if width.is_finite() { width } else { 0.0 };
+        let h = if height.is_finite() { height } else { 0.0 };
+        let mut rx = (w / 2.0).abs();
+        let mut ry = (h / 2.0).abs();
+        let psq = (PI * 2.0 * ((rx.powi(2) + ry.powi(2)) / 2.0).sqrt()).sqrt();
         let step_count = self
             .o
             .curve_step_count
             .max((self.o.curve_step_count / 200.0f64.sqrt()) * psq)
             .ceil();
-        let increment = (PI * 2.0) / step_count;
-        let mut rx = (width / 2.0).abs();
-        let mut ry = (height / 2.0).abs();
+        let bounded_steps = if step_count.is_finite() {
+            step_count.clamp(4.0, MAX_ELLIPSE_STEPS)
+        } else {
+            MAX_ELLIPSE_STEPS
+        };
+        let increment = (PI * 2.0) / bounded_steps;
         let curve_fit_randomness = 1.0 - self.o.curve_fitting;
         rx += self.offset_opt(rx * curve_fit_randomness, 1.0);
         ry += self.offset_opt(ry * curve_fit_randomness, 1.0);
@@ -247,16 +254,22 @@ impl RoughContext {
         let core_only = self.o.roughness == 0.0;
         let mut core_points = Vec::new();
         let mut all_points = Vec::new();
+        if !increment.is_finite() || increment <= 0.0 || !rx.is_finite() || !ry.is_finite() {
+            return (all_points, core_points);
+        }
+        const MAX_ELLIPSE_ITERS: usize = 32_768;
         let two_pi = PI * 2.0;
         if core_only {
             increment /= 4.0;
             all_points.push([cx + rx * (-increment).cos(), cy + ry * (-increment).sin()]);
             let mut angle = 0.0;
-            while angle <= two_pi {
+            let mut iters = 0usize;
+            while angle <= two_pi && iters < MAX_ELLIPSE_ITERS {
                 let p = [cx + rx * angle.cos(), cy + ry * angle.sin()];
                 core_points.push(p);
                 all_points.push(p);
                 angle += increment;
+                iters += 1;
             }
             all_points.push([cx + rx * 0.0f64.cos(), cy + ry * 0.0f64.sin()]);
             all_points.push([cx + rx * increment.cos(), cy + ry * increment.sin()]);
@@ -268,7 +281,8 @@ impl RoughContext {
             ]);
             let end_angle = two_pi + rad_offset - 0.01;
             let mut angle = rad_offset;
-            while angle < end_angle {
+            let mut iters = 0usize;
+            while angle < end_angle && iters < MAX_ELLIPSE_ITERS {
                 let p = [
                     self.offset_opt(offset, 1.0) + cx + rx * angle.cos(),
                     self.offset_opt(offset, 1.0) + cy + ry * angle.sin(),
@@ -276,6 +290,7 @@ impl RoughContext {
                 core_points.push(p);
                 all_points.push(p);
                 angle += increment;
+                iters += 1;
             }
             all_points.push([
                 self.offset_opt(offset, 1.0)
@@ -569,5 +584,32 @@ impl RoughContext {
             skip_offset = gap;
         }
         hachure_lines(polygon_list, gap, angle, skip_offset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn huge_ellipse_dimensions_do_not_overflow_increment_or_hang() {
+        let mut r = RoughContext::new(RoughOptions::default());
+        let (inc, rx, ry) = r.generate_ellipse_params(1e200, 1e200);
+        assert!(
+            inc.is_finite() && inc > 0.0,
+            "increment must be finite and positive, got {inc}"
+        );
+
+        let (tx, rx_chan) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut gen = RoughContext::new(RoughOptions::default());
+            let _ = gen.ellipse_with_params(0.0, 0.0, inc, rx, ry);
+            let _ = tx.send(());
+        });
+        rx_chan
+            .recv_timeout(Duration::from_millis(250))
+            .expect("ellipse_with_params hung on huge ellipse dimensions");
     }
 }

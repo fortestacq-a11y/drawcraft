@@ -21,6 +21,8 @@ pub const EXPORT_SOURCE: &str = "drawcraft";
 pub const MAX_SCENE_JSON_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_SCENE_ELEMENTS: usize = 100_000;
 pub const MAX_POINTS_PER_ELEMENT: usize = 250_000;
+pub const MAX_ELEMENT_COORD: f64 = 1_000_000_000.0;
+pub const MAX_ELEMENT_EXTENT: f64 = 1_000_000.0;
 
 #[derive(Error, Debug)]
 pub enum IoError {
@@ -92,10 +94,10 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
 
 /// Apply `restore_element` normalization defaults and sanitize non-finite numbers.
 pub fn restore_element(mut el: Element) -> Element {
-    el.x = finite_or(el.x, 0.0);
-    el.y = finite_or(el.y, 0.0);
-    el.width = finite_or(el.width, 0.0).max(0.0);
-    el.height = finite_or(el.height, 0.0).max(0.0);
+    el.x = finite_or(el.x, 0.0).clamp(-MAX_ELEMENT_COORD, MAX_ELEMENT_COORD);
+    el.y = finite_or(el.y, 0.0).clamp(-MAX_ELEMENT_COORD, MAX_ELEMENT_COORD);
+    el.width = finite_or(el.width, 0.0).clamp(0.0, MAX_ELEMENT_EXTENT);
+    el.height = finite_or(el.height, 0.0).clamp(0.0, MAX_ELEMENT_EXTENT);
     el.angle = finite_or(el.angle, 0.0);
     el.opacity = el.opacity.min(100);
     el.stroke_width = finite_or(el.stroke_width, 2.0);
@@ -388,5 +390,18 @@ mod tests {
             parse_scene(wrong_type),
             Err(IoError::UnsupportedType(_))
         ));
+
+        let huge = Element {
+            x: 1e200,
+            y: -1e200,
+            width: 1e200,
+            height: 1e200,
+            ..Default::default()
+        };
+        let restored = restore_element(huge);
+        assert!(restored.width <= MAX_ELEMENT_EXTENT);
+        assert!(restored.height <= MAX_ELEMENT_EXTENT);
+        assert!(restored.x.abs() <= MAX_ELEMENT_COORD);
+        assert!(restored.y.abs() <= MAX_ELEMENT_COORD);
     }
 }
