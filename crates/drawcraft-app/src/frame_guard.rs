@@ -19,6 +19,7 @@ const MAX_PANICKING_FRAMES: u32 = 3;
 
 impl DrawCraftDesktopApp {
     /// Deliberate test/verification fault injection scheduled via `ui.injectPanic`.
+    // Required for the intentional fault-injection verification command; never reachable otherwise.
     #[allow(clippy::panic)]
     pub(crate) fn maybe_trigger_fault_injection(&mut self) {
         if let Some(reason) = self.pending_fault_injection.take() {
@@ -63,6 +64,13 @@ impl DrawCraftDesktopApp {
         self.show_shortcuts_dialog = false;
         self.show_about_dialog = false;
         self.color_picker.eyedropper_target = None;
+        if let Some(pending) = self.pending_screenshot.take() {
+            pending.state.cancel_if_open();
+            let _ = pending.reply.send(crate::control::ControlReply {
+                id: pending.id,
+                result: Err("frame panicked before screenshot could be captured".to_string()),
+            });
+        }
 
         if self.consecutive_frame_panics >= MAX_PANICKING_FRAMES {
             crash::record(&format!(
@@ -173,6 +181,14 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut app = DrawCraftDesktopApp::new(None, None, None);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        app.pending_screenshot = Some(crate::control::PendingScreenshot {
+            id: serde_json::json!(1),
+            path: None,
+            reply: tx,
+            state: crate::control::RequestGate::new(),
+            roots: None,
+        });
         app.command_palette.open = true;
         app.show_export_dialog = true;
 
@@ -180,6 +196,7 @@ mod tests {
             panic!("simulated UI panel panic");
         });
 
+        assert!(app.pending_screenshot.is_none());
         assert!(!app.command_palette.open);
         assert!(!app.show_export_dialog);
         assert_eq!(app.consecutive_frame_panics, 1);
