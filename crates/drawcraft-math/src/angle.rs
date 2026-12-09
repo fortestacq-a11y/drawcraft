@@ -55,3 +55,41 @@ pub fn radians_difference(a: Radians, b: Radians) -> Radians {
     }
     diff.abs()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angle_conversions_ranges_and_differences_hold() {
+        assert!((degrees_to_radians(180.0) - PI).abs() < 1e-12);
+        assert!((radians_to_degrees(PI) - 180.0).abs() < 1e-12);
+        assert!(is_right_angle_rads(PI / 2.0));
+        assert!(!is_right_angle_rads(PI / 4.0));
+
+        assert!((normalize_radians(-PI / 2.0) - 1.5 * PI).abs() < 1e-12);
+        assert!((normalize_radians(3.0 * PI) - PI).abs() < 1e-12);
+
+        let [r, theta] = cartesian_to_polar([0.0, -3.0]);
+        assert!((r - 3.0).abs() < 1e-12);
+        assert!((theta - 1.5 * PI).abs() < 1e-12);
+
+        assert!(radians_between_angles(0.5, 0.2, 1.0));
+        assert!(!radians_between_angles(1.5, 0.2, 1.0));
+        // Wrap-around interval [350 deg, 10 deg] contains 0 deg
+        assert!(radians_between_angles(
+            0.0,
+            degrees_to_radians(350.0),
+            degrees_to_radians(10.0)
+        ));
+        assert!(!radians_between_angles(
+            PI,
+            degrees_to_radians(350.0),
+            degrees_to_radians(10.0)
+        ));
+
+        // Shortest distance wraps around TAU
+        assert!((radians_difference(0.1, TAU - 0.1) - 0.2).abs() < 1e-12);
+        assert!((radians_difference(TAU - 0.1, 0.1) - 0.2).abs() < 1e-12);
+    }
+}

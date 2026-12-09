@@ -187,7 +187,7 @@ impl Session {
                 }
             };
 
-            let step_before = HistoryEntry::capture(&self.ctrl.scene);
+            let step_before = on_error_continue.then(|| HistoryEntry::capture(&self.ctrl.scene));
             let res = self.execute_raw_step(&step.command, &resolved);
             match res {
                 Ok(val) => {
@@ -204,8 +204,10 @@ impl Session {
                     }
                 }
                 Err(err) => {
-                    step_before.restore_into(&mut self.ctrl.scene);
                     if on_error_continue {
+                        if let Some(before) = step_before {
+                            before.restore_into(&mut self.ctrl.scene);
+                        }
                         scope.push_failed();
                         step_outputs.push(json!({
                             "step": idx,
