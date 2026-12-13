@@ -629,7 +629,7 @@ pub fn render_command_palette(
         return None;
     }
 
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let mut executed: Option<(&'static str, PaletteAction)> = None;
 
     // Handle Up/Down/Enter/Escape while open
@@ -669,7 +669,7 @@ pub fn render_command_palette(
 
     // Dimmed backdrop covering canvas + chrome; click outside closes palette
     let mut clicked_outside = false;
-    egui::Area::new(egui::Id::new("command_palette_backdrop"))
+    egui::Area::new(egui::Id::unique("command_palette_backdrop"))
         .fixed_pos(screen.min)
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
@@ -688,7 +688,7 @@ pub fn render_command_palette(
     let modal_w = (screen.width() - 48.0).clamp(340.0, 600.0);
     let modal_max_h = (screen.height() - 120.0).clamp(320.0, 660.0);
 
-    egui::Area::new(egui::Id::new("command_palette_modal"))
+    egui::Area::new(egui::Id::unique("command_palette_modal"))
         .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -697,7 +697,7 @@ pub fn render_command_palette(
                     ui.set_width(modal_w - 36.0);
 
                     // Search Box: thin soft grey border + subtle focus ring
-                    let search_id = ui.id().with("command_palette_search_input");
+                    let search_id = ui.scope_id().with("command_palette_search_input");
                     let search_focused =
                         state.just_opened || ui.ctx().memory(|m| m.has_focus(search_id));
                     let search_resp = t
@@ -711,7 +711,7 @@ pub fn render_command_palette(
                                     egui::TextEdit::singleline(&mut state.query)
                                         .id(search_id)
                                         .desired_width(ui.available_width())
-                                        .frame(false)
+                                        .frame(egui::Frame::NONE)
                                         .font(FontId::proportional(FONT_HEADING))
                                         .hint_text(
                                             egui::RichText::new(

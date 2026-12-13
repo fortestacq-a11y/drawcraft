@@ -37,6 +37,13 @@ pub fn hachure_lines(
     hachure_angle: f64,
     hachure_step_offset: f64,
 ) -> Vec<[Point2; 2]> {
+    if !hachure_gap.is_finite()
+        || !hachure_angle.is_finite()
+        || !hachure_step_offset.is_finite()
+        || hachure_step_offset <= 0.0
+    {
+        return Vec::new();
+    }
     let angle = hachure_angle;
     let gap = hachure_gap.max(0.1);
     let mut polygon_list = polygons.to_vec();
@@ -110,9 +117,18 @@ fn straight_hachure_lines(
     let Some(first_pending) = pending.front() else {
         return lines;
     };
+    if !hachure_step_offset.is_finite() || hachure_step_offset <= 0.0 {
+        return lines;
+    }
+    const MAX_HACHURE_STEPS: usize = 50_000;
+    const MAX_HACHURE_LINES: usize = 100_000;
     let mut y = first_pending.ymin;
     let mut iteration = 0usize;
-    while !active_edges.is_empty() || !pending.is_empty() {
+    while (!active_edges.is_empty() || !pending.is_empty())
+        && iteration < MAX_HACHURE_STEPS
+        && lines.len() < MAX_HACHURE_LINES
+        && y.is_finite()
+    {
         while let Some(front) = pending.front() {
             if front.ymin > y {
                 break;
@@ -144,4 +160,23 @@ fn straight_hachure_lines(
         iteration += 1;
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn hachure_lines_terminates_on_huge_polygon_and_non_finite_gap() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let poly = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 1e10], [0.0, 1e10]];
+            let _ = hachure_lines(&[poly], 4.0, 0.0, 1.0);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_millis(250))
+            .expect("hachure_lines hung on 100 x 1e10 polygon");
+    }
 }

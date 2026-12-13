@@ -21,6 +21,8 @@ pub const EXPORT_SOURCE: &str = "drawcraft";
 pub const MAX_SCENE_JSON_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_SCENE_ELEMENTS: usize = 100_000;
 pub const MAX_POINTS_PER_ELEMENT: usize = 250_000;
+pub const MAX_ELEMENT_COORD: f64 = 1_000_000_000.0;
+pub const MAX_ELEMENT_EXTENT: f64 = 1_000_000.0;
 
 #[derive(Error, Debug)]
 pub enum IoError {
@@ -72,6 +74,7 @@ pub struct ExportedScene<'a> {
     pub files: &'a HashMap<String, BinaryFileData>,
 }
 
+#[derive(Clone, Debug)]
 pub struct LoadedScene {
     pub elements: Vec<Element>,
     pub view_background_color: String,
@@ -92,10 +95,10 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
 
 /// Apply `restore_element` normalization defaults and sanitize non-finite numbers.
 pub fn restore_element(mut el: Element) -> Element {
-    el.x = finite_or(el.x, 0.0);
-    el.y = finite_or(el.y, 0.0);
-    el.width = finite_or(el.width, 0.0).max(0.0);
-    el.height = finite_or(el.height, 0.0).max(0.0);
+    el.x = finite_or(el.x, 0.0).clamp(-MAX_ELEMENT_COORD, MAX_ELEMENT_COORD);
+    el.y = finite_or(el.y, 0.0).clamp(-MAX_ELEMENT_COORD, MAX_ELEMENT_COORD);
+    el.width = finite_or(el.width, 0.0).clamp(0.0, MAX_ELEMENT_EXTENT);
+    el.height = finite_or(el.height, 0.0).clamp(0.0, MAX_ELEMENT_EXTENT);
     el.angle = finite_or(el.angle, 0.0);
     el.opacity = el.opacity.min(100);
     el.stroke_width = finite_or(el.stroke_width, 2.0);
@@ -310,9 +313,10 @@ pub fn parse_scene(json: &str) -> Result<LoadedScene, IoError> {
         .and_then(|v| v.as_i64())
         .unwrap_or(DEFAULT_GRID_STEP);
 
-    let files: HashMap<String, BinaryFileData> = files_val
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let files: HashMap<String, BinaryFileData> = match files_val {
+        None | Some(serde_json::Value::Null) => HashMap::new(),
+        Some(v) => serde_json::from_value(v)?,
+    };
 
     Ok(LoadedScene {
         elements,
@@ -388,5 +392,140 @@ mod tests {
             parse_scene(wrong_type),
             Err(IoError::UnsupportedType(_))
         ));
+
+        let huge = Element {
+            x: 1e200,
+            y: -1e200,
+            width: 1e200,
+            height: 1e200,
+            ..Default::default()
+        };
+        let restored = restore_element(huge);
+        assert!(restored.width <= MAX_ELEMENT_EXTENT);
+        assert!(restored.height <= MAX_ELEMENT_EXTENT);
+        assert!(restored.x.abs() <= MAX_ELEMENT_COORD);
+        assert!(restored.y.abs() <= MAX_ELEMENT_COORD);
+
+        let bad_files =
+            r#"{"type":"drawcraft","version":2,"elements":[],"files":{"f1":"corrupt"}}"#;
+        assert!(
+            parse_scene(bad_files).is_err(),
+            "malformed files object must fail instead of silently discarding images"
+        );
+    }
+
+    #[test]
+    fn parse_scene_enforces_size_limits_defaults_arrow_and_restores_invariants() {
+        // Payload byte bound
+        let mut oversized_json = " ".repeat(MAX_SCENE_JSON_BYTES);
+        oversized_json.push_str(r#"{"type":"drawcraft","version":2,"elements":[]}"#);
+        assert!(matches!(
+            parse_scene(&oversized_json),
+            Err(IoError::InputTooLarge(_))
+        ));
+
+        // Element count bound
+        let too_many =
+            std::iter::repeat_n(r#"{"id":"x","type":"rectangle"}"#, MAX_SCENE_ELEMENTS + 1)
+                .collect::<Vec<_>>()
+                .join(",");
+        let many_json = format!(r#"{{"type":"drawcraft","version":2,"elements":[{too_many}]}}"#);
+        assert!(matches!(
+            parse_scene(&many_json),
+            Err(IoError::InputTooLarge(_))
+        ));
+
+        // Legacy arrow default endArrowhead + dark theme
+        let legacy_dark = r#"{
+            "type": "excalidraw",
+            "version": 2,
+            "appState": {"theme": "dark"},
+            "elements": [{"id": "a1", "type": "arrow", "points": [[0, 0], [10, 0]]}]
+        }"#;
+        let loaded = parse_scene(legacy_dark).expect("legacy dark arrow parses");
+        assert!(loaded.dark_mode);
+        assert_eq!(loaded.elements[0].end_arrowhead.as_deref(), Some("arrow"));
+
+        // restore_element clamping & idempotence property check across variants
+        use crate::element::{Roundness, RoundnessType};
+        let samples = vec![
+            Element {
+                id: "t1".into(),
+                kind: "text".into(),
+                version: 0,
+                seed: 0,
+                opacity: 0,
+                font_size: Some(9000.0),
+                line_height: Some(0.1),
+                scale: Some([0.0, 200.0]),
+                label_position: Some(5.0),
+                roundness: Some(Roundness {
+                    kind: RoundnessType::ProportionalRadius,
+                    value: Some(-5.0),
+                }),
+                ..Default::default()
+            },
+            Element {
+                id: "r1".into(),
+                kind: "rectangle".into(),
+                opacity: 150,
+                stroke_width: 900.0,
+                roundness: Some(Roundness {
+                    kind: RoundnessType::AdaptiveRadius,
+                    value: Some(50_000.0),
+                }),
+                scale: Some([-200.0, f64::NAN]),
+                ..Default::default()
+            },
+        ];
+
+        for el in samples {
+            let r1 = restore_element(el);
+            let r2 = restore_element(r1.clone());
+            assert_eq!(r1, r2, "restore_element must be idempotent");
+            assert!(r1.version >= 1 && r1.seed >= 1);
+            assert!((1..=100).contains(&r1.opacity));
+            if let Some(lp) = r1.label_position {
+                assert!((0.0..=1.0).contains(&lp));
+            }
+            if let Some([sx, sy]) = r1.scale {
+                assert!((-100.0..=100.0).contains(&sx) && sx.abs() > 1e-6);
+                assert!((-100.0..=100.0).contains(&sy) && sy.abs() > 1e-6);
+            }
+            if let Some(ref round) = r1.roundness {
+                if let Some(v) = round.value {
+                    assert!((0.0..=10_000.0).contains(&v));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scene_serialization_roundtrip_preserves_state() {
+        for dark in [false, true] {
+            let mut scene = Scene::new();
+            scene.dark_mode = dark;
+            scene.grid_mode_enabled = dark;
+            scene.grid_size = 24;
+            scene.grid_step = 4;
+            scene.elements.push(restore_element(Element {
+                id: "rect-rt".into(),
+                kind: "rectangle".into(),
+                x: 12.5,
+                y: -30.0,
+                width: 120.0,
+                height: 80.0,
+                ..Default::default()
+            }));
+            let json = try_serialize_scene(&scene).expect("serialize succeeds");
+            let parsed = parse_scene(&json).expect("roundtrip parse succeeds");
+            assert_eq!(parsed.dark_mode, scene.dark_mode);
+            assert_eq!(parsed.grid_mode_enabled, scene.grid_mode_enabled);
+            assert_eq!(parsed.grid_size, scene.grid_size);
+            assert_eq!(parsed.grid_step, scene.grid_step);
+            assert_eq!(parsed.elements.len(), 1);
+            assert_eq!(parsed.elements[0].x, 12.5);
+            assert_eq!(parsed.elements[0].width, 120.0);
+        }
     }
 }

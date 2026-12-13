@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use drawcraft_core::{serialize_scene, HistoryEntry};
+use drawcraft_core::{try_serialize_scene, HistoryEntry};
 use drawcraft_render::{
     export_to_png_bytes, export_to_svg_string, extract_png_scene_metadata,
     extract_svg_scene_metadata, ExportConfig,
@@ -187,7 +187,7 @@ impl Session {
                 }
             };
 
-            let step_before = HistoryEntry::capture(&self.ctrl.scene);
+            let step_before = on_error_continue.then(|| HistoryEntry::capture(&self.ctrl.scene));
             let res = self.execute_raw_step(&step.command, &resolved);
             match res {
                 Ok(val) => {
@@ -204,8 +204,10 @@ impl Session {
                     }
                 }
                 Err(err) => {
-                    step_before.restore_into(&mut self.ctrl.scene);
                     if on_error_continue {
+                        if let Some(before) = step_before {
+                            before.restore_into(&mut self.ctrl.scene);
+                        }
                         scope.push_failed();
                         step_outputs.push(json!({
                             "step": idx,
@@ -299,7 +301,8 @@ impl Session {
             let svg = export_to_svg_string(&self.ctrl.scene, &cfg)?;
             file_access::write(&target, svg.as_bytes())?;
         } else {
-            let json = serialize_scene(&self.ctrl.scene);
+            let json = try_serialize_scene(&self.ctrl.scene)
+                .map_err(|e| format!("serialize scene failed: {e}"))?;
             file_access::write(&target, json.as_bytes())?;
         }
         self.current_file_path = Some(target.clone());

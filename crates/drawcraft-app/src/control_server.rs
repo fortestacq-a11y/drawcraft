@@ -81,11 +81,15 @@ pub fn generate_or_env_token() -> Result<String, String> {
     Ok(hex)
 }
 
-fn write_token_file(port: u16, token: &str) -> Result<Option<PathBuf>, String> {
-    let Some(dir) = control_dir() else {
+fn write_token_file(
+    dir: Option<&PathBuf>,
+    port: u16,
+    token: &str,
+) -> Result<Option<PathBuf>, String> {
+    let Some(dir) = dir else {
         return Ok(None);
     };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let path = dir.join(format!("{port}.token"));
     #[cfg(unix)]
     {
@@ -107,8 +111,37 @@ fn write_token_file(port: u16, token: &str) -> Result<Option<PathBuf>, String> {
     Ok(Some(path))
 }
 
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= usize::from(x ^ y);
+    }
+    diff == 0
+}
+
 pub fn start(
     port: u16,
+    roots: Option<Arc<Roots>>,
+    queue: Queue,
+    ctx: CtxSlot,
+) -> Result<Running, String> {
+    let dir = control_dir();
+    let token = generate_or_env_token()?;
+    start_with_config(port, dir.as_ref(), &token, roots, queue, ctx)
+}
+
+fn start_with_config(
+    port: u16,
+    dir: Option<&PathBuf>,
+    token: &str,
     roots: Option<Arc<Roots>>,
     queue: Queue,
     ctx: CtxSlot,
@@ -119,8 +152,8 @@ pub fn start(
         .local_addr()
         .map_err(|e| format!("local_addr: {e}"))?
         .port();
-    let token = generate_or_env_token()?;
-    let token_path = write_token_file(actual_port, &token)?;
+    let token = token.to_string();
+    let token_path = write_token_file(dir, actual_port, &token)?;
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     let active_conns = Arc::new(AtomicUsize::new(0));
@@ -149,8 +182,8 @@ pub fn start(
                 let stopped_conn = stopped.clone();
                 let counter = active_conns.clone();
                 std::thread::spawn(move || {
+                    let _guard = ConnGuard(counter);
                     handle_connection(stream, &token, roots, queue, ctx, stopped_conn);
-                    counter.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         })
@@ -186,6 +219,9 @@ fn handle_connection(
             break;
         }
         line_buf.clear();
+        if line_buf.capacity() > 64 * 1024 {
+            line_buf.shrink_to(64 * 1024);
+        }
         let Ok(n) = (&mut reader)
             .take((MAX_LINE + 1) as u64)
             .read_until(b'\n', &mut line_buf)
@@ -225,7 +261,7 @@ fn handle_connection(
         let id = v.get("id").cloned().unwrap_or(Value::Null);
         if !authed {
             let given = v.get("token").and_then(Value::as_str).unwrap_or("");
-            if given != expected_token {
+            if !constant_time_eq(given.as_bytes(), expected_token.as_bytes()) {
                 let _ = writeln!(
                     writer,
                     "{}",
@@ -328,11 +364,16 @@ mod tests {
             .join("../../target/test-scratch")
             .join(format!("drawcraft_ctrl_test_{}", std::process::id()));
         std::fs::create_dir_all(&tmp_dir).unwrap();
-        std::env::set_var("DRAWCRAFT_CONTROL_DIR", &tmp_dir);
         let queue: Queue = Arc::new(Mutex::new(Vec::new()));
-        let ctx: CtxSlot = Arc::new(Mutex::new(None));
-        std::env::set_var("DRAWCRAFT_CONTROL_TOKEN", "test_control_token_0123456789");
-        let running = start(0, None, queue.clone(), ctx).unwrap();
+        let egui_ctx = egui::Context::default();
+        let (wake_tx, wake_rx) = mpsc::channel();
+        egui_ctx.set_request_repaint_callback(move |_| {
+            let _ = wake_tx.send(());
+        });
+        let ctx: CtxSlot = Arc::new(Mutex::new(Some(egui_ctx)));
+        let token = "test_control_token_0123456789";
+        let running =
+            start_with_config(0, Some(&tmp_dir), token, None, queue.clone(), ctx).unwrap();
         let port = running.port();
 
         // Unauthorized request gets rejected
@@ -343,10 +384,10 @@ mod tests {
         let bad_v: Value = serde_json::from_str(&bad_line).unwrap();
         assert_eq!(bad_v["ok"], false);
 
-        // Spawn mock UI consumer
+        // Spawn mock UI consumer synchronized via repaint callback (no sleep or env mutation)
         let q2 = queue.clone();
         let ui = std::thread::spawn(move || {
-            for _ in 0..50 {
+            for _ in 0..8 {
                 let req = {
                     let mut g = q2.lock().unwrap();
                     if g.is_empty() {
@@ -361,16 +402,19 @@ mod tests {
                         id: r.id,
                         result: Ok(json!({"backend": "desktop"})),
                     });
-                    break;
+                    return;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                wake_rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("control request wakeup timed out");
             }
+            panic!("control request never queued");
         });
 
         let mut good = TcpStream::connect(("127.0.0.1", port)).unwrap();
         writeln!(
             good,
-            r#"{{"id":2,"method":"ui.inspect","token":"test_control_token_0123456789"}}"#
+            r#"{{"id":2,"method":"ui.inspect","token":"{token}"}}"#
         )
         .unwrap();
         let mut good_line = String::new();
@@ -380,8 +424,25 @@ mod tests {
         assert_eq!(good_v["result"]["backend"], "desktop");
         ui.join().unwrap();
         drop(running);
-        std::env::remove_var("DRAWCRAFT_CONTROL_TOKEN");
-        std::env::remove_var("DRAWCRAFT_CONTROL_DIR");
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn conn_guard_releases_slot_on_panic_and_constant_time_eq_checks_all_bytes() {
+        let _lock = crate::crash::TEST_LOG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = Arc::new(AtomicUsize::new(1));
+        let count_ref = count.clone();
+        let res = std::panic::catch_unwind(move || {
+            let _guard = ConnGuard(count_ref);
+            panic!("simulated handler panic");
+        });
+        assert!(res.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+
+        assert!(constant_time_eq(b"secret_token", b"secret_token"));
+        assert!(!constant_time_eq(b"secret_token", b"secret_tokeN"));
+        assert!(!constant_time_eq(b"secret_token", b"secret_token_extra"));
     }
 }

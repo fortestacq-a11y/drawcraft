@@ -298,3 +298,119 @@ impl Server {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PanickingBackend;
+    impl Backend for PanickingBackend {
+        fn call(&mut self, method: &str, _params: Value) -> Result<Value, String> {
+            if method == "document.inspect" {
+                panic!("{}", "formatted backend panic".to_string());
+            }
+            panic!("backend boom string");
+        }
+
+        fn has_ui(&self) -> bool {
+            false
+        }
+
+        fn describe(&self) -> String {
+            "panic-mock".to_string()
+        }
+    }
+
+    #[test]
+    fn server_handles_batches_bounds_responses_and_panics() {
+        let dir = std::env::temp_dir();
+        let roots = Roots::new(&[dir.to_string_lossy().into_owned()], &[]).unwrap();
+        let mut srv = Server::headless().with_roots(Some(roots));
+
+        // MAX_LINE enforcement in both handle_line and serve
+        let oversized = "x".repeat(MAX_LINE + 1);
+        let reply_str = srv
+            .handle_line(&oversized)
+            .expect("oversized returns error");
+        let reply: Value = serde_json::from_str(&reply_str).unwrap();
+        assert_eq!(reply["error"]["code"], INVALID_REQUEST);
+
+        let mut out = Vec::new();
+        let input = format!("{oversized}\n");
+        srv.serve(input.as_bytes(), &mut out).unwrap();
+        let served: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(served["error"]["code"], INVALID_REQUEST);
+
+        // Empty batch, notification-only batch, mixed batch, response object, invalid id
+        let empty_batch: Value = serde_json::from_str(&srv.handle_line("[]").unwrap()).unwrap();
+        assert_eq!(empty_batch["error"]["code"], INVALID_REQUEST);
+
+        assert!(srv
+            .handle_line(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#)
+            .is_none());
+        assert!(srv.is_initialized());
+
+        let mixed = srv
+            .handle_line(
+                r#"[{"jsonrpc":"2.0","method":"notifications/cancelled"},{"jsonrpc":"2.0","id":7,"method":"ping"}]"#,
+            )
+            .unwrap();
+        let mixed_v: Value = serde_json::from_str(&mixed).unwrap();
+        assert_eq!(mixed_v.as_array().unwrap().len(), 1);
+        assert_eq!(mixed_v[0]["id"], 7);
+
+        // Response objects from peer are ignored
+        assert!(srv
+            .handle(json!({"jsonrpc": "2.0", "id": 1, "result": {}}))
+            .is_none());
+
+        // Missing method preserves string id and rejects non-string/num id to Null
+        let missing_str = srv.handle(json!({"jsonrpc": "2.0", "id": "abc"})).unwrap();
+        assert_eq!(missing_str["id"], "abc");
+        let missing_bad_id = srv.handle(json!({"jsonrpc": "2.0", "id": true})).unwrap();
+        assert_eq!(missing_bad_id["id"], Value::Null);
+
+        // Non-string/number id on request rejected
+        let bad_id = srv
+            .handle(json!({"jsonrpc": "2.0", "id": true, "method": "ping"}))
+            .unwrap();
+        assert_eq!(bad_id["error"]["code"], INVALID_REQUEST);
+
+        // roots_note included in initialize instructions
+        let init = srv
+            .handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+            .unwrap();
+        let instr = init["result"]["instructions"].as_str().unwrap();
+        assert!(instr.contains("only these folders may be read"), "{instr}");
+
+        // Panicking backend isolated & message preserved
+        let mut panic_srv = Server::new(Box::new(PanickingBackend));
+        let panic_res = panic_srv
+            .handle(json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "resources/read",
+                "params": {"uri": "drawcraft://scene"}
+            }))
+            .unwrap();
+        assert_eq!(panic_res["error"]["code"], INTERNAL_ERROR);
+        assert!(panic_res["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("formatted backend panic"));
+
+        let panic_str_res = panic_srv
+            .handle(json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "resources/read",
+                "params": {"uri": "drawcraft://commands"}
+            }))
+            .unwrap();
+        assert_eq!(panic_str_res["error"]["code"], INTERNAL_ERROR);
+        assert!(panic_str_res["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("backend boom string"));
+    }
+}

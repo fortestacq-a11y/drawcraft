@@ -165,10 +165,19 @@ fn resolve(path: &Path) -> Result<PathBuf, String> {
                     tail.push(name.to_os_string());
                 } else {
                     existing.push(name);
-                    if !existing.exists() {
-                        existing.pop();
-                        missing_seen = true;
-                        tail.push(name.to_os_string());
+                    match std::fs::symlink_metadata(&existing) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            if std::fs::canonicalize(&existing).is_err() {
+                                return Err("refusing symlink to non-existent target".into());
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            existing.pop();
+                            missing_seen = true;
+                            tail.push(name.to_os_string());
+                        }
+                        Err(e) => return Err(e.to_string()),
                     }
                 }
             }
@@ -240,4 +249,105 @@ pub fn write(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
         }
     }
     std::fs::write(&p, bytes).map_err(|e| format!("write {}: {e}", p.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "drawcraft_file_access_{label}_{}_{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_inside_write_root_cannot_escape() {
+        let base = unique_temp_dir("symlink_escape");
+        let write_root = base.join("allowed_write");
+        let outside_dir = base.join("outside");
+        std::fs::create_dir_all(&write_root).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let outside_target = outside_dir.join("pwned.txt");
+        let dangling_link = write_root.join("escape.txt");
+        std::os::unix::fs::symlink(&outside_target, &dangling_link).unwrap();
+
+        let roots =
+            Arc::new(Roots::new(&[], &[write_root.to_string_lossy().into_owned()]).unwrap());
+        let res = confined(Some(&roots), || write(&dangling_link, b"owned"));
+        assert!(
+            res.is_err(),
+            "dangling symlink write must be rejected: {res:?}"
+        );
+        assert!(
+            !outside_target.exists(),
+            "outside target must never be created via dangling symlink"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn confined_restores_previous_roots_and_blocks_parent_after_missing() {
+        let base = unique_temp_dir("confined_reset");
+        let read_root = base.join("read_dir");
+        let write_root = base.join("write_dir");
+        std::fs::create_dir_all(&read_root).unwrap();
+        std::fs::create_dir_all(&write_root).unwrap();
+
+        let allowed_file = read_root.join("hello.txt");
+        std::fs::write(&allowed_file, b"hello").unwrap();
+
+        let roots = Arc::new(
+            Roots::new(
+                &[read_root.to_string_lossy().into_owned()],
+                &[write_root.to_string_lossy().into_owned()],
+            )
+            .unwrap(),
+        );
+
+        assert!(current().is_none());
+        let nested_out = confined(Some(&roots), || {
+            assert!(current().is_some());
+            assert_eq!(read_to_string(&allowed_file).unwrap(), "hello");
+            let traversal = write_root.join("missing/../escape.txt");
+            assert!(check_write(&traversal).is_err());
+
+            let json = roots.to_json();
+            assert_eq!(json["read"].as_array().unwrap().len(), 2);
+            assert_eq!(json["write"].as_array().unwrap().len(), 1);
+            let answer_some = folders_answer(Some(&roots));
+            assert_eq!(answer_some["confined"], true);
+            assert!(answer_some["read_folder"].is_string());
+            assert!(answer_some["write_folder"].is_string());
+
+            let inner = Arc::new(Roots::none());
+            confined(Some(&inner), || {
+                assert!(read_to_string(&allowed_file).is_err());
+            });
+            assert_eq!(current().as_deref(), Some(roots.as_ref()));
+            read_to_string(&allowed_file).unwrap()
+        });
+        assert_eq!(nested_out, "hello");
+        assert!(
+            current().is_none(),
+            "CURRENT_ROOTS must reset after confined()"
+        );
+
+        let answer_none = folders_answer(None);
+        assert_eq!(answer_none["confined"], false);
+        assert!(answer_none["read_folder"].is_null());
+        assert!(answer_none["write_folder"].is_null());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

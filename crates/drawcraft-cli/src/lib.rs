@@ -195,6 +195,14 @@ pub fn default_control_dir() -> Option<PathBuf> {
     base.map(|b| b.join("DrawCraft").join("control"))
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+    trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn resolve_attach_addr(raw: &str) -> CliResult<(String, Option<u16>)> {
     if let Ok(port) = raw.parse::<u16>() {
         if port == 0 {
@@ -202,9 +210,15 @@ fn resolve_attach_addr(raw: &str) -> CliResult<(String, Option<u16>)> {
         }
         return Ok((format!("127.0.0.1:{port}"), Some(port)));
     }
-    if let Some((_, p)) = raw.rsplit_once(':') {
-        if let Ok(port) = p.parse::<u16>() {
-            return Ok((raw.to_string(), Some(port)));
+    if let Some((host, p)) = raw.rsplit_once(':') {
+        if !host.is_empty() {
+            if let Ok(port) = p.parse::<u16>() {
+                if port == 0 {
+                    return Err(CliError::Usage("port must be 1..=65535".into()));
+                }
+                let local_port = is_loopback_host(host).then_some(port);
+                return Ok((raw.to_string(), local_port));
+            }
         }
     }
     Err(CliError::Usage(format!(
@@ -274,4 +288,34 @@ fn mcp(a: McpArgs, io: &mut Io) -> CliResult<i32> {
         .serve(stdin.lock(), stdout.lock())
         .map_err(|e| CliError::Failed(format!("stdio: {e}")))?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_attach_addr_only_exposes_token_port_for_loopback_hosts() {
+        assert_eq!(
+            resolve_attach_addr("9000").unwrap(),
+            ("127.0.0.1:9000".to_string(), Some(9000))
+        );
+        assert_eq!(
+            resolve_attach_addr("127.0.0.1:9000").unwrap(),
+            ("127.0.0.1:9000".to_string(), Some(9000))
+        );
+        assert_eq!(
+            resolve_attach_addr("localhost:9000").unwrap(),
+            ("localhost:9000".to_string(), Some(9000))
+        );
+        assert_eq!(
+            resolve_attach_addr("[::1]:9000").unwrap(),
+            ("[::1]:9000".to_string(), Some(9000))
+        );
+        assert_eq!(
+            resolve_attach_addr("192.0.2.10:9000").unwrap(),
+            ("192.0.2.10:9000".to_string(), None)
+        );
+        assert!(resolve_attach_addr("192.0.2.10:0").is_err());
+    }
 }

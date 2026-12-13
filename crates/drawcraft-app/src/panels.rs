@@ -352,11 +352,11 @@ fn render_color_popover(
     let fam_idx = picker.active_family_idx.min(FULL_COLOR_FAMILIES.len() - 1);
     let (_, active_shades) = FULL_COLOR_FAMILIES[fam_idx];
 
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let max_y = (screen.bottom() - 410.0).max(popover_y.min(60.0));
     let clamped_y = popover_y.min(max_y).max(screen.top() + 8.0);
 
-    let area_resp = egui::Area::new(egui::Id::new("drawcraft_color_picker_popover"))
+    let area_resp = egui::Area::new(egui::Id::unique("drawcraft_color_picker_popover"))
         .fixed_pos([popover_x, clamped_y])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -458,7 +458,7 @@ fn render_color_popover(
                             ui.label(egui::RichText::new("#").size(14.5).strong().color(t.muted));
                             let edit_resp = ui.add(
                                 egui::TextEdit::singleline(&mut picker.hex_input)
-                                    .frame(false)
+                                    .frame(egui::Frame::NONE)
                                     .font(FontId::proportional(14.5))
                                     .desired_width(116.0),
                             );
@@ -542,7 +542,7 @@ fn render_color_popover(
     let tip_y = (popover_y + 18.0).clamp(pop_rect.top() + 18.0, pop_rect.bottom() - 18.0);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("color_picker_caret"),
+        egui::Id::unique("color_picker_caret"),
     ));
     let tri = vec![
         egui::pos2(pop_rect.left() + 1.0, tip_y - 7.0),
@@ -713,7 +713,7 @@ pub fn render_properties_panel(
 
     // Scale Props vertically to fit on smaller windows while matching TopLeftCluster width horizontally.
     let panel_y = metrics.panel_top;
-    let avail_h = (ctx.screen_rect().bottom() - panel_y - 16.0).max(200.0);
+    let avail_h = (ctx.content_rect().bottom() - panel_y - 16.0).max(200.0);
     let mut base_est_h = 460.0_f32;
     if selected_frame_title.is_some() {
         base_est_h += 76.0;
@@ -752,7 +752,7 @@ pub fn render_properties_panel(
     let mut stroke_row_y = panel_y;
     let mut bg_row_y = panel_y + 62.0;
 
-    let props_area = egui::Area::new(egui::Id::new("properties_panel"))
+    let props_area = egui::Area::new(egui::Id::unique("properties_panel"))
         .fixed_pos([16.0, panel_y])
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
@@ -1262,7 +1262,7 @@ pub fn render_library_panel(
         rename_item: None,
     };
 
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let lib_y = metrics.panel_top;
     let h_scale = metrics.chrome_scale;
     let lib_s = (h_scale / 1.40).clamp(0.58, 1.05);
@@ -1279,7 +1279,7 @@ pub fn render_library_panel(
     let btn_h = metrics.cluster.chip_height;
     let max_panel_h = (screen.bottom() - lib_y - 16.0).max(160.0);
 
-    egui::Area::new(egui::Id::new("library_panel"))
+    egui::Area::new(egui::Id::unique("library_panel"))
         .anchor(egui::Align2::RIGHT_TOP, [-16.0, lib_y])
         .default_size(egui::vec2(panel_outer_w, max_panel_h))
         .order(egui::Order::Middle)
@@ -1441,7 +1441,7 @@ fn render_library_top_bar(
 
     let icon_sz = (14.0 * (h_scale / 1.15)).clamp(12.0, 16.0);
     let pad_x = (10.0 * (h_scale / 1.15)).round().clamp(8.0, 12.0);
-    let edit_id = ui.id().with("library_search_input");
+    let edit_id = ui.scope_id().with("library_search_input");
     let is_focused = ui.ctx().memory(|m| m.has_focus(edit_id));
     ui.painter()
         .rect_filled(search_rect, CornerRadius::same(RADIUS_INPUT), t.island_alt);
@@ -1490,7 +1490,7 @@ fn render_library_top_bar(
         edit_rect.size(),
         egui::TextEdit::singleline(&mut state.search_query)
             .id(edit_id)
-            .frame(false)
+            .frame(egui::Frame::NONE)
             .font(FontId::proportional(font_sz))
             .hint_text(
                 egui::RichText::new("Search library...")
@@ -1510,7 +1510,7 @@ fn render_library_top_bar(
         let clear_resp = ui
             .interact(
                 clear_rect,
-                ui.id().with("library_search_clear"),
+                ui.scope_id().with("library_search_clear"),
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1830,7 +1830,7 @@ fn render_library_tile(
         let tile_resp = ui
             .interact(
                 tile_rect,
-                ui.id().with(("lib_tile_click", &item.id)),
+                ui.scope_id().with(("lib_tile_click", &item.id)),
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1843,20 +1843,20 @@ fn render_library_tile(
         tile_resp.context_menu(|ui| {
             if ui.button("Insert on canvas").clicked() {
                 act.insert_id = Some(item.id.clone());
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("Rename").clicked() {
                 state.renaming_id = Some(item.id.clone());
                 state.rename_buf = rename_seed.clone();
                 state.request_rename_focus = true;
-                ui.close_menu();
+                ui.close();
             }
             if ui
                 .button(egui::RichText::new("Remove").color(t.danger))
                 .clicked()
             {
                 act.delete_id = Some(item.id.clone());
-                ui.close_menu();
+                ui.close();
             }
         });
 
@@ -1864,7 +1864,7 @@ fn render_library_tile(
         let is_renaming = state.renaming_id.as_deref() == Some(item.id.as_str());
         let title_sz = (FONT_CAPTION * eff_s).clamp(10.0, FONT_BODY);
         if is_renaming {
-            let rename_id = ui.id().with(("lib_rename_edit", &item.id));
+            let rename_id = ui.scope_id().with(("lib_rename_edit", &item.id));
             let resp = ui.add_sized(
                 egui::vec2(tile_w, title_h),
                 egui::TextEdit::singleline(&mut state.rename_buf)
@@ -2178,15 +2178,15 @@ mod tests {
             };
             let mut panel_rect = egui::Rect::NOTHING;
             for _ in 0..2 {
-                let _ = ctx.run(raw_input.clone(), |ctx| {
+                let mut out = ctx.run_ui(raw_input.clone(), |ui| {
                     // Simulate app layout where CentralPanel runs before floating Library panel.
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show(ctx, |ui| {
+                        .show(ui, |ui| {
                             let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                         });
                     render_library_panel(
-                        ctx,
+                        ui.ctx(),
                         &ctrl,
                         &mut icons,
                         &t,
@@ -2194,10 +2194,14 @@ mod tests {
                         &mut lib_state,
                         &mut thumbs,
                     );
-                    if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                    if let Some(r) = ui
+                        .ctx()
+                        .memory(|m| m.area_rect(egui::Id::unique("library_panel")))
+                    {
                         panel_rect = r;
                     }
                 });
+                out.textures_delta.clear();
             }
             heights.push((count, panel_rect));
         }
@@ -2271,14 +2275,14 @@ mod tests {
         };
         let mut panel_rect = egui::Rect::NOTHING;
         for _ in 0..2 {
-            let _ = ctx.run(raw_input.clone(), |ctx| {
+            let mut out = ctx.run_ui(raw_input.clone(), |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                     });
                 render_library_panel(
-                    ctx,
+                    ui.ctx(),
                     &ctrl,
                     &mut icons,
                     &t,
@@ -2286,10 +2290,14 @@ mod tests {
                     &mut lib_state,
                     &mut thumbs,
                 );
-                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                if let Some(r) = ui
+                    .ctx()
+                    .memory(|m| m.area_rect(egui::Id::unique("library_panel")))
+                {
                     panel_rect = r;
                 }
             });
+            out.textures_delta.clear();
         }
         assert!(lib_state.render_error.is_some());
         assert!(
@@ -2303,14 +2311,14 @@ mod tests {
         lib_state.search_query = "zzz-no-match".to_string();
         let mut search_empty_rect = egui::Rect::NOTHING;
         for _ in 0..2 {
-            let _ = ctx.run(raw_input.clone(), |ctx| {
+            let mut out = ctx.run_ui(raw_input.clone(), |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         let _ = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                     });
                 render_library_panel(
-                    ctx,
+                    ui.ctx(),
                     &ctrl,
                     &mut icons,
                     &t,
@@ -2318,10 +2326,14 @@ mod tests {
                     &mut lib_state,
                     &mut thumbs,
                 );
-                if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("library_panel"))) {
+                if let Some(r) = ui
+                    .ctx()
+                    .memory(|m| m.area_rect(egui::Id::unique("library_panel")))
+                {
                     search_empty_rect = r;
                 }
             });
+            out.textures_delta.clear();
         }
         assert!(lib_state.render_error.is_none());
         assert!(

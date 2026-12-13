@@ -1441,7 +1441,7 @@ pub fn rasterize_icon(id: IconId, color: Color32, px_size: u32) -> egui::ColorIm
     let px = px_size.max(8);
     let def = icon_def(id);
     let Some(mut pixmap) = Pixmap::new(px, px) else {
-        return egui::ColorImage::new([px as usize, px as usize], egui::Color32::TRANSPARENT);
+        return egui::ColorImage::filled([px as usize, px as usize], egui::Color32::TRANSPARENT);
     };
     let scale = px as f32 / def.view_box;
     let half = def.view_box * 0.5;

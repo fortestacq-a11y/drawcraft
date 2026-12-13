@@ -208,24 +208,47 @@ fn nested_batch_records_single_undo_and_validates_bindings() {
 #[test]
 fn panic_hunt_every_command_rejects_hostile_params_without_panicking() {
     let mut s = Session::new();
-    let hostile_inputs = [
+    let non_object_inputs = [json!(123), json!(true), json!("bad"), json!([])];
+    let object_or_null_inputs = [
         serde_json::Value::Null,
         json!({}),
-        json!(123),
-        json!(true),
-        json!("bad"),
-        json!([]),
         json!({"__unknown_hostile_key__": 1, "ids": ["nonexistent"], "x": f64::NAN, "width": -999999.0}),
     ];
     for spec in drawcraft_engine::all_commands() {
         // Avoid writing real files during the sweep by passing bogus paths or empty params;
-        // every command must return Ok or Err without panicking.
+        // file.* must explicitly fail cleanly rather than succeeding silently.
         if spec.id.starts_with("file.") {
-            let _ = s.execute(spec.id, &json!({"__unknown_hostile_key__": true}));
+            let err = s
+                .execute(spec.id, &json!({"__unknown_hostile_key__": true}))
+                .unwrap_err();
+            assert!(!err.is_empty(), "{} should return non-empty error", spec.id);
             continue;
         }
-        for input in &hostile_inputs {
-            let _ = s.execute(spec.id, input);
+        for input in &non_object_inputs {
+            let err = s.execute(spec.id, input).unwrap_err();
+            assert!(
+                err.contains("object"),
+                "{} should reject non-object params: {err}",
+                spec.id
+            );
+        }
+        for input in &object_or_null_inputs {
+            let res = s.execute(spec.id, input);
+            assert!(
+                res.is_ok() || res.as_ref().is_err_and(|e| !e.is_empty()),
+                "{} returned empty error for {input}",
+                spec.id
+            );
+            for el in s.ctrl.scene.non_deleted_elements() {
+                assert!(
+                    el.x.is_finite()
+                        && el.y.is_finite()
+                        && el.width.is_finite()
+                        && el.height.is_finite(),
+                    "command {} produced non-finite element geometry",
+                    spec.id
+                );
+            }
         }
     }
 }

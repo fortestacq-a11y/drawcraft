@@ -1,8 +1,8 @@
 %global debug_package %{nil}
 
 Name:           drawcraft
-Version:        0.1.0
-Release:        3%{?dist}
+Version:        0.2.1
+Release:        1%{?dist}
 Summary:        Pure-Rust DrawCraft whiteboard and diagramming application
 License:        MIT
 BuildArch:      x86_64

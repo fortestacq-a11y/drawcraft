@@ -7,7 +7,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
-use drawcraft_core::serialize_scene;
+use drawcraft_core::try_serialize_scene;
 use eframe::egui::{self, CornerRadius, Margin, Sense, Stroke};
 
 use crate::crash;
@@ -19,6 +19,7 @@ const MAX_PANICKING_FRAMES: u32 = 3;
 
 impl DrawCraftDesktopApp {
     /// Deliberate test/verification fault injection scheduled via `ui.injectPanic`.
+    // Required for the intentional fault-injection verification command; never reachable otherwise.
     #[allow(clippy::panic)]
     pub(crate) fn maybe_trigger_fault_injection(&mut self) {
         if let Some(reason) = self.pending_fault_injection.take() {
@@ -63,6 +64,13 @@ impl DrawCraftDesktopApp {
         self.show_shortcuts_dialog = false;
         self.show_about_dialog = false;
         self.color_picker.eyedropper_target = None;
+        if let Some(pending) = self.pending_screenshot.take() {
+            pending.state.cancel_if_open();
+            let _ = pending.reply.send(crate::control::ControlReply {
+                id: pending.id,
+                result: Err("frame panicked before screenshot could be captured".to_string()),
+            });
+        }
 
         if self.consecutive_frame_panics >= MAX_PANICKING_FRAMES {
             crash::record(&format!(
@@ -99,7 +107,7 @@ impl DrawCraftDesktopApp {
             return;
         };
         let mut dismiss = false;
-        egui::Area::new(egui::Id::new("drawcraft_crash_banner"))
+        egui::Area::new(egui::Id::unique("drawcraft_crash_banner"))
             .anchor(egui::Align2::LEFT_BOTTOM, [14.0, -54.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -147,7 +155,9 @@ fn write_scene_atomic(scene: &drawcraft_core::Scene, dest: &Path) -> bool {
             return false;
         }
     }
-    let json = serialize_scene(scene);
+    let Ok(json) = try_serialize_scene(scene) else {
+        return false;
+    };
     let tmp = dest.with_extension("drawcraft.tmp");
     if std::fs::write(&tmp, json.as_bytes()).is_err() {
         return false;
@@ -171,6 +181,15 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut app = DrawCraftDesktopApp::new(None, None, None);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        app.pending_screenshot = Some(crate::control::PendingScreenshot {
+            id: serde_json::json!(1),
+            path: None,
+            reply: tx,
+            state: crate::control::RequestGate::new(),
+            roots: None,
+            captured: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        });
         app.command_palette.open = true;
         app.show_export_dialog = true;
 
@@ -178,6 +197,7 @@ mod tests {
             panic!("simulated UI panel panic");
         });
 
+        assert!(app.pending_screenshot.is_none());
         assert!(!app.command_palette.open);
         assert!(!app.show_export_dialog);
         assert_eq!(app.consecutive_frame_panics, 1);

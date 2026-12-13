@@ -8,7 +8,6 @@ repository.workspace = true
 description = "DrawCraft MCP server: JSON-RPC 2.0 over stdio, driving a headless engine session or a running DrawCraft app"
 
 [dependencies]
-drawcraft-core = { workspace = true }
 drawcraft-engine = { workspace = true }
 drawcraft-render = { workspace = true }
 serde_json = { workspace = true }
