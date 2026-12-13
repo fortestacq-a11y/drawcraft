@@ -3812,7 +3812,7 @@ mod tests {
     }
 
     #[test]
-    fn first_frame_initializes_sample_scene_and_disables_unimplemented_startup_notify() {
+    fn first_frame_initializes_sample_scene_and_enables_startup_notify() {
         let mut app = DrawCraftDesktopApp::new(None, None, None);
         app.load_initial_if_needed(1280.0, 800.0);
         assert!(
@@ -3823,8 +3823,8 @@ mod tests {
 
         let desktop = include_str!("../../../packaging/drawcraft.desktop");
         assert!(
-            desktop.contains("StartupNotify=false"),
-            "drawcraft.desktop must set StartupNotify=false until eframe/egui-winit consumes XDG_ACTIVATION_TOKEN"
+            desktop.contains("StartupNotify=true"),
+            "drawcraft.desktop should enable StartupNotify now that egui-winit 0.37 consumes XDG_ACTIVATION_TOKEN"
         );
     }
 

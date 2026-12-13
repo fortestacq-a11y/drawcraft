@@ -188,6 +188,7 @@ mod tests {
             reply: tx,
             state: crate::control::RequestGate::new(),
             roots: None,
+            captured: std::sync::Arc::new(std::sync::Mutex::new(None)),
         });
         app.command_palette.open = true;
         app.show_export_dialog = true;
