@@ -5,6 +5,21 @@ All notable changes to DrawCraft will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-13
+
+### Added
+- **Quality & CI scaffolding**: Added repository lint/audit/CI policy (`AGENTS.md`, `deny.toml`, `clippy.toml`, `rustfmt.toml`, and `.github/workflows/ci.yml`), expanded regression test coverage across `drawcraft-core`, `drawcraft-engine`, `drawcraft-math`, `drawcraft-render`, `drawcraft-mcp`, and `drawcraft-app`.
+
+### Changed
+- **Upgraded `eframe`/`egui` to `0.37.0` (`wgpu 30`)**: Consumes launcher `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID` at window creation (`xdg_activation_v1.activate` on Wayland, startup ID cleanup on X11) and re-enabled `StartupNotify=true` in `packaging/drawcraft.desktop`, eliminating post-open launch spinner linger and lowering idle CPU/RAM overhead.
+- **Zero-copy idle canvas caching**: Added `CompositeCacheKey` and `Renderer::composite_revision()` in `drawcraft-render` plus revision-gated GPU texture uploads in `drawcraft-app` to skip redundant `Pixmap` copies and texture uploads when the scene, selection, and interactive overlay are unchanged.
+- **Immediate default scene load**: Initialized the sample scene on frame 0 when launching without a file argument.
+
+### Fixed
+- **Path confinement & input safety**: Rejected dangling symlinks in `file_access::Roots::resolve`, restricted `image.place` MIME types to raster formats, validated SVG raster `data:` URLs / clip & mask IDs / finite export scales, rejected unexpected extra CLI arguments, and skipped loading local control tokens for non-loopback `--attach` hosts.
+- **Numeric bounds & loop guards**: Bounded restored element coordinates/extents in `restore_element`, capped `ellipse` step counts, `hachure_lines`, and `curve_closest_parameter`, normalized angles via `rem_euclid`, rejected empty `freedraw` points, and replaced unchecked segment indexing in `drawcraft-rough`.
+- **I/O, clipboard & control server**: Propagated scene/files serialization and parse errors cleanly via `try_serialize_scene`, enforced JSON byte/element limits in `parse_clipboard_json`, hardened `control_server` connection guards/constant-time token comparison/buffer shrinking, cleared `pending_screenshot` on panic in `frame_guard`, and pruned unused workspace dependencies.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
